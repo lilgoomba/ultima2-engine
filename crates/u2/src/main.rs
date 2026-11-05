@@ -1,0 +1,263 @@
+//! u2: engine front-end for Ultima II. Gameplay is not implemented yet;
+//! with your own game files this binary opens a scrollable map preview
+//! (the same rendering as `u2view`).
+
+use sdl2::event::Event;
+use sdl2::keyboard::{Keycode, Mod};
+use sdl2::pixels::PixelFormatEnum;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+use u2_assets::gamedir::{self, GameDir, VideoMode};
+use u2_assets::map::{AnyMap, MapId};
+use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
+use u2_assets::render::{render_dungeon_atlas, render_world};
+
+struct Args {
+    game_dir: Option<PathBuf>,
+    mode: Option<VideoMode>,
+    scale: u32,
+    cols: usize,
+    rows: usize,
+    start: Option<(isize, isize)>,
+    screenshot: Option<PathBuf>,
+    map: Option<String>,
+}
+
+const USAGE: &str = "\
+u2 - Ultima II engine (independent re-implementation; not yet playable)
+
+USAGE:
+    u2 [--game-dir <path>] [options]
+
+The game files are located automatically (see PLAYING.md) unless --game-dir
+is given. This early build opens a map preview; a playable game is not
+implemented yet. For a demo without game files, build and run:
+    cargo run -p u2view -- --demo
+
+OPTIONS:
+    --game-dir <path>     Folder of your legally owned Ultima II (DOS) install
+    --map <name>          Map to open (default: MAPX00, or the first found)
+    --mode <ega|cga>      Tile set to use (default: best available)
+    --scale <n>           Pixel scale factor (default 3)
+    --cols <n>            Visible columns (default 20)
+    --rows <n>            Visible rows (default 10)
+    --start <x,y>         Initial top-left cell
+    --screenshot <file>   Render one frame to a PNG and exit
+    -h, --help            Show this help
+
+KEYS: arrows scroll (Shift = 8 cells), Home recentres, [ ] prev/next map, Esc quits.";
+
+fn parse_args() -> Result<Args, String> {
+    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
+        match arg.as_str() {
+            "--game-dir" => a.game_dir = Some(val("--game-dir")?.into()),
+            "--mode" => {
+                let v = val("--mode")?;
+                a.mode = Some(VideoMode::parse(&v).ok_or(format!("unknown mode {v}"))?)
+            }
+            "--scale" => a.scale = val("--scale")?.parse().map_err(|e| format!("--scale: {e}"))?,
+            "--cols" => a.cols = val("--cols")?.parse().map_err(|e| format!("--cols: {e}"))?,
+            "--rows" => a.rows = val("--rows")?.parse().map_err(|e| format!("--rows: {e}"))?,
+            "--start" => {
+                let v = val("--start")?;
+                let (x, y) = v.split_once(',').ok_or("--start expects X,Y")?;
+                a.start = Some((x.trim().parse().map_err(|_| "bad X")?, y.trim().parse().map_err(|_| "bad Y")?));
+            }
+            "--screenshot" => a.screenshot = Some(val("--screenshot")?.into()),
+            "--map" => a.map = Some(val("--map")?),
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown argument: {other}\n\n{USAGE}")),
+        }
+    }
+    if a.scale == 0 || a.cols == 0 || a.rows == 0 {
+        return Err("--scale/--cols/--rows must be positive".into());
+    }
+    Ok(a)
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("APPIMAGE") {
+        if let Some(d) = Path::new(&p).parent() {
+            return Some(d.to_path_buf());
+        }
+    }
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
+
+fn write_png(path: &PathBuf, w: u32, h: u32, rgb: &[u8]) -> Result<(), String> {
+    let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+    wr.write_image_data(rgb).map_err(|e| e.to_string())
+}
+
+fn run(a: Args) -> Result<(), String> {
+    let candidates = gamedir::game_dir_candidates(a.game_dir.clone(), exe_dir());
+    let root = gamedir::locate(&candidates)?;
+    let g = GameDir::new(&root).map_err(|e| e.to_string())?;
+    let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
+    let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
+    let ids = g.list_maps();
+    if ids.is_empty() {
+        return Err("no MAPXnn / MAPGnn files found".into());
+    }
+    let mut maps = Vec::new();
+    for id in &ids {
+        match g.load_map(*id) {
+            Ok(m) => maps.push(m),
+            Err(e) => eprintln!("warning: skipping {id}: {e}"),
+        }
+    }
+    if maps.is_empty() {
+        return Err("no maps could be loaded".into());
+    }
+    let palette = if mode == VideoMode::Cga { cga_as_16(&CGA_PALETTE_1_LOW) } else { EGA_PALETTE };
+    let mut idx = 0;
+    if let Some(name) = &a.map {
+        if let Some(id) = MapId::parse(name) {
+            if let Some(i) = maps.iter().position(|m| m.id() == Some(id)) {
+                idx = i;
+            } else {
+                eprintln!("warning: map {name} not found, using the first");
+            }
+        }
+    } else if let Some(i) = maps.iter().position(|m| m.id().map(|x| x.to_string()) == Some("MAPX00".into())) {
+        idx = i;
+    }
+
+    let (tw, th) = (tiles.width, tiles.height);
+    let (fb_w, fb_h) = ((a.cols * tw) as u32, (a.rows * th) as u32);
+    let dims = |m: &AnyMap| match m {
+        AnyMap::World(w) => (w.width, w.height),
+        AnyMap::Dungeon(_) => (64, 64),
+    };
+    let clamp = |m: &AnyMap, x: isize, y: isize| {
+        let (mw, mh) = dims(m);
+        (x.clamp(0, (mw as isize - a.cols as isize).max(0)), y.clamp(0, (mh as isize - a.rows as isize).max(0)))
+    };
+    let centre = |m: &AnyMap| {
+        let (mw, mh) = dims(m);
+        clamp(m, mw as isize / 2 - a.cols as isize / 2, mh as isize / 2 - a.rows as isize / 2)
+    };
+    let render = |m: &AnyMap, left: isize, top: isize| match m {
+        AnyMap::World(w) => render_world(w, &tiles, &palette, left, top, a.cols, a.rows),
+        AnyMap::Dungeon(d) => {
+            let full = render_dungeon_atlas(d, tw, th);
+            // Crop a window out of the 64x64-cell atlas.
+            let sw = 64 * tw;
+            let sh = 64 * th;
+            let dw = a.cols * tw;
+            let dh = a.rows * th;
+            let mut out = vec![0u8; dw * dh * 3];
+            for y in 0..dh {
+                let sy = top * th as isize + y as isize;
+                if sy < 0 || sy as usize >= sh {
+                    continue;
+                }
+                for x in 0..dw {
+                    let sx = left * tw as isize + x as isize;
+                    if sx < 0 || sx as usize >= sw {
+                        continue;
+                    }
+                    let si = (sy as usize) * sw * 3 + (sx as usize) * 3;
+                    let di = y * dw * 3 + x * 3;
+                    out[di..di + 3].copy_from_slice(&full[si..si + 3]);
+                }
+            }
+            out
+        }
+    };
+
+    let mut map = &maps[idx];
+    let (mut vx, mut vy) = a.start.map(|(x, y)| clamp(map, x, y)).unwrap_or_else(|| centre(map));
+
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let title = "ultima2-engine (preview — gameplay not yet implemented)";
+    let window = video.window(title, fb_w * a.scale, fb_h * a.scale).position_centered().build().map_err(|e| e.to_string())?;
+    let mut canvas = match window.into_canvas().accelerated().present_vsync().build() {
+        Ok(c) => c,
+        Err(_) => video.window(title, fb_w * a.scale, fb_h * a.scale).build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?,
+    };
+    let tc = canvas.texture_creator();
+    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
+    let mut events = sdl.event_pump()?;
+
+    loop {
+        map = &maps[idx];
+        let fb = render(map, vx, vy);
+        tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
+        canvas.clear();
+        canvas.copy(&tex, None, None)?;
+        if let Some(path) = &a.screenshot {
+            let (w, h) = canvas.output_size()?;
+            let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap_or_else(|_| Vec::new());
+            if pixels.len() == (w * h * 3) as usize {
+                write_png(path, w, h, &pixels)?;
+            } else {
+                eprintln!("read_pixels unavailable, saving unscaled framebuffer");
+                write_png(path, fb_w, fb_h, &fb)?;
+            }
+            println!("saved screenshot to {}", path.display());
+            return Ok(());
+        }
+        canvas.present();
+        let name = map.id().map(|i| i.to_string()).unwrap_or_else(|| "map".into());
+        canvas.window_mut().set_title(&format!("{title} [{name}] ({vx},{vy})")).map_err(|e| e.to_string())?;
+
+        for ev in events.poll_iter() {
+            match ev {
+                Event::Quit { .. } | Event::KeyDown { keycode: Some(Keycode::Escape), .. } => return Ok(()),
+                Event::KeyDown { keycode: Some(k), keymod, .. } => {
+                    let step = if keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) { 8 } else { 1 };
+                    match k {
+                        Keycode::Left => (vx, vy) = clamp(map, vx - step, vy),
+                        Keycode::Right => (vx, vy) = clamp(map, vx + step, vy),
+                        Keycode::Up => (vx, vy) = clamp(map, vx, vy - step),
+                        Keycode::Down => (vx, vy) = clamp(map, vx, vy + step),
+                        Keycode::Home => (vx, vy) = centre(map),
+                        Keycode::LeftBracket | Keycode::PageUp => {
+                            idx = (idx + maps.len() - 1) % maps.len();
+                            map = &maps[idx];
+                            (vx, vy) = centre(map);
+                        }
+                        Keycode::RightBracket | Keycode::PageDown => {
+                            idx = (idx + 1) % maps.len();
+                            map = &maps[idx];
+                            (vx, vy) = centre(map);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
