@@ -1,0 +1,40 @@
+//! Asset loaders for Ultima II (the MS-DOS port of *Ultima II: The Revenge
+//! of the Enchantress*).
+//!
+//! Everything here is written fresh from the plain-language specification in
+//! `docs/SPEC.md`, which is built from public documentation and observation of
+//! a legally owned original copy. No original code or game data is embedded;
+//! tests use synthetic data built from the spec.
+
+pub mod demo;
+pub mod error;
+pub mod gamedir;
+pub mod map;
+pub mod monsters;
+pub mod palette;
+pub mod pictures;
+pub mod render;
+pub mod save;
+pub mod talk;
+pub mod tiles;
+
+pub use error::{AssetError, Result};
+
+/// Split a DOS file that is either exactly `core` bytes or `core` plus a
+/// 128-byte trailing block (typically starting with `0x1A`, the DOS EOF mark).
+///
+/// Many Ultima II data files on the CD-ROM / Upgrade copy use this layout:
+/// a fixed-size payload followed by an optional 128-byte tail that is not
+/// part of the logical record (see docs/SPEC.md).
+pub fn split_core_trailer(data: &[u8], core: usize) -> Result<(&[u8], Option<&[u8]>)> {
+    if data.len() == core {
+        Ok((data, None))
+    } else if data.len() == core + TRAILER_LEN {
+        Ok((&data[..core], Some(&data[core..])))
+    } else {
+        Err(AssetError::BadSize { what: format!("{core}-byte record"), expected: format!("{core} or {}", core + TRAILER_LEN), got: data.len() })
+    }
+}
+
+/// Length of the optional DOS EOF tail appended to many U2 data files.
+pub const TRAILER_LEN: usize = 128;

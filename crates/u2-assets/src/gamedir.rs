@@ -1,0 +1,280 @@
+//! Locating data files in a user-supplied game directory.
+//!
+//! DOS file names are case-insensitive; GOG installs may use any case, so we
+//! match names case-insensitively. We also look in a few common
+//! sub-directories used by GOG/DOSBox packaging.
+
+use crate::error::{AssetError, Result};
+use crate::map::{AnyMap, MapId};
+use crate::monsters::{GlobalMonsters, MapMonsters};
+use crate::pictures::{decode_cga_screen, decode_ega_screen, IndexedImage};
+use crate::save::PlayerRecord;
+use crate::talk::TalkFile;
+use crate::tiles::{TileFileSpec, TileSet, CGA_TILES, EGA_TILES};
+use std::path::{Path, PathBuf};
+
+/// Graphics modes the DOS release / Upgrade ships data for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoMode {
+    Ega,
+    Cga,
+}
+
+impl VideoMode {
+    pub fn world_tiles(self) -> TileFileSpec {
+        match self {
+            VideoMode::Ega => EGA_TILES,
+            VideoMode::Cga => CGA_TILES,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<VideoMode> {
+        match s.to_ascii_lowercase().as_str() {
+            "ega" => Some(VideoMode::Ega),
+            "cga" => Some(VideoMode::Cga),
+            _ => None,
+        }
+    }
+}
+
+const SUBDIRS: [&str; 4] = ["", "ULTIMA2", "ultima2", "U2"];
+
+pub struct GameDir {
+    root: PathBuf,
+}
+
+impl GameDir {
+    pub fn new(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        if !root.is_dir() {
+            return Err(AssetError::NotFound(format!("{} (not a directory)", root.display())));
+        }
+        Ok(GameDir { root })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Find `name` case-insensitively in the root or a known sub-directory.
+    pub fn find(&self, name: &str) -> Option<PathBuf> {
+        for sub in SUBDIRS {
+            let dir = self.root.join(sub);
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
+                    return Some(e.path());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn read(&self, name: &str) -> Result<Vec<u8>> {
+        let p = self.find(name).ok_or_else(|| AssetError::NotFound(name.to_string()))?;
+        Ok(std::fs::read(p)?)
+    }
+
+    /// Best available tile set, preferring EGA then CGA.
+    pub fn detect_video_mode(&self) -> Option<VideoMode> {
+        [VideoMode::Ega, VideoMode::Cga].into_iter().find(|m| self.find(m.world_tiles().file_name).is_some())
+    }
+
+    pub fn load_tiles(&self, mode: VideoMode) -> Result<TileSet> {
+        let spec = mode.world_tiles();
+        TileSet::decode_spec(&self.read(spec.file_name)?, &spec)
+    }
+
+    pub fn load_map(&self, id: MapId) -> Result<AnyMap> {
+        AnyMap::parse(&self.read(&id.file_name())?, Some(id))
+    }
+
+    pub fn load_map_named(&self, name: &str) -> Result<AnyMap> {
+        let id = MapId::parse(name);
+        let file = id.map(|i| i.file_name()).unwrap_or_else(|| name.to_string());
+        AnyMap::parse(&self.read(&file)?, id)
+    }
+
+    /// Every `MAPXnn` / `MAPGnn` file in the folder, sorted by group then number.
+    pub fn list_maps(&self) -> Vec<MapId> {
+        let mut out = Vec::new();
+        for sub in SUBDIRS {
+            let dir = self.root.join(sub);
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                if let Some(id) = MapId::parse(&e.file_name().to_string_lossy()) {
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|i| (matches!(i.group, crate::map::MapGroup::G), i.number));
+        out
+    }
+
+    pub fn load_talk(&self, id: MapId) -> Result<TalkFile> {
+        TalkFile::parse(&self.read(&id.tlk_name())?)
+    }
+
+    pub fn load_map_monsters(&self, id: MapId) -> Result<MapMonsters> {
+        MapMonsters::parse(&self.read(&id.mon_name())?)
+    }
+
+    pub fn load_global_monsters(&self) -> Result<GlobalMonsters> {
+        GlobalMonsters::parse(&self.read("MONSTERS")?)
+    }
+
+    pub fn load_player(&self) -> Result<PlayerRecord> {
+        // Prefer the in-progress copy under PLAYER.U2/ when present.
+        if let Some(p) = self.find_player_u2() {
+            return PlayerRecord::parse(&std::fs::read(p)?);
+        }
+        PlayerRecord::parse(&self.read("PLAYER")?)
+    }
+
+    fn find_player_u2(&self) -> Option<PathBuf> {
+        for sub in SUBDIRS {
+            let dir = self.root.join(sub);
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().eq_ignore_ascii_case("PLAYER.U2") && e.path().is_dir() {
+                    let Ok(inner) = std::fs::read_dir(e.path()) else { continue };
+                    for f in inner.flatten() {
+                        if f.file_name().to_string_lossy().eq_ignore_ascii_case("PLAYER") {
+                            return Some(f.path());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn load_cga_picture(&self, name: &str) -> Result<IndexedImage> {
+        decode_cga_screen(&self.read(name)?)
+    }
+
+    pub fn load_ega_picture(&self, name: &str) -> Result<IndexedImage> {
+        decode_ega_screen(&self.read(name)?)
+    }
+}
+
+/// Files the engine cannot start without.
+pub const REQUIRED_EXE: &str = "ULTIMAII.EXE";
+
+impl GameDir {
+    /// The required files this folder lacks (empty: maps can be viewed).
+    pub fn missing(&self) -> Vec<String> {
+        let mut m = Vec::new();
+        if self.find(REQUIRED_EXE).is_none() {
+            m.push(REQUIRED_EXE.to_string());
+        }
+        if self.detect_video_mode().is_none() {
+            m.push("EGATILES or CGATILES".into());
+        }
+        if self.list_maps().is_empty() {
+            m.push("a map file (MAPX00, MAPG50, ...)".into());
+        }
+        m
+    }
+}
+
+/// The first of `candidates` holding every required file. Otherwise an error
+/// naming each place tried and what it lacks.
+pub fn locate(candidates: &[PathBuf]) -> std::result::Result<PathBuf, String> {
+    let mut tried = Vec::new();
+    for c in candidates {
+        let why = match GameDir::new(c) {
+            Err(_) => "no such folder".to_string(),
+            Ok(g) => {
+                let m = g.missing();
+                if m.is_empty() {
+                    return Ok(c.clone());
+                }
+                format!("missing {}", m.join(", "))
+            }
+        };
+        let line = format!("  {} ({why})", c.display());
+        if !tried.contains(&line) {
+            tried.push(line);
+        }
+    }
+    Err(format!(
+        "The Ultima II game files were not found.\n\nLooked in:\n{}\n\nNeeded: {}, EGATILES or CGATILES, and at least one map file \
+         (MAPX00, MAPX20, MAPG50, ...). The other files of the game (MONxnn, TLKxnn, PIC*, PLAYER, MONSTERS) are used when present.\n\n\
+         Copy the files of your own copy of Ultima II into one of the folders above, put this program next to them \
+         (or next to their ULTIMA2 folder), or start it with --game-dir <folder>.",
+        tried.join("\n"),
+        REQUIRED_EXE
+    ))
+}
+
+/// The folder the engine keeps its own data in: `$XDG_DATA_HOME/ultima2-engine`,
+/// else `$HOME/.local/share/ultima2-engine` (`%APPDATA%\ultima2-engine` on
+/// Windows when neither is set).
+pub fn data_dir_from(xdg: Option<PathBuf>, home: Option<PathBuf>, appdata: Option<PathBuf>) -> Option<PathBuf> {
+    let xdg = xdg.filter(|p| p.is_absolute());
+    let base = xdg.or_else(|| home.map(|h| h.join(".local/share"))).or(appdata)?;
+    Some(base.join("ultima2-engine"))
+}
+
+/// [`data_dir_from`] for this process's environment.
+pub fn data_dir() -> Option<PathBuf> {
+    let var = |k| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    data_dir_from(var("XDG_DATA_HOME"), var("HOME"), var("APPDATA"))
+}
+
+/// Candidate folders to search for the game files, in order.
+pub fn game_dir_candidates(cli: Option<PathBuf>, exe_dir: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut c = Vec::new();
+    if let Some(p) = cli {
+        c.push(p);
+    }
+    if let Some(p) = std::env::var_os("U2_GAME_DIR").filter(|v| !v.is_empty()) {
+        c.push(PathBuf::from(p));
+    }
+    if let Some(p) = exe_dir {
+        c.push(p.clone());
+        c.push(p);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        c.push(cwd);
+    }
+    if let Some(d) = data_dir() {
+        c.push(d.join("game"));
+    }
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locate_reports_each_place_and_what_it_lacks() {
+        let root = std::env::temp_dir().join(format!("u2-locate-{}", std::process::id()));
+        let empty = root.join("empty");
+        let full = root.join("full");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(full.join("ULTIMA2")).unwrap();
+        let inner = full.join("ULTIMA2");
+        std::fs::write(inner.join("ULTIMAII.EXE"), b"x").unwrap();
+        std::fs::write(inner.join("egatiles"), vec![0u8; EGA_TILES.expected_size()]).unwrap();
+        std::fs::write(inner.join("MAPX00"), vec![0u8; 4096]).unwrap();
+        let gone = root.join("gone");
+        let e = locate(&[gone.clone(), empty.clone()]).unwrap_err();
+        assert!(e.contains(&format!("{} (no such folder)", gone.display())), "{e}");
+        assert!(e.contains("missing ULTIMAII.EXE"), "{e}");
+        assert_eq!(locate(&[empty.clone(), full.clone()]).unwrap(), full);
+        std::fs::remove_file(inner.join("ULTIMAII.EXE")).unwrap();
+        assert!(locate(std::slice::from_ref(&full)).unwrap_err().contains("missing ULTIMAII.EXE"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn data_dir_prefers_xdg() {
+        assert_eq!(data_dir_from(Some("/xdg".into()), Some("/home/u".into()), None).unwrap(), PathBuf::from("/xdg/ultima2-engine"));
+        assert_eq!(data_dir_from(None, Some("/home/u".into()), None).unwrap(), PathBuf::from("/home/u/.local/share/ultima2-engine"));
+    }
+}
