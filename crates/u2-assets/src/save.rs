@@ -48,7 +48,15 @@ pub mod off {
     pub const WORLD_X: usize = 0x5A;
     pub const WORLD_Y: usize = 0x5B;
     pub const ITEMS: usize = 0xA0; // 16 bytes: ring..tri-lithium
+    /// Spell counts for Light..Kill (9 bytes). File offsets restated from the
+    /// Ztats loop in `ULTIMAII.EXE`, which reads spells at DS:[di+0xB6] the
+    /// same way it reads weapons at DS:[di+0x76] and armour at DS:[di+0x96];
+    /// those memory addresses sit 0x36 above the known file offsets 0x41 and
+    /// 0x61, so the file spell table starts at 0xB7 - 0x36 = 0x81.
+    pub const SPELLS: usize = 0x81;
 }
+
+pub const SPELL_COUNT: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sex {
@@ -246,6 +254,9 @@ impl PlayerRecord {
     pub fn set_gold(&mut self, v: u16) {
         self.set_u16(off::GOLD, v);
     }
+    pub fn set_experience(&mut self, v: u16) {
+        self.set_u16(off::EXP, v);
+    }
 
     pub fn x(&self) -> u8 {
         self.byte(off::POS_X)
@@ -299,6 +310,64 @@ impl PlayerRecord {
             0
         }
     }
+    pub fn set_weapon(&mut self, i: usize, v: u8) {
+        if i < WEAPON_COUNT {
+            self.set_byte(off::WEAPONS + i, v);
+        }
+    }
+    pub fn set_armor(&mut self, i: usize, v: u8) {
+        if i < ARMOR_COUNT {
+            self.set_byte(off::ARMOR + i, v);
+        }
+    }
+    pub fn set_item(&mut self, i: usize, v: u8) {
+        if i < ITEM_COUNT {
+            self.set_byte(off::ITEMS + i, v);
+        }
+    }
+    pub fn set_ready_weapon(&mut self, v: u8) {
+        self.set_byte(off::READY_WEAPON, v);
+    }
+    pub fn set_ready_armor(&mut self, v: u8) {
+        self.set_byte(off::READY_ARMOR, v);
+    }
+    pub fn set_ready_spell(&mut self, v: u8) {
+        self.set_byte(off::READY_SPELL, v);
+    }
+    pub fn set_torches(&mut self, v: u8) {
+        self.set_byte(off::TORCHES, v);
+    }
+    pub fn set_keys(&mut self, v: u8) {
+        self.set_byte(off::KEYS, v);
+    }
+    pub fn set_tools(&mut self, v: u8) {
+        self.set_byte(off::TOOLS, v);
+    }
+
+    /// Count of spell `i` (0 = Light .. 8 = Kill).
+    pub fn spell(&self, i: usize) -> u8 {
+        if i < SPELL_COUNT {
+            self.byte(off::SPELLS + i)
+        } else {
+            0
+        }
+    }
+    pub fn set_spell(&mut self, i: usize, v: u8) {
+        if i < SPELL_COUNT {
+            self.set_byte(off::SPELLS + i, v);
+        }
+    }
+
+    pub fn world_x(&self) -> u8 {
+        self.byte(off::WORLD_X)
+    }
+    pub fn world_y(&self) -> u8 {
+        self.byte(off::WORLD_Y)
+    }
+    pub fn set_world_pos(&mut self, x: u8, y: u8) {
+        self.set_byte(off::WORLD_X, x);
+        self.set_byte(off::WORLD_Y, y);
+    }
 
     /// Tile used to draw the party on an overworld map.
     pub fn actor_tile(&self) -> u8 {
@@ -332,6 +401,8 @@ mod tests {
         p.set_byte(off::WEAPONS + 4, 1); // sword
         p.set_byte(off::ARMOR + 2, 1); // chain
         p.set_byte(off::ITEMS, 2); // rings
+        p.set_spell(0, 5); // Light
+        p.set_world_pos(12, 13);
         p
     }
 
@@ -371,6 +442,8 @@ mod tests {
         assert_eq!(p.weapon(4), 1);
         assert_eq!(p.armor(2), 1);
         assert_eq!(p.item(0), 2);
+        assert_eq!(p.spell(0), 5);
+        assert_eq!((p.world_x(), p.world_y()), (12, 13));
         assert_eq!(p.actor_tile(), 60);
         assert_eq!(p.class().unwrap().tile_id(), 60);
         assert_eq!(Class::Wizard.tile_id(), 62);

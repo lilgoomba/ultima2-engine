@@ -157,6 +157,58 @@ impl GameDir {
         MapMonsters::parse(&self.read(&id.mon_name())?)
     }
 
+    pub fn load_play_monsters(&self, id: MapId) -> Result<MapMonsters> {
+        MapMonsters::parse(&self.read_play(&id.mon_name())?)
+    }
+
+    pub fn load_play_talk(&self, id: MapId) -> Result<TalkFile> {
+        // Talk files are not snapshotted under PLAYER.U2/.
+        TalkFile::parse(&self.read(&id.tlk_name())?)
+    }
+
+    /// Directory used by the Upgrade for in-progress saves (`PLAYER.U2/`).
+    pub fn player_u2_dir(&self) -> PathBuf {
+        if let Some(existing) = self.find_player_u2_dir() {
+            return existing;
+        }
+        self.root.join("PLAYER.U2")
+    }
+
+    fn find_player_u2_dir(&self) -> Option<PathBuf> {
+        for sub in SUBDIRS {
+            let dir = self.root.join(sub);
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().eq_ignore_ascii_case("PLAYER.U2") && e.path().is_dir() {
+                    return Some(e.path());
+                }
+            }
+        }
+        None
+    }
+
+    /// Write `PLAYER` and outdoor map/monster snapshots into `PLAYER.U2/`.
+    /// Settlement interiors are not written (the original only saves outdoors).
+    /// Master files outside `PLAYER.U2/` are never touched.
+    pub fn write_player_u2(&self, player: &PlayerRecord, maps: &[(MapId, &crate::map::WorldMap)], mons: &[(MapId, &MapMonsters)]) -> Result<PathBuf> {
+        let dir = self.player_u2_dir();
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("PLAYER"), player.to_bytes())?;
+        for (id, map) in maps {
+            if id.ones() != 0 {
+                continue;
+            }
+            std::fs::write(dir.join(id.file_name()), map.to_bytes())?;
+        }
+        for (id, mon) in mons {
+            if id.ones() != 0 {
+                continue;
+            }
+            std::fs::write(dir.join(id.mon_name()), mon.raw.clone())?;
+        }
+        Ok(dir)
+    }
+
     pub fn load_global_monsters(&self) -> Result<GlobalMonsters> {
         GlobalMonsters::parse(&self.read("MONSTERS")?)
     }
@@ -305,6 +357,44 @@ mod tests {
         assert_eq!(locate(&[empty.clone(), full.clone()]).unwrap(), full);
         std::fs::remove_file(inner.join("ULTIMAII.EXE")).unwrap();
         assert!(locate(std::slice::from_ref(&full)).unwrap_err().contains("missing ULTIMAII.EXE"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn write_player_u2_round_trips_in_a_temp_folder() {
+        use crate::map::{MapGroup, MapId, WorldMap, MAP_CORE_SIZE};
+        use crate::monsters::MapMonsters;
+        use crate::save::PlayerRecord;
+        let root = std::env::temp_dir().join(format!("u2-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // required files so GameDir::new is enough (write does not check missing())
+        std::fs::write(root.join("ULTIMAII.EXE"), b"x").unwrap();
+        let g = GameDir::new(&root).unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_name("Saver");
+        p.set_hits(100);
+        p.set_food(50);
+        p.set_pos(3, 4);
+        p.set_spell(0, 7);
+        let mut cells = vec![8u8; MAP_CORE_SIZE];
+        cells[4 * 64 + 3] = 12;
+        let map = WorldMap::parse_named(&cells, Some(MapId { group: MapGroup::X, number: 20 })).unwrap();
+        let mon = MapMonsters::empty();
+        let dir = g.write_player_u2(&p, &[(MapId { group: MapGroup::X, number: 20 }, &map)], &[(MapId { group: MapGroup::X, number: 20 }, &mon)]).unwrap();
+        assert!(dir.ends_with("PLAYER.U2"));
+        let loaded = g.load_player().unwrap();
+        assert_eq!(loaded.name(), "Saver");
+        assert_eq!((loaded.x(), loaded.y()), (3, 4));
+        assert_eq!(loaded.spell(0), 7);
+        let map_bytes = std::fs::read(dir.join("MAPX20")).unwrap();
+        assert_eq!(map_bytes.len(), MAP_CORE_SIZE);
+        assert_eq!(map_bytes[4 * 64 + 3], 12);
+        assert_eq!(std::fs::read(dir.join("MONX20")).unwrap().len(), 256);
+        // town snapshots must be refused
+        let town = MapId { group: MapGroup::X, number: 22 };
+        g.write_player_u2(&p, &[(town, &map)], &[]).unwrap();
+        assert!(!dir.join("MAPX22").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
