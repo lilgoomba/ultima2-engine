@@ -109,6 +109,22 @@ impl MapId {
         };
         format!("TLK{g}{:02}", self.number)
     }
+
+    pub fn tens(self) -> u8 {
+        self.number / 10
+    }
+
+    pub fn ones(self) -> u8 {
+        self.number % 10
+    }
+
+    pub fn with_ones(self, ones: u8) -> MapId {
+        MapId { group: self.group, number: self.tens() * 10 + ones }
+    }
+
+    pub fn planet(self) -> MapId {
+        self.with_ones(0)
+    }
 }
 
 impl std::fmt::Display for MapId {
@@ -125,8 +141,8 @@ pub enum Terrain {
     Grass,
     Forest,
     Mountain,
-    /// Tile 5 is not named in the public table.
-    Unknown5,
+    /// Tile 5: a village (the smallest settlement; last map digit 1).
+    Village,
     Town,
     Tower,
     Castle,
@@ -176,7 +192,7 @@ impl Terrain {
             2 => Terrain::Grass,
             3 => Terrain::Forest,
             4 => Terrain::Mountain,
-            5 => Terrain::Unknown5,
+            5 => Terrain::Village,
             6 => Terrain::Town,
             7 => Terrain::Tower,
             8 => Terrain::Castle,

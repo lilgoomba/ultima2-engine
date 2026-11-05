@@ -8,12 +8,14 @@
 
 pub mod demo;
 pub mod error;
+pub mod exe;
 pub mod gamedir;
 pub mod map;
 pub mod monsters;
 pub mod palette;
 pub mod pictures;
 pub mod render;
+pub mod rules;
 pub mod save;
 pub mod talk;
 pub mod tiles;
