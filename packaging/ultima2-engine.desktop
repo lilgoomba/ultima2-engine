@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ultima II (ultima2-engine)
+GenericName=Role-playing game engine
+Comment=Play Ultima II from your own copy of the game files
+Exec=u2
+Icon=ultima2-engine
+Terminal=false
+Categories=Game;RolePlaying;
+Keywords=ultima;rpg;retro;dos;
