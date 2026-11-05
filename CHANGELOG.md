@@ -16,3 +16,10 @@ No tagged releases yet; entries are by milestone.
 - `u2`, an engine front-end that locates your game files and opens the
   same preview. A playable game is not implemented yet.
 - Tests that skip when `U2_GAME_DIR` is unset.
+- `PLAYER` field table (stats, hits, food, gold, position, inventory,
+  ready items, sex/race/class) and per-map `MON*` parallel arrays.
+- Runtime strings and era labels read from the user's `ULTIMAII.EXE`;
+  overworld settlement entry mapped by tile type to `MAP*` ones-digits.
+- Outdoor movement on planet maps in `u2`: walk, wrap, passability, food
+  per turn. Combat, boarding, interiors and time doors are reported but
+  not performed. `--preview` restores the map viewer.

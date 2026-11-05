@@ -12,6 +12,7 @@ pub mod exe;
 pub mod gamedir;
 pub mod map;
 pub mod monsters;
+pub mod overworld;
 pub mod palette;
 pub mod pictures;
 pub mod render;

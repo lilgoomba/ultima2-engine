@@ -1,6 +1,6 @@
 # Ultima II (DOS) — data file & format specification
 
-Status: **draft 0.1 (2026-11-05)**. Compiled from public community
+Status: **draft 0.2 (2026-11-05)**. Compiled from public community
 documentation and checked against a legally owned original copy (the DOS
 release from the *Ultima 1-3* CD-ROM, with the Exodus Project *Ultima II
 Upgrade* files present in the same folder).
@@ -150,7 +150,7 @@ decoded sheets [M-decode]:
 | 2 | Grass |
 | 3 | Forest |
 | 4 | Mountain |
-| 5 | (unnamed in the public table) |
+| 5 | Village (not named in [S1]; VERIFIED by pairing with `MAP*n1` files) |
 | 6 | Town |
 | 7 | Tower |
 | 8 | Castle |
@@ -301,13 +301,28 @@ Per-map files pair with the map of the same id and group. Core size
 `MONSTERS` file is a 2,048-byte core plus a 128-byte tail (2,176
 bytes). VERIFIED (original data) [M-size][M-trailer].
 
-The record layout inside those cores is not described by the public
-pages we consulted ([S4] lists the files without a field table). Bytes
-that look like coordinates (values in 0..=63) appear in town files;
-many wilderness files are all zeros. Layout: **UNKNOWN**. The engine
-keeps the 256- or 2,048-byte core verbatim so a later pass can fill
-this in (including, if needed, reading a table from the user's
-`ULTIMAII.EXE` at run time).
+**Per-map layout** (`MONxnn` / `MONgnn`). Five parallel arrays of 32
+slots, VERIFIED (original data) [M-save]: a freshly installed
+wilderness file is all zeros; after play, every occupied slot's `(x, y)`
+matches a cell the save's copy of the map changed, `cell` equals that
+map byte (tile id × 4), and `terrain` equals the original map byte.
+
+| Offset | Length | Field |
+|---:|---:|---|
+| 0x00 | 32 | X coordinate, one byte per slot |
+| 0x20 | 32 | Y coordinate |
+| 0x40 | 32 | Hits |
+| 0x60 | 32 | Current map cell (tile id × 4) |
+| 0x80 | 32 | Original terrain byte (restored when the creature leaves) |
+| 0xA0 | 96 | unused (zeros on the files we checked) |
+
+An empty slot has `cell == 0` and `hits == 0` (coordinates may be stale).
+Town files use the same layout for NPCs (guards, shopkeepers, and so on).
+
+**`MONSTERS` (global).** Size VERIFIED (2,048 + optional 128). The bytes
+look like packed coordinate pairs, but the record grouping is not yet
+established. Layout: **UNKNOWN**. The engine keeps the 2,048-byte core
+verbatim.
 
 ---
 
@@ -317,20 +332,56 @@ The logical record is 256 bytes. `PLAYER` in the game folder is often
 384 bytes (256 plus the usual `0x1A` tail); `PLAYER.U2/PLAYER` is 256
 bytes. VERIFIED (original data) [M-size][M-trailer].
 
-Offset `0x00` is an ASCIIZ name of at most 16 bytes (the buffer is 16
-bytes long). VERIFIED (original data) on `PLAYER.U2/PLAYER`. A
-fresh `PLAYER` in the game folder may be all zeros (empty name).
+Offset `0x00` is an ASCIIZ name of at most 16 bytes. VERIFIED (original
+data) on `PLAYER.U2/PLAYER`. A fresh `PLAYER` in the game folder may be
+all zeros (empty name).
 
-The rest of the 256 bytes (attributes, hits, food, gold, position, map
-id, inventory, quest flags, and so on) is **UNKNOWN** in this draft.
-Public sources name the file but do not publish a field table [S4].
-The engine preserves the raw record so later work can establish the
-layout by save diffs ([M-save] style) without embedding any player's
-values.
+The other documented fields were published as a hex-cheat table [S7]
+and checked against the owned in-progress save ([M-save]: the values
+are internally consistent, and sex/race/class match the executable's
+creation menu). No character's name or scores are stored in this
+repository.
+
+| Offset | Type | Field | Status |
+|---:|---|---|---|
+| 0x00 | ASCIIZ[16] | Name | VERIFIED (original data) |
+| 0x10 | u8 `'M'`/`'F'` | Sex | VERIFIED (original data); creation strings in `ULTIMAII.EXE` |
+| 0x11 | u8 1..=4 | Race (1 Human, 2 Elf, 3 Dwarf, 4 Hobbit) | VERIFIED (original data) against the creation menu |
+| 0x12 | u8 1..=4 | Class (1 Fighter, 2 Cleric, 3 Wizard, 4 Thief) | VERIFIED (original data) |
+| 0x13 | u8 | Ready weapon (0 = hands, 1..=9 = dagger..quicksword) | VERIFIED by consistency with owned counts and the EXE name list |
+| 0x15 | u8 | Strength | VERIFIED (original data) [S7] |
+| 0x16 | u8 | Agility | VERIFIED [S7] |
+| 0x17 | u8 | Stamina | VERIFIED [S7] |
+| 0x18 | u8 | Charisma | VERIFIED [S7] |
+| 0x19 | u8 | Wisdom | VERIFIED [S7] |
+| 0x1A | u8 | Intelligence | VERIFIED [S7] |
+| 0x1B | u16le | Hits | VERIFIED [S7] |
+| 0x1D | u16le | Food | VERIFIED [S7] |
+| 0x20 | u16le | Experience | VERIFIED [S7] |
+| 0x22 | u16le | Gold | VERIFIED [S7] |
+| 0x24 | u8 | X position (0..=63) | VERIFIED (original data): in range, next to the numeric block |
+| 0x25 | u8 | Y position (0..=63) | VERIFIED (original data) |
+| 0x2C | u8 | Ready armour (0 = skin, 1..=6 = cloth..power) | VERIFIED by consistency with owned counts and the EXE name list |
+| 0x2D | u8 | Ready spell (0 = none, 1..=9) | consistent with a fighter (no spells) |
+| 0x2E | u8 | Torches | VERIFIED [S7] |
+| 0x2F | u8 | Keys | VERIFIED [S7] |
+| 0x30 | u8 | Tools | VERIFIED [S7] |
+| 0x41 | u8[9] | Weapon counts (dagger .. quicksword) | VERIFIED [S7] |
+| 0x5A | u8 | Overworld return X (written when entering a settlement) | VERIFIED from the enter-town code next to `"-Town"` in `ULTIMAII.EXE` (memory offsets 0x00/0x01 copied to 0x5A/0x5B) |
+| 0x5B | u8 | Overworld return Y | VERIFIED as above |
+| 0x61 | u8[6] | Armour counts (cloth .. power) | VERIFIED [S7] |
+| 0xA0 | u8[16] | Special items (ring .. tri-lithium) | VERIFIED [S7] |
+
+**UNKNOWN** in the 256-byte record: which planet map the party is on
+(the X/Y pair is stored, but not a `MAPXnn` / `MAPGnn` id we have
+located); bytes 0x14, 0x1F, 0x26–0x2B, 0x31–0x59 (except 0x5A/0x5B),
+0x67–0x9F, 0xB0–0xFF. Spell *counts* (as opposed to the ready-spell
+index) have not been placed.
 
 `PLAYER.U2/` also holds 4,096-byte map cores and 256-byte monster
-cores for places the save has visited (§2, §4). The engine does not
-yet write this directory.
+cores for places the save has visited (§2, §4). The engine prefers
+those copies when playing, so spawned creatures are visible, but it
+does not yet write this directory.
 
 ---
 
@@ -361,19 +412,91 @@ UNKNOWN pending a study of how `ULTIMAII.EXE` selects them.
 
 ---
 
-## 10. What this milestone does not cover
+## 10. Pictures (when they are shown)
 
-The following are known to exist but are not specified here yet:
+Which picture is shown when (title, town, dungeon, space, ending) is
+UNKNOWN pending a fuller study of how `ULTIMAII.EXE` selects them.
+See §9 for the pixel formats.
 
-* Movement, food, combat, time doors, and other game rules (hard-coded
-  in `ULTIMAII.EXE`; to be restated from observation and, where a table
-  is needed, read from the user's executable at run time).
-* The mapping from an overworld town/castle/dungeon/sign tile to a
-  destination `MapId`.
+---
+
+## 11. Tables and strings in `ULTIMAII.EXE`
+
+The Upgrade / CD-ROM executable used for verification is 37,344 bytes
+(MZ). The engine never copies its strings or tables into the
+repository; `u2-assets::exe::Exe` reads them at run time from the
+user's file. Offsets below are **file offsets**. VERIFIED (original
+data) by locating the NUL-terminated strings in the owned copy.
+
+| File offset | Contents |
+|---:|---|
+| 0x4F53 | Weapon names, 10 strings: Hands, Dagger, Mace, Axe, Bow, Sword, Great Sword, Light Sword, Phaser, Quick Sword |
+| 0x4F9E | Armour names, 7 strings: Skin, Cloth, Leather, Chain, Plate, Reflect, Power |
+| 0x4FCB | Spell names, 10 strings: None, Light, Down Ladder, Up Ladder, PassWall, Surface, Prayer, Magic Missile, Blink, Kill |
+| 0x501D | Special-item names, 16 strings: Ring … Tri-lithium (order matches save offset 0xA0) |
+| 0x50D1 | Race names: Human, Elf, Dwarf, Hobbit |
+| 0x50E8 | Class names: Fighter, Cleric, Wizard, Thief |
+| 0x5269 / 0x5272 | `Male` / `Female` |
+| 0x3752 | `Anos: 2112 A.D.` (map tens digit 3) |
+| 0x3768 | `Anos: Legends!` (tens digit 4) |
+| 0x377D | `Anos: 9,000,000 B.C.` (tens digit 0, Pangea) |
+| 0x3798 | `Anos: 1423 B.C.` (tens digit 1) |
+| 0x37AE | `Anos: 1990 A.D.` (tens digit 2) |
+| 0x0C04 | `--Invalid move!` |
+| 0x3612 … 0x36EF | `-Village`, `-Town`, `-Tower`, `-Castle`, `-Dungeon` |
+| 0x1F20, 0x2052, 0x199B, 0x17E7 | Armour shoppe, weapons shoppe, food-cost prompt, pub welcome |
+
+Shop *prices* (the number printed after "The food here costs", weapon
+and armour prices, hotel training) have not been traced yet: **UNKNOWN**.
+
+**Overworld entry.** Walking onto a settlement tile does not look up
+coordinates in the executable (those pairs are not stored as `x,y`
+runs). Each planet map has at most one village (tile 5), town (6),
+castle (8), tower (7) and dungeon (9). The destination is the same
+group and tens digit with ones digit 1, 2, 3, 4 or 5 respectively.
+VERIFIED (original data): `MAPX20` has one of each feature and the
+files `MAPX21`…`MAPX25` exist; `MAPX00` has a castle and `MAPX03`
+exists. Signposts (tile 10) stay on the planet map; time doors are
+not stored in the static map files we checked (they appear at run
+time). The time-door spawn / destination table is **UNKNOWN**.
+
+---
+
+## 12. Outdoor movement, passability, food and time
+
+Restated from the manual [S8], public command lists, and the
+passability implied by the tile types:
+
+* Planet maps wrap (a torus). Walking off the west edge appears on the
+  east, and the same for north/south. CONFIRMED (standard behaviour of
+  this overworld; `--Invalid move!` is used for blocked tiles, not
+  edges).
+* On foot, grass, swamp, forest, road, empty ground, letters and
+  signposts are walkable. Water, mountains, walls and force fields
+  block (`--Invalid move!`). Stepping onto a creature is combat (not
+  specified here yet). Stepping onto a horse/ship/plane/rocket is
+  boarding (not specified here yet).
+* Each turn, including Pass, consumes 1 food while on foot [S8]. When
+  food reaches 0 the adventurer starves. Hits reaching 0 is death
+  (combat is the usual cause; not specified here yet).
+* A blocked step does not consume food or advance the turn.
+* The era banner for the current planet is the tens digit of the map
+  number, read from the executable (§11).
+
+The engine implements the walk/block/food/wrap rules and reports
+(without yet performing) combat, boarding, settlement entry and time
+doors.
+
+---
+
+## 13. What this milestone does not cover
+
+* Combat, boarding transports, settlement interiors, dungeon crawling,
+  time-door travel, shops and conversation.
 * Sound / PC speaker, display drivers (`ega.drv`, `cga.drv`), and
   Upgrade theme selection beyond noting that `U2.CFG` can name a
   theme folder.
-* Writing saves, or the full `PLAYER` field table.
+* Writing saves.
 
 ---
 
@@ -392,3 +515,7 @@ The following are known to exist but are not specified here yet:
   (<https://exodus.voyd.net/2018/06/02/custom-tilesets-themes/>)
 * **[S6]** IBM EGA/CGA 16-colour RGBI default palette (public hardware
   documentation)
+* **[S7]** RPGClassics, "Ultima 2: Revenge of the Enchantress - Cheats"
+  (hex-cheat table of `PLAYER` offsets),
+  <https://shrines.rpgclassics.com/pc/ultima2/cheats.shtml>
+* **[S8]** *Ultima II* player manual (food dwindles each turn)

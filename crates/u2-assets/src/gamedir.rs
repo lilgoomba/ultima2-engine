@@ -5,6 +5,7 @@
 //! sub-directories used by GOG/DOSBox packaging.
 
 use crate::error::{AssetError, Result};
+use crate::exe::Exe;
 use crate::map::{AnyMap, MapId};
 use crate::monsters::{GlobalMonsters, MapMonsters};
 use crate::pictures::{decode_cga_screen, decode_ega_screen, IndexedImage};
@@ -80,6 +81,31 @@ impl GameDir {
         [VideoMode::Ega, VideoMode::Cga].into_iter().find(|m| self.find(m.world_tiles().file_name).is_some())
     }
 
+    /// Like [`find`], but prefers a file of the same name inside `PLAYER.U2/`
+    /// (the Upgrade's in-progress save folder) when one exists.
+    pub fn find_play(&self, name: &str) -> Option<PathBuf> {
+        for sub in SUBDIRS {
+            let dir = self.root.join(sub);
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().eq_ignore_ascii_case("PLAYER.U2") && e.path().is_dir() {
+                    let Ok(inner) = std::fs::read_dir(e.path()) else { continue };
+                    for f in inner.flatten() {
+                        if f.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
+                            return Some(f.path());
+                        }
+                    }
+                }
+            }
+        }
+        self.find(name)
+    }
+
+    pub fn read_play(&self, name: &str) -> Result<Vec<u8>> {
+        let p = self.find_play(name).ok_or_else(|| AssetError::NotFound(name.to_string()))?;
+        Ok(std::fs::read(p)?)
+    }
+
     pub fn load_tiles(&self, mode: VideoMode) -> Result<TileSet> {
         let spec = mode.world_tiles();
         TileSet::decode_spec(&self.read(spec.file_name)?, &spec)
@@ -87,6 +113,16 @@ impl GameDir {
 
     pub fn load_map(&self, id: MapId) -> Result<AnyMap> {
         AnyMap::parse(&self.read(&id.file_name())?, Some(id))
+    }
+
+    /// Load a map, preferring the in-progress copy under `PLAYER.U2/` so
+    /// spawned creatures (written into the map) are visible.
+    pub fn load_play_map(&self, id: MapId) -> Result<AnyMap> {
+        AnyMap::parse(&self.read_play(&id.file_name())?, Some(id))
+    }
+
+    pub fn load_exe(&self) -> Result<Exe> {
+        Exe::new(self.read(REQUIRED_EXE)?)
     }
 
     pub fn load_map_named(&self, name: &str) -> Result<AnyMap> {

@@ -5,10 +5,11 @@ copy** of the game: the CD-ROM *Ultima 1-3* collection or the GOG.com
 edition. The AppImage contains the engine and SDL2, but **no game
 files**.
 
-**Status: early.** This build is a map viewer, not a playable game. It
-opens a scrollable preview of the worlds, towns, dungeons and towers in
-your copy. Gameplay (movement, combat, time doors, talking, saving) is
-not implemented yet.
+**Status: early.** With a saved character this build lets you walk the
+outdoor (planet) maps: movement, wrap, passability and food. Combat,
+boarding ships and horses, entering towns, dungeons and time doors,
+talking and writing a save are not implemented yet. `--preview` opens
+the scrollable map viewer.
 
 ## 1. Download
 
@@ -55,9 +56,13 @@ The game folder is only ever read.
 
 ## 3. Starting
 
-With game files found, a map preview opens (`MAPX00` if present, otherwise
-the first map in the folder). `--map MAPX20` picks another; `[` and `]`
-cycle through every map. `--help` lists every option.
+With a named character in `PLAYER` or `PLAYER.U2/PLAYER`, the engine
+starts outdoor play (default `MAPX20` if that file exists). `--map MAPX10`
+picks another planet. Arrow keys or N/S/E/W walk; Space or P passes a
+turn; Esc quits. The window title shows hits, food, gold and position.
+
+`--preview` opens the scrollable map viewer (`MAPX00` if present).
+`[` and `]` cycle through every map there. `--help` lists every option.
 
 From a source checkout you can also run a demo that needs no game files
 (`cargo run -p u2view -- --demo`) and a richer viewer (`u2view`) with
@@ -67,13 +72,15 @@ From a source checkout you can also run a demo that needs no game files
 
 | Key | What it does |
 |---|---|
-| Arrow keys | Scroll (Shift: 8 cells) |
-| `[` / `]` or PageUp / PageDown | Previous / next map |
-| Home | Recentre |
+| Arrow keys or N/S/E/W | Walk one cell (play) |
+| Space or P | Pass a turn (play; food still decreases) |
 | Esc | Quit |
+| `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
+| `--preview`: `[` / `]` | Previous / next map |
+| `--preview`: Home | Recentre |
 
 ## 5. What is not here yet
 
-Movement, food, combat, shops, conversation, time travel, space flight
-and saving a playable character. Those belong to later milestones; this
-one established the file formats, a map viewer and the packaging pipeline.
+Combat, boarding, town and dungeon interiors, time doors, shops,
+conversation, space flight and writing a save. Outdoor walking, food and
+passability on planet maps are in this build.

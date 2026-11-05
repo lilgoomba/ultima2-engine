@@ -87,6 +87,25 @@ pub fn render_dungeon_atlas(map: &DungeonMap, tw: usize, th: usize) -> Vec<u8> {
     out
 }
 
+/// Draw `tile_id` at map cell (`mx`, `my`) inside a window whose top-left
+/// cell is (`left`, `top`). Used to overlay the party on the overworld.
+pub fn overlay_tile(out: &mut [u8], map_w: usize, map_h: usize, tiles: &TileSet, palette: &[Rgb; 16], left: isize, top: isize, cols: usize, rows: usize, mx: isize, my: isize, tile_id: usize) {
+    if mx < 0 || my < 0 || mx as usize >= map_w || my as usize >= map_h {
+        return;
+    }
+    let cx = mx - left;
+    let cy = my - top;
+    if cx < 0 || cy < 0 || cx as usize >= cols || cy as usize >= rows {
+        return;
+    }
+    if tile_id >= tiles.len() {
+        return;
+    }
+    let (tw, th) = (tiles.width, tiles.height);
+    let pitch = cols * tw * 3;
+    blit_tile(out, pitch, cx as usize * tw, cy as usize * th, cols * tw, &tiles.tiles[tile_id], tw, th, palette);
+}
+
 fn blit_tile(out: &mut [u8], pitch: usize, dx: usize, dy: usize, _dst_w: usize, tile: &[u8], tw: usize, th: usize, palette: &[Rgb; 16]) {
     for py in 0..th {
         let row = (dy + py) * pitch + dx * 3;

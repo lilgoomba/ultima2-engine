@@ -12,15 +12,17 @@ with SDL2, from a written specification. Linux first.
   * `EGATILES` and `CGATILES` (16×16, 65 tiles)
   * `MAPXnn` / `MAPGnn` planet, town, dungeon and tower maps
   * `TLKXnn` / `TLKGnn` talk files (bit-7 "encryption")
-  * `MONxnn` / `MONgnn` and `MONSTERS` (sizes; record layout still unknown)
-  * `PLAYER` / `PLAYER.U2/PLAYER` saves (name field; other offsets still unknown)
+  * `MONxnn` / `MONgnn` (32 slots: x, y, hits, cell, terrain) and `MONSTERS` (size; global layout still unknown)
+  * `PLAYER` / `PLAYER.U2/PLAYER` saves (name, sex/race/class, stats, hits, food, gold, position, inventory)
+  * runtime strings and era labels from the user's `ULTIMAII.EXE`
   * `PIC*` CGA screens and the Upgrade's `PIC*.EGA` pictures
   * case-insensitive game-folder discovery
   * a small software renderer
 * `u2view`: a scrollable map viewer, either for your own game files
   or for a fully synthetic `--demo` world.
-* `u2`: an engine front-end that finds your game folder and opens the
-  same preview. A playable game is not implemented yet.
+* `u2`: walks the outdoor maps of your save (arrows or N/S/E/W, Space/P
+  to pass). Food decreases each turn; mountains and water block on foot.
+  `--preview` is the older scrollable map viewer.
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,
   in conflict, or unknown.

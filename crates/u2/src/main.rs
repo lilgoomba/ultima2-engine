@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
-use u2_assets::map::{AnyMap, MapId};
+use u2_assets::map::{AnyMap, MapGroup, MapId, MapKind};
+use u2_assets::overworld::{OutdoorState, TurnKind};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
-use u2_assets::render::{render_dungeon_atlas, render_world};
+use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_world};
+use u2_assets::save::PlayerRecord;
 
 struct Args {
     game_dir: Option<PathBuf>,
@@ -22,22 +24,25 @@ struct Args {
     start: Option<(isize, isize)>,
     screenshot: Option<PathBuf>,
     map: Option<String>,
+    preview: bool,
 }
 
 const USAGE: &str = "\
-u2 - Ultima II engine (independent re-implementation; not yet playable)
+u2 - Ultima II engine (independent re-implementation)
 
 USAGE:
     u2 [--game-dir <path>] [options]
 
 The game files are located automatically (see PLAYING.md) unless --game-dir
-is given. This early build opens a map preview; a playable game is not
-implemented yet. For a demo without game files, build and run:
+is given. With a saved character this build walks the outdoor maps (movement,
+passability, food). Towns, combat and time doors are not implemented yet.
+--preview opens the scrollable map viewer. For a demo without game files:
     cargo run -p u2view -- --demo
 
 OPTIONS:
     --game-dir <path>     Folder of your legally owned Ultima II (DOS) install
-    --map <name>          Map to open (default: MAPX00, or the first found)
+    --map <name>          Map to open (play: default MAPX20 if present; preview: MAPX00)
+    --preview             Force the map viewer instead of outdoor play
     --mode <ega|cga>      Tile set to use (default: best available)
     --scale <n>           Pixel scale factor (default 3)
     --cols <n>            Visible columns (default 20)
@@ -46,10 +51,10 @@ OPTIONS:
     --screenshot <file>   Render one frame to a PNG and exit
     -h, --help            Show this help
 
-KEYS: arrows scroll (Shift = 8 cells), Home recentres, [ ] prev/next map, Esc quits.";
+KEYS (play): arrows or N/S/E/W move, Space/P pass, Esc quits.\n    KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None };
+    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -69,6 +74,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--screenshot" => a.screenshot = Some(val("--screenshot")?.into()),
             "--map" => a.map = Some(val("--map")?),
+            "--preview" => a.preview = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -104,6 +110,13 @@ fn run(a: Args) -> Result<(), String> {
     let candidates = gamedir::game_dir_candidates(a.game_dir.clone(), exe_dir());
     let root = gamedir::locate(&candidates)?;
     let g = GameDir::new(&root).map_err(|e| e.to_string())?;
+    if !a.preview {
+        if let Ok(player) = g.load_player() {
+            if !player.name().is_empty() && player.hits() > 0 {
+                return run_outdoor(&g, &a, player);
+            }
+        }
+    }
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let ids = g.list_maps();
@@ -236,6 +249,111 @@ fn run(a: Args) -> Result<(), String> {
                             (vx, vy) = centre(map);
                         }
                         _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+fn pick_planet(g: &GameDir, wanted: Option<&str>) -> Result<MapId, String> {
+    let ids = g.list_maps();
+    if let Some(name) = wanted {
+        if let Some(id) = MapId::parse(name) {
+            return Ok(id);
+        }
+        return Err(format!("not a map name: {name}"));
+    }
+    let prefer = MapId { group: MapGroup::X, number: 20 };
+    if ids.contains(&prefer) {
+        return Ok(prefer);
+    }
+    ids.into_iter().find(|i| i.kind() == Some(MapKind::Planet)).ok_or_else(|| "no planet map found".into())
+}
+
+fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String> {
+    let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
+    let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
+    let exe = g.load_exe().ok();
+    let map_id = pick_planet(g, a.map.as_deref())?;
+    let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
+        return Err(format!("{map_id} is not a planet map"));
+    };
+    let mut st = OutdoorState::new(player, world, map_id);
+    if let Some((x, y)) = a.start {
+        st.player.set_pos(x.clamp(0, 63) as u8, y.clamp(0, 63) as u8);
+    }
+    let palette = if mode == VideoMode::Cga { cga_as_16(&CGA_PALETTE_1_LOW) } else { EGA_PALETTE };
+    let (tw, th) = (tiles.width, tiles.height);
+    let (fb_w, fb_h) = ((a.cols * tw) as u32, (a.rows * th) as u32);
+
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let title = "ultima2-engine";
+    let window = video.window(title, fb_w * a.scale, fb_h * a.scale).position_centered().build().map_err(|e| e.to_string())?;
+    let mut canvas = match window.into_canvas().accelerated().present_vsync().build() {
+        Ok(c) => c,
+        Err(_) => video.window(title, fb_w * a.scale, fb_h * a.scale).build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?,
+    };
+    let tc = canvas.texture_creator();
+    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
+    let mut events = sdl.event_pump()?;
+
+    loop {
+        let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (st.map.width as isize - a.cols as isize).max(0));
+        let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (st.map.height as isize - a.rows as isize).max(0));
+        let mut fb = render_world(&st.map, &tiles, &palette, left, top, a.cols, a.rows);
+        overlay_tile(&mut fb, st.map.width, st.map.height, &tiles, &palette, left, top, a.cols, a.rows, st.player.x() as isize, st.player.y() as isize, st.player.actor_tile() as usize);
+        tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
+        canvas.clear();
+        canvas.copy(&tex, None, None)?;
+        if let Some(path) = &a.screenshot {
+            let (w, h) = canvas.output_size()?;
+            let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap_or_else(|_| Vec::new());
+            if pixels.len() == (w * h * 3) as usize {
+                write_png(path, w, h, &pixels)?;
+            } else {
+                write_png(path, fb_w, fb_h, &fb)?;
+            }
+            println!("saved screenshot to {}", path.display());
+            return Ok(());
+        }
+        canvas.present();
+        let era = exe.as_ref().map(|e| e.era_label(st.map_id.tens())).unwrap_or_default();
+        let status = format!(
+            "{title}  {}  Hits:{} Food:{} Gold:{}  {} ({},{})  {}  {}",
+            st.player.name(),
+            st.player.hits(),
+            st.player.food(),
+            st.player.gold(),
+            st.map_id,
+            st.player.x(),
+            st.player.y(),
+            era,
+            st.message
+        );
+        canvas.window_mut().set_title(&status).map_err(|e| e.to_string())?;
+
+        for ev in events.poll_iter() {
+            match ev {
+                Event::Quit { .. } | Event::KeyDown { keycode: Some(Keycode::Escape), .. } => return Ok(()),
+                Event::KeyDown { keycode: Some(k), .. } => {
+                    let kind = match k {
+                        Keycode::Left | Keycode::Num4 => Some(TurnKind::Move { dx: -1, dy: 0 }),
+                        Keycode::Right | Keycode::Num6 => Some(TurnKind::Move { dx: 1, dy: 0 }),
+                        Keycode::Up | Keycode::Num8 => Some(TurnKind::Move { dx: 0, dy: -1 }),
+                        Keycode::Down | Keycode::Num2 => Some(TurnKind::Move { dx: 0, dy: 1 }),
+                        Keycode::N => Some(TurnKind::Move { dx: 0, dy: -1 }),
+                        Keycode::S => Some(TurnKind::Move { dx: 0, dy: 1 }),
+                        Keycode::E => Some(TurnKind::Move { dx: 1, dy: 0 }),
+                        Keycode::W => Some(TurnKind::Move { dx: -1, dy: 0 }),
+                        Keycode::Space | Keycode::Period | Keycode::P => Some(TurnKind::Pass),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        st.apply(kind);
                     }
                 }
                 _ => {}

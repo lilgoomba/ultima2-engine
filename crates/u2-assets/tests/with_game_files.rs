@@ -7,6 +7,7 @@
 use u2_assets::gamedir::{GameDir, VideoMode};
 use u2_assets::map::{DungeonCell, MapId, MapKind, Terrain, MAP_CORE_SIZE};
 use u2_assets::pictures::{CGA_SCREEN_SIZE, EGA_SCREEN_SIZE, SCREEN_H, SCREEN_W};
+use u2_assets::rules::enter_destination;
 use u2_assets::tiles::{CGA_TILES, EGA_TILES};
 
 fn game_dir() -> Option<GameDir> {
@@ -189,4 +190,105 @@ fn lists_maps_and_classifies_them() {
     let maps = g.list_maps();
     assert!(!maps.is_empty(), "expected MAPX* / MAPG* files");
     assert!(maps.iter().any(|i| i.kind() == Some(MapKind::Planet)));
+}
+
+#[test]
+fn player_fields_are_in_documented_ranges() {
+    let Some(g) = game_dir() else { return };
+    if g.find("PLAYER").is_none() && g.find_play("PLAYER").is_none() {
+        eprintln!("skipped: no PLAYER file");
+        return;
+    }
+    let rec = g.load_player().unwrap();
+    assert_eq!(rec.raw.len(), 256);
+    let name = rec.name();
+    assert!(name.len() <= 16);
+    assert!(name.is_ascii(), "name should be ASCII");
+    if name.is_empty() {
+        return; // empty template
+    }
+    if let Some(sex) = rec.sex() {
+        let _ = sex;
+    } else {
+        // template or unrecognized; do not require a populated character
+        return;
+    }
+    assert!(rec.race().is_some(), "race 1..=4");
+    assert!(rec.class().is_some(), "class 1..=4");
+    assert!(rec.x() < 64 && rec.y() < 64, "position on the 64x64 map");
+    let _ = (rec.hits(), rec.food(), rec.experience(), rec.gold());
+}
+
+#[test]
+fn per_map_monsters_are_parallel_arrays() {
+    let Some(g) = game_dir() else { return };
+    let id = MapId::parse("MAPX20").unwrap();
+    let bytes = match g.read_play(&id.mon_name()) {
+        Ok(b) => b,
+        Err(_) => match g.read(&id.mon_name()) {
+            Ok(b) => b,
+            Err(_) => {
+                eprintln!("skipped: no MONX20");
+                return;
+            }
+        },
+    };
+    let mon = u2_assets::monsters::MapMonsters::parse(&bytes).unwrap();
+    let map = match g.load_play_map(id) {
+        Ok(u2_assets::map::AnyMap::World(m)) => m,
+        _ => {
+            eprintln!("skipped: MAPX20 unreadable");
+            return;
+        }
+    };
+    let mut n = 0;
+    for slot in mon.occupied() {
+        assert!(slot.x < 64 && slot.y < 64, "slot coordinate in range");
+        assert_eq!(map.cell(slot.x as usize, slot.y as usize), slot.cell, "slot cell matches the map at ({},{})", slot.x, slot.y);
+        n += 1;
+    }
+    let _ = n;
+}
+
+#[test]
+fn exe_string_lists_are_printable() {
+    let Some(g) = game_dir() else { return };
+    let exe = match g.load_exe() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("skipped: {e}");
+            return;
+        }
+    };
+    for i in 0..10 {
+        let s = exe.weapon_name(i);
+        assert!(!s.is_empty(), "weapon {i}");
+        assert!(s.chars().all(|c| c.is_ascii() && (c.is_ascii_graphic() || c == ' ')), "weapon {i} printable");
+    }
+    assert_ne!(exe.weapon_name(0), exe.weapon_name(1));
+    let era = exe.era_label(2);
+    assert!(!era.is_empty());
+    assert!(era.is_ascii());
+}
+
+#[test]
+fn overworld_features_map_to_existing_files() {
+    let Some(g) = game_dir() else { return };
+    let id = MapId::parse("MAPX20").unwrap();
+    if g.find(&id.file_name()).is_none() {
+        eprintln!("skipped: no MAPX20");
+        return;
+    }
+    let u2_assets::map::AnyMap::World(map) = g.load_map(id).unwrap() else { panic!("world") };
+    let mut seen = 0;
+    for y in 0..map.height {
+        for x in 0..map.width {
+            let ter = map.terrain(x, y);
+            if let Some(dest) = enter_destination(id, ter) {
+                seen += 1;
+                assert!(g.find(&dest.file_name()).is_some(), "{id} ({x},{y}) {ter:?} should have {dest}");
+            }
+        }
+    }
+    assert!(seen >= 5, "1990 Earth has village, town, castle, tower and dungeon ({seen})");
 }
