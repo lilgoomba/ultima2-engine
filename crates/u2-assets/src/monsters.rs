@@ -1,17 +1,47 @@
 //! Monster tables (`MONxnn` / `MONgnn` per map, and the global `MONSTERS`
 //! file). See docs/SPEC.md §7.
 //!
-//! File sizes are verified: each per-map file is a 256-byte core with an
-//! optional 128-byte DOS trailer; `MONSTERS` is a 2048-byte core with the
-//! same optional trailer. The record layout inside those cores is not
-//! yet documented in public sources we checked and is marked UNKNOWN;
-//! the raw bytes are preserved so a later pass can interpret them.
+//! Each per-map file is a 256-byte core (optional 128-byte DOS trailer)
+//! holding five parallel arrays of 32 slots: X, Y, hits, the map cell
+//! currently occupied (tile id × 4), and the terrain byte that was
+//! underneath the creature. `MONSTERS` is a 2048-byte core plus the same
+//! optional trailer; its inner layout is not fully established yet and is
+//! preserved verbatim.
 
 use crate::error::Result;
 use crate::split_core_trailer;
 
 pub const MAP_MONSTER_CORE: usize = 256;
 pub const GLOBAL_MONSTER_CORE: usize = 2048;
+pub const MAP_MONSTER_SLOTS: usize = 32;
+
+/// One occupied (or empty) slot in a per-map monster file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonsterSlot {
+    pub x: u8,
+    pub y: u8,
+    /// Hit points, or 0 when the slot is unused.
+    pub hits: u8,
+    /// Current map cell value (tile id × 4), matching the byte written
+    /// onto the map at `(x, y)`.
+    pub cell: u8,
+    /// Original terrain byte restored when the creature leaves the cell.
+    pub terrain: u8,
+}
+
+impl MonsterSlot {
+    pub fn empty() -> Self {
+        MonsterSlot { x: 0, y: 0, hits: 0, cell: 0, terrain: 0 }
+    }
+
+    pub fn is_occupied(self) -> bool {
+        self.cell != 0 || self.hits != 0
+    }
+
+    pub fn tile_id(self) -> u8 {
+        self.cell / 4
+    }
+}
 
 /// The 256-byte monster table that travels with one map.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +53,42 @@ impl MapMonsters {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let (core, _) = split_core_trailer(data, MAP_MONSTER_CORE)?;
         Ok(MapMonsters { raw: core.to_vec() })
+    }
+
+    pub fn empty() -> Self {
+        MapMonsters { raw: vec![0u8; MAP_MONSTER_CORE] }
+    }
+
+    pub fn slot(&self, i: usize) -> MonsterSlot {
+        if i >= MAP_MONSTER_SLOTS || self.raw.len() < MAP_MONSTER_CORE {
+            return MonsterSlot::empty();
+        }
+        MonsterSlot {
+            x: self.raw[i],
+            y: self.raw[MAP_MONSTER_SLOTS + i],
+            hits: self.raw[MAP_MONSTER_SLOTS * 2 + i],
+            cell: self.raw[MAP_MONSTER_SLOTS * 3 + i],
+            terrain: self.raw[MAP_MONSTER_SLOTS * 4 + i],
+        }
+    }
+
+    pub fn set_slot(&mut self, i: usize, s: MonsterSlot) {
+        if i >= MAP_MONSTER_SLOTS || self.raw.len() < MAP_MONSTER_CORE {
+            return;
+        }
+        self.raw[i] = s.x;
+        self.raw[MAP_MONSTER_SLOTS + i] = s.y;
+        self.raw[MAP_MONSTER_SLOTS * 2 + i] = s.hits;
+        self.raw[MAP_MONSTER_SLOTS * 3 + i] = s.cell;
+        self.raw[MAP_MONSTER_SLOTS * 4 + i] = s.terrain;
+    }
+
+    pub fn slots(&self) -> impl Iterator<Item = MonsterSlot> + '_ {
+        (0..MAP_MONSTER_SLOTS).map(|i| self.slot(i))
+    }
+
+    pub fn occupied(&self) -> impl Iterator<Item = MonsterSlot> + '_ {
+        self.slots().filter(|s| s.is_occupied())
     }
 }
 
@@ -54,6 +120,23 @@ mod tests {
         tail.extend(vec![0x1A; 128]);
         assert_eq!(MapMonsters::parse(&tail).unwrap().raw, data);
         assert!(MapMonsters::parse(&[0u8; 100]).is_err());
+    }
+
+    #[test]
+    fn parallel_arrays_round_trip() {
+        let mut m = MapMonsters::empty();
+        let s = MonsterSlot { x: 16, y: 5, hits: 16, cell: 48, terrain: 8 };
+        m.set_slot(1, s);
+        assert_eq!(m.slot(1), s);
+        assert!(!m.slot(0).is_occupied());
+        assert_eq!(m.occupied().count(), 1);
+        assert_eq!(m.slot(1).tile_id(), 12); // orc
+        let raw = m.raw.clone();
+        assert_eq!(raw[1], 16);
+        assert_eq!(raw[32 + 1], 5);
+        assert_eq!(raw[64 + 1], 16);
+        assert_eq!(raw[96 + 1], 48);
+        assert_eq!(raw[128 + 1], 8);
     }
 
     #[test]
