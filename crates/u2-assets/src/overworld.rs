@@ -1,9 +1,12 @@
-//! One outdoor turn on a planet map: movement, passability, food and the
-//! turn counter. Written from docs/SPEC.md §12.
+//! One turn of play: outdoor and town movement, boarding, combat, talking,
+//! shops, and dungeon/tower crawling. Written from docs/SPEC.md.
 
-use crate::map::{MapId, Terrain, WorldMap, MAP_HEIGHT, MAP_WIDTH};
-use crate::rules::{enter_destination, wrap, TileEffect, FOOD_PER_TURN};
+use crate::map::{DungeonCell, DungeonMap, MapId, MapKind, Terrain, WorldMap, DUNGEON_SIDE, MAP_HEIGHT, MAP_WIDTH};
+use crate::monsters::{MapMonsters, MonsterSlot};
+use crate::rules::{can_step, enter_destination, wrap, TileEffect, TransportKind, FOOD_PER_TURN};
 use crate::save::PlayerRecord;
+use crate::shops::{self, ShopKind};
+use crate::talk::TalkFile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnKind {
@@ -12,40 +15,100 @@ pub enum TurnKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingCmd {
+    Attack,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnResult {
     Moved,
     Passed,
     Blocked,
-    /// Stepped toward a creature; combat is not implemented.
-    Combat,
-    /// Stepped toward a settlement; entry is not implemented.
-    Entered {
+    /// A creature was struck. `killed` is set when its hits reached 0.
+    Combat {
+        dealt: u8,
+        killed: bool,
+    },
+    /// Caller should load `dest` and call [`PlayState::arrive`] or
+    /// [`PlayState::arrive_dungeon`].
+    NeedPlace {
         dest: MapId,
     },
-    /// Stepped toward a time door; travel is not implemented.
+    /// Stepped toward / entered a time door; travel is not implemented.
     TimeDoor,
-    /// Stepped toward a parked transport; boarding is not implemented.
-    Board,
+    Boarded(TransportKind),
+    Dismounted,
+    Talk {
+        text: String,
+    },
+    Shop {
+        kind: ShopKind,
+    },
+    Healed {
+        gained: u16,
+        cost: u16,
+    },
+    Bought {
+        what: String,
+        cost: u16,
+    },
+    NeedDirection,
     Starved,
     Dead,
 }
 
 #[derive(Debug, Clone)]
-pub struct OutdoorState {
+pub struct PlayState {
     pub player: PlayerRecord,
     pub map: WorldMap,
     pub map_id: MapId,
+    pub monsters: MapMonsters,
+    pub talk: Option<TalkFile>,
+    pub transport: TransportKind,
+    pub dungeon: Option<DungeonMap>,
+    pub dungeon_level: u8,
     pub message: String,
     pub turns: u32,
+    pub pending: Option<PendingCmd>,
+    /// Planet map set aside while the party is inside a settlement or dungeon.
+    pub overworld_stash: Option<(MapId, WorldMap, MapMonsters)>,
 }
 
-impl OutdoorState {
+/// Historical name used by the first outdoor-movement milestone.
+pub type OutdoorState = PlayState;
+
+impl PlayState {
     pub fn new(player: PlayerRecord, map: WorldMap, map_id: MapId) -> Self {
-        OutdoorState { player, map, map_id, message: String::new(), turns: 0 }
+        PlayState {
+            player,
+            map,
+            map_id,
+            monsters: MapMonsters::empty(),
+            talk: None,
+            transport: TransportKind::Foot,
+            dungeon: None,
+            dungeon_level: 0,
+            message: String::new(),
+            turns: 0,
+            pending: None,
+            overworld_stash: None,
+        }
+    }
+
+    pub fn in_dungeon(&self) -> bool {
+        self.dungeon.is_some()
+    }
+
+    pub fn outdoors(&self) -> bool {
+        !self.in_dungeon() && self.map_id.kind() == Some(MapKind::Planet)
     }
 
     pub fn alive(&self) -> bool {
         self.player.hits() > 0 && self.player.food() > 0
+    }
+
+    pub fn actor_tile(&self) -> u8 {
+        self.transport.tile_id().unwrap_or_else(|| self.player.actor_tile())
     }
 
     pub fn terrain_at(&self, x: u8, y: u8) -> Terrain {
@@ -54,6 +117,13 @@ impl OutdoorState {
 
     fn consume_food(&mut self) -> TurnResult {
         self.turns = self.turns.saturating_add(1);
+        // Ships and flying planes do not eat; on foot / horse / taxiing we
+        // keep the documented on-foot rate of 1 (SPEC §12). Plane food-free
+        // flight is represented by TransportKind::Plane.
+        let free = matches!(self.transport, TransportKind::Ship | TransportKind::Plane);
+        if free {
+            return TurnResult::Passed;
+        }
         let food = self.player.food();
         if food <= FOOD_PER_TURN {
             self.player.set_food(0);
@@ -70,6 +140,7 @@ impl OutdoorState {
             return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
         }
         self.message.clear();
+        self.pending = None;
         self.consume_food()
     }
 
@@ -77,41 +148,49 @@ impl OutdoorState {
         if !self.alive() {
             return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
         }
-        let nx = wrap(self.player.x() as i32 + dx, MAP_WIDTH);
-        let ny = wrap(self.player.y() as i32 + dy, MAP_HEIGHT);
+        self.pending = None;
+        if self.in_dungeon() {
+            return self.move_dungeon(dx, dy);
+        }
+        let width = if self.outdoors() { MAP_WIDTH } else { MAP_WIDTH };
+        let (nx, ny, off_map) = if self.outdoors() {
+            (wrap(self.player.x() as i32 + dx, MAP_WIDTH), wrap(self.player.y() as i32 + dy, MAP_HEIGHT), false)
+        } else {
+            let tx = self.player.x() as i32 + dx;
+            let ty = self.player.y() as i32 + dy;
+            if tx < 0 || ty < 0 || tx >= MAP_WIDTH as i32 || ty >= MAP_HEIGHT as i32 {
+                (0, 0, true)
+            } else {
+                (tx as u8, ty as u8, false)
+            }
+        };
+        let _ = width;
+        if off_map {
+            // Walking off a settlement returns to the planet.
+            if self.map_id.kind() == Some(MapKind::Town) {
+                let dest = self.map_id.planet();
+                self.message = format!("Leaving {dest}");
+                return TurnResult::NeedPlace { dest };
+            }
+            self.message = "Invalid move!".into();
+            return TurnResult::Blocked;
+        }
         let terrain = self.terrain_at(nx, ny);
-        match TileEffect::of(terrain) {
-            TileEffect::Walk | TileEffect::Sign => {
-                self.player.set_pos(nx, ny);
-                let r = self.consume_food();
-                if r != TurnResult::Starved {
-                    self.message.clear();
-                    TurnResult::Moved
-                } else {
-                    r
-                }
-            }
-            TileEffect::Blocked => {
-                self.message = "Invalid move!".into();
-                TurnResult::Blocked
-            }
-            TileEffect::Combat => {
-                self.message = "Combat is not implemented yet.".into();
-                TurnResult::Combat
-            }
-            TileEffect::Enter => {
-                let dest = enter_destination(self.map_id, terrain).unwrap_or(self.map_id);
-                self.message = format!("Entering {dest} is not implemented yet.");
-                TurnResult::Entered { dest }
-            }
-            TileEffect::TimeDoor => {
-                self.message = "Time doors are not implemented yet.".into();
-                TurnResult::TimeDoor
-            }
-            TileEffect::Board => {
-                self.message = "Boarding is not implemented yet.".into();
-                TurnResult::Board
-            }
+        let effect = TileEffect::of(terrain);
+        if matches!(effect, TileEffect::Combat) {
+            return self.attack_at(nx, ny);
+        }
+        if !can_step(terrain, self.transport) {
+            self.message = "Invalid move!".into();
+            return TurnResult::Blocked;
+        }
+        self.player.set_pos(nx, ny);
+        let r = self.consume_food();
+        if r == TurnResult::Starved {
+            r
+        } else {
+            self.message.clear();
+            TurnResult::Moved
         }
     }
 
@@ -121,6 +200,547 @@ impl OutdoorState {
             TurnKind::Move { dx, dy } => self.try_move(dx, dy),
         }
     }
+
+    /// E)nter: settlements and dungeons from their overworld icon; time doors
+    /// are reported until the spawn table is read from the executable.
+    pub fn enter(&mut self) -> TurnResult {
+        if !self.alive() {
+            return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
+        }
+        if self.transport != TransportKind::Foot {
+            self.message = "Only on foot!".into();
+            return TurnResult::Blocked;
+        }
+        if self.in_dungeon() {
+            self.message = "what?".into();
+            return TurnResult::Blocked;
+        }
+        let terrain = self.terrain_at(self.player.x(), self.player.y());
+        if TileEffect::of(terrain) == TileEffect::TimeDoor {
+            self.message = "Time doors are not implemented yet.".into();
+            return TurnResult::TimeDoor;
+        }
+        if let Some(dest) = enter_destination(self.map_id, terrain) {
+            self.player.set_world_pos(self.player.x(), self.player.y());
+            if self.outdoors() {
+                self.overworld_stash = Some((self.map_id, self.map.clone(), self.monsters.clone()));
+            }
+            self.message = format!("Entering {dest}");
+            TurnResult::NeedPlace { dest }
+        } else if self.map_id.kind() == Some(MapKind::Town) {
+            // E on an edge door / road also leaves a walled town.
+            let x = self.player.x();
+            let y = self.player.y();
+            let edge = x == 0 || y == 0 || x == 63 || y == 63;
+            if edge && matches!(terrain, Terrain::DoorOrI | Terrain::Road | Terrain::Grass | Terrain::Empty) {
+                let dest = self.map_id.planet();
+                self.message = format!("Leaving {dest}");
+                return TurnResult::NeedPlace { dest };
+            }
+            self.message = "what?".into();
+            TurnResult::Blocked
+        } else {
+            self.message = "what?".into();
+            TurnResult::Blocked
+        }
+    }
+
+    /// Load an overhead destination (town/castle/planet).
+    pub fn arrive(&mut self, dest: MapId, map: WorldMap, monsters: MapMonsters, talk: Option<TalkFile>) {
+        let coming_from_planet = self.map_id.kind() == Some(MapKind::Planet);
+        self.talk = talk;
+        self.dungeon = None;
+        self.pending = None;
+        if dest.kind() == Some(MapKind::Planet) {
+            if let Some((id, stashed, stashed_mon)) = self.overworld_stash.take() {
+                if id == dest {
+                    self.map = stashed;
+                    self.monsters = stashed_mon;
+                    self.map_id = dest;
+                    let (wx, wy) = (self.player.world_x(), self.player.world_y());
+                    self.player.set_pos(wx, wy);
+                    self.message = format!("{}", dest);
+                    return;
+                }
+                self.overworld_stash = Some((id, stashed, stashed_mon));
+            }
+            self.map = map;
+            self.map_id = dest;
+            self.monsters = monsters;
+            let (wx, wy) = (self.player.world_x(), self.player.world_y());
+            if wx < 64 && wy < 64 && (wx != 0 || wy != 0 || coming_from_planet) {
+                self.player.set_pos(wx, wy);
+            }
+        } else {
+            self.map = map;
+            self.map_id = dest;
+            self.monsters = monsters;
+            let (x, y) = entry_square(&self.map);
+            self.player.set_pos(x, y);
+        }
+        self.message = format!("{}", dest);
+    }
+
+    /// Load a dungeon or tower; the party appears on the surface-most ladder.
+    pub fn arrive_dungeon(&mut self, dest: MapId, dungeon: DungeonMap) {
+        let entry = if dest.kind() == Some(MapKind::Dungeon) {
+            dungeon.find_cell(0, DungeonCell::LadderUp).or_else(|| dungeon.find_cell(0, DungeonCell::LadderBoth))
+        } else {
+            dungeon.find_cell(0, DungeonCell::LadderDown).or_else(|| dungeon.find_cell(0, DungeonCell::LadderBoth))
+        };
+        let (x, y) = entry.unwrap_or((1, 1));
+        self.dungeon = Some(dungeon);
+        self.dungeon_level = 0;
+        self.map_id = dest;
+        self.player.set_pos(x, y);
+        self.pending = None;
+        self.message = format!("{}", dest);
+    }
+
+    pub fn board(&mut self) -> TurnResult {
+        if !self.alive() {
+            return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
+        }
+        if self.transport != TransportKind::Foot {
+            self.message = "Think again".into();
+            return TurnResult::Blocked;
+        }
+        let (px, py) = (self.player.x(), self.player.y());
+        let mut found = None;
+        for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let x = px as i32 + dx;
+            let y = py as i32 + dy;
+            if x < 0 || y < 0 || x >= MAP_WIDTH as i32 || y >= MAP_HEIGHT as i32 {
+                continue;
+            }
+            let t = self.terrain_at(x as u8, y as u8);
+            if let Some(kind) = TransportKind::from_terrain(t) {
+                found = Some((x as u8, y as u8, kind));
+                break;
+            }
+        }
+        let Some((x, y, kind)) = found else {
+            self.message = "Board what?".into();
+            return TurnResult::Blocked;
+        };
+        // Step onto the craft if we boarded from an adjacent square.
+        if (x, y) != (px, py) {
+            self.player.set_pos(x, y);
+        }
+        self.transport = kind;
+        self.message = match kind {
+            TransportKind::Horse => "Horse".into(),
+            TransportKind::Ship => "Ship".into(),
+            TransportKind::Plane => "Plane".into(),
+            TransportKind::Rocket => "Rocket".into(),
+            TransportKind::Foot => String::new(),
+        };
+        TurnResult::Boarded(kind)
+    }
+
+    /// X-it: leave the current craft on this cell (or the nearest water
+    /// for a ship if we can step onto adjacent land).
+    pub fn exit_craft(&mut self) -> TurnResult {
+        if self.transport == TransportKind::Foot {
+            self.message = "X-it what?".into();
+            return TurnResult::Blocked;
+        }
+        let (px, py) = (self.player.x(), self.player.y());
+        if self.transport == TransportKind::Ship {
+            let mut land = None;
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let x = px as i32 + dx;
+                let y = py as i32 + dy;
+                if x < 0 || y < 0 || x >= MAP_WIDTH as i32 || y >= MAP_HEIGHT as i32 {
+                    continue;
+                }
+                let t = self.terrain_at(x as u8, y as u8);
+                if can_step(t, TransportKind::Foot) {
+                    land = Some((x as u8, y as u8));
+                    break;
+                }
+            }
+            let Some((lx, ly)) = land else {
+                self.message = "Think again".into();
+                return TurnResult::Blocked;
+            };
+            if let Some(tile) = self.transport.tile_id() {
+                self.map.set_cell(px as usize, py as usize, tile * 4);
+            }
+            self.player.set_pos(lx, ly);
+        } else if let Some(tile) = self.transport.tile_id() {
+            self.map.set_cell(px as usize, py as usize, tile * 4);
+        }
+        self.transport = TransportKind::Foot;
+        self.message = "X-it".into();
+        TurnResult::Dismounted
+    }
+
+    pub fn start_attack(&mut self) -> TurnResult {
+        self.pending = Some(PendingCmd::Attack);
+        self.message = "Attack--".into();
+        TurnResult::NeedDirection
+    }
+
+    pub fn direction(&mut self, dx: i32, dy: i32) -> TurnResult {
+        match self.pending.take() {
+            Some(PendingCmd::Attack) => {
+                if self.in_dungeon() {
+                    self.message = "No foe there.".into();
+                    return TurnResult::Blocked;
+                }
+                let nx = if self.outdoors() { wrap(self.player.x() as i32 + dx, MAP_WIDTH) } else { (self.player.x() as i32 + dx).clamp(0, 63) as u8 };
+                let ny = if self.outdoors() { wrap(self.player.y() as i32 + dy, MAP_HEIGHT) } else { (self.player.y() as i32 + dy).clamp(0, 63) as u8 };
+                self.attack_at(nx, ny)
+            }
+            None => self.try_move(dx, dy),
+        }
+    }
+
+    fn attack_at(&mut self, x: u8, y: u8) -> TurnResult {
+        let terrain = self.terrain_at(x, y);
+        if TileEffect::of(terrain) != TileEffect::Combat && !matches!(terrain, Terrain::SeaMonster) {
+            self.message = "No foe there.".into();
+            return TurnResult::Blocked;
+        }
+        let Some(idx) = (0..32).find(|&i| {
+            let s = self.monsters.slot(i);
+            s.is_occupied() && s.x == x && s.y == y
+        }) else {
+            // Creature drawn on the map without a slot (or sea monster): still resolvable.
+            return self.finish_kill(x, y, None, 16);
+        };
+        let slot = self.monsters.slot(idx);
+        let dealt = strike_damage(&self.player);
+        let hits = slot.hits.saturating_sub(dealt);
+        if hits == 0 {
+            let raw_terrain = slot.terrain;
+            self.monsters.set_slot(idx, MonsterSlot::empty());
+            self.finish_kill(x, y, Some(raw_terrain), dealt)
+        } else {
+            let mut s = slot;
+            s.hits = hits;
+            self.monsters.set_slot(idx, s);
+            // A token counter-blow so combat is not free.
+            let counter = (slot.tile_id() / 4).max(1);
+            let hp = self.player.hits().saturating_sub(counter as u16);
+            self.player.set_hits(hp);
+            self.message = format!("Hit! ({dealt})");
+            if hp == 0 {
+                self.message = "You have died!".into();
+                return TurnResult::Dead;
+            }
+            TurnResult::Combat { dealt, killed: false }
+        }
+    }
+
+    fn finish_kill(&mut self, x: u8, y: u8, restore: Option<u8>, dealt: u8) -> TurnResult {
+        if let Some(t) = restore {
+            self.map.set_cell(x as usize, y as usize, t);
+        } else {
+            // Unknown underneath: default to grass (planet) or empty (town).
+            let fill = if self.outdoors() { 2 * 4 } else { 29 * 4 };
+            self.map.set_cell(x as usize, y as usize, fill);
+        }
+        let gold = (dealt as u16).max(1) * 2;
+        let exp = (dealt as u16).max(1);
+        self.player.set_gold(self.player.gold().saturating_add(gold));
+        self.player.set_experience(self.player.experience().saturating_add(exp));
+        self.message = format!("Killed--Gold+{gold}  Exp.+{exp}");
+        TurnResult::Combat { dealt, killed: true }
+    }
+
+    /// T)ransact with an adjacent (or current) NPC or shopkeeper.
+    pub fn transact(&mut self) -> TurnResult {
+        if !self.alive() {
+            return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
+        }
+        let (px, py) = (self.player.x() as i32, self.player.y() as i32);
+        let mut target = None;
+        for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let x = px + dx;
+            let y = py + dy;
+            if x < 0 || y < 0 || x >= MAP_WIDTH as i32 || y >= MAP_HEIGHT as i32 {
+                continue;
+            }
+            let t = self.terrain_at(x as u8, y as u8);
+            if matches!(t, Terrain::Shopkeep | Terrain::Jester | Terrain::King | Terrain::Guard | Terrain::Fighter | Terrain::Cleric | Terrain::Mage | Terrain::Thief) {
+                target = Some((x as u8, y as u8, t));
+                if !matches!(t, Terrain::Guard) {
+                    break;
+                }
+            }
+        }
+        let Some((x, y, t)) = target else {
+            self.message = "Transact-".into();
+            return TurnResult::Blocked;
+        };
+        if t == Terrain::King {
+            return self.heal_at_king();
+        }
+        if t == Terrain::Shopkeep {
+            if let Some(kind) = shops::shop_kind_at(&self.map, x as usize, y as usize) {
+                self.message = format!("{} Shoppe", kind.label());
+                return TurnResult::Shop { kind };
+            }
+        }
+        let text = self.dialogue_for(x, y);
+        self.message = text.clone();
+        TurnResult::Talk { text }
+    }
+
+    fn dialogue_for(&self, x: u8, y: u8) -> String {
+        let slot = (0..32).find(|&i| {
+            let s = self.monsters.slot(i);
+            s.is_occupied() && s.x == x && s.y == y
+        });
+        if let (Some(talk), Some(i)) = (self.talk.as_ref(), slot) {
+            if !talk.dialogues.is_empty() {
+                let d = &talk.dialogues[i % talk.dialogues.len()];
+                return d.rows().join(" ");
+            }
+        }
+        if let Some(talk) = self.talk.as_ref() {
+            if let Some(d) = talk.dialogues.first() {
+                return d.rows().join(" ");
+            }
+        }
+        "They have nothing to say.".into()
+    }
+
+    fn heal_at_king(&mut self) -> TurnResult {
+        const COST: u16 = 50;
+        const GAIN: u16 = 150;
+        if self.player.gold() < COST {
+            self.message = "Not enough gold.".into();
+            return TurnResult::Blocked;
+        }
+        self.player.set_gold(self.player.gold() - COST);
+        self.player.set_hits(self.player.hits().saturating_add(GAIN));
+        self.message = format!("The king heals you (+{GAIN} hits, -{COST} gold)");
+        TurnResult::Healed { gained: GAIN, cost: COST }
+    }
+
+    pub fn buy(&mut self, kind: ShopKind, choice: usize) -> TurnResult {
+        let cha = self.player.charisma();
+        let int = self.player.intelligence();
+        match kind {
+            ShopKind::Food => {
+                let cost = shops::food_price(cha, int);
+                if self.player.gold() < cost {
+                    self.message = "Not enough gold.".into();
+                    return TurnResult::Blocked;
+                }
+                self.player.set_gold(self.player.gold() - cost);
+                self.player.set_food(self.player.food().saturating_add(100));
+                self.message = format!("Food +100 (-{cost} gold)");
+                TurnResult::Bought { what: "food".into(), cost }
+            }
+            ShopKind::Weapons => {
+                let Some(cost) = shops::weapon_price(choice, cha, int) else {
+                    self.message = "No such weapon.".into();
+                    return TurnResult::Blocked;
+                };
+                if self.player.gold() < cost {
+                    self.message = "Not enough gold.".into();
+                    return TurnResult::Blocked;
+                }
+                self.player.set_gold(self.player.gold() - cost);
+                let i = choice - 1;
+                self.player.set_weapon(i, self.player.weapon(i).saturating_add(1));
+                self.message = format!("Bought weapon {choice} (-{cost} gold)");
+                TurnResult::Bought { what: format!("weapon {choice}"), cost }
+            }
+            ShopKind::Armour => {
+                let Some(cost) = shops::armor_price(choice, cha, int) else {
+                    self.message = "No such armour.".into();
+                    return TurnResult::Blocked;
+                };
+                if self.player.gold() < cost {
+                    self.message = "Not enough gold.".into();
+                    return TurnResult::Blocked;
+                }
+                self.player.set_gold(self.player.gold() - cost);
+                let i = choice - 1;
+                self.player.set_armor(i, self.player.armor(i).saturating_add(1));
+                self.message = format!("Bought armour {choice} (-{cost} gold)");
+                TurnResult::Bought { what: format!("armour {choice}"), cost }
+            }
+            ShopKind::Spells => {
+                let Some(cost) = shops::spell_price(choice, cha, int) else {
+                    self.message = "No such spell.".into();
+                    return TurnResult::Blocked;
+                };
+                if self.player.gold() < cost {
+                    self.message = "Not enough gold.".into();
+                    return TurnResult::Blocked;
+                }
+                self.player.set_gold(self.player.gold() - cost);
+                let i = choice - 1;
+                self.player.set_spell(i, self.player.spell(i).saturating_add(5));
+                self.message = format!("Bought 5 of spell {choice} (-{cost} gold)");
+                TurnResult::Bought { what: format!("spell {choice}"), cost }
+            }
+            ShopKind::Transport => {
+                let cost = shops::horse_price(cha, int);
+                if self.player.gold() < cost {
+                    self.message = "Not enough gold.".into();
+                    return TurnResult::Blocked;
+                }
+                self.player.set_gold(self.player.gold() - cost);
+                self.transport = TransportKind::Horse;
+                self.message = format!("Bought a horse (-{cost} gold)");
+                TurnResult::Bought { what: "horse".into(), cost }
+            }
+            ShopKind::Pub | ShopKind::Oracle | ShopKind::Hotel => {
+                self.message = format!("{}: not implemented yet.", kind.label());
+                TurnResult::Blocked
+            }
+        }
+    }
+
+    fn move_dungeon(&mut self, dx: i32, dy: i32) -> TurnResult {
+        let x = self.player.x() as i32 + dx;
+        let y = self.player.y() as i32 + dy;
+        if x < 0 || y < 0 || x >= DUNGEON_SIDE as i32 || y >= DUNGEON_SIDE as i32 {
+            self.message = "Invalid move!".into();
+            return TurnResult::Blocked;
+        }
+        let Some(d) = self.dungeon.as_ref() else {
+            return TurnResult::Blocked;
+        };
+        let cell = d.kind_at(self.dungeon_level as usize, x as usize, y as usize);
+        match cell {
+            DungeonCell::Wall => {
+                self.message = "Invalid move!".into();
+                TurnResult::Blocked
+            }
+            DungeonCell::SecretDoor
+            | DungeonCell::Door
+            | DungeonCell::Floor
+            | DungeonCell::Chest
+            | DungeonCell::LadderUp
+            | DungeonCell::LadderDown
+            | DungeonCell::LadderBoth
+            | DungeonCell::Other(_) => {
+                self.player.set_pos(x as u8, y as u8);
+                let r = self.consume_food();
+                if r == TurnResult::Starved {
+                    r
+                } else {
+                    self.message.clear();
+                    TurnResult::Moved
+                }
+            }
+        }
+    }
+
+    /// K)limb a ladder (up, toward the surface in a dungeon).
+    pub fn climb(&mut self) -> TurnResult {
+        self.use_ladder(true)
+    }
+
+    /// D)escend a ladder.
+    pub fn descend(&mut self) -> TurnResult {
+        self.use_ladder(false)
+    }
+
+    fn use_ladder(&mut self, up: bool) -> TurnResult {
+        let Some(d) = self.dungeon.as_ref() else {
+            self.message = if up { "Klimb what?" } else { "Descend what?" }.into();
+            return TurnResult::Blocked;
+        };
+        let cell = d.kind_at(self.dungeon_level as usize, self.player.x() as usize, self.player.y() as usize);
+        let can_up = matches!(cell, DungeonCell::LadderUp | DungeonCell::LadderBoth);
+        let can_down = matches!(cell, DungeonCell::LadderDown | DungeonCell::LadderBoth);
+        if up && can_up {
+            if self.dungeon_level == 0 && self.map_id.kind() == Some(MapKind::Dungeon) {
+                let dest = self.map_id.planet();
+                self.message = format!("Leaving {dest}");
+                return TurnResult::NeedPlace { dest };
+            }
+            if self.dungeon_level > 0 {
+                self.dungeon_level -= 1;
+                self.message = format!("Level {}", self.dungeon_level);
+                return self.consume_food();
+            }
+        }
+        if !up && can_down {
+            if self.dungeon_level == 0 && self.map_id.kind() == Some(MapKind::Tower) {
+                let dest = self.map_id.planet();
+                self.message = format!("Leaving {dest}");
+                return TurnResult::NeedPlace { dest };
+            }
+            if (self.dungeon_level as usize) + 1 < d.level_count() {
+                self.dungeon_level += 1;
+                self.message = format!("Level {}", self.dungeon_level);
+                return self.consume_food();
+            }
+        }
+        self.message = "what?".into();
+        TurnResult::Blocked
+    }
+
+    /// G)et a chest on the current dungeon cell.
+    pub fn get_chest(&mut self) -> TurnResult {
+        let Some(d) = self.dungeon.as_mut() else {
+            self.message = "Get what?".into();
+            return TurnResult::Blocked;
+        };
+        let lv = self.dungeon_level as usize;
+        let (x, y) = (self.player.x() as usize, self.player.y() as usize);
+        if d.kind_at(lv, x, y) != DungeonCell::Chest {
+            self.message = "Get what?".into();
+            return TurnResult::Blocked;
+        }
+        d.set_cell(lv, x, y, 0x00);
+        let gold = 20u16;
+        self.player.set_gold(self.player.gold().saturating_add(gold));
+        self.message = format!("Gold+{gold}");
+        TurnResult::Bought { what: "chest".into(), cost: 0 }
+    }
+}
+
+/// Damage of one blow: ready-weapon index plus a fraction of Strength.
+/// The exact original formula is not yet restated from the executable;
+/// this is a conservative stand-in that scales with both fields.
+fn strike_damage(p: &PlayerRecord) -> u8 {
+    let w = p.ready_weapon().max(1);
+    let s = (p.strength() / 8).max(1);
+    w.saturating_add(s)
+}
+
+/// Square to appear on when entering a town or castle: a south-edge door
+/// if one exists, otherwise a south-edge road, otherwise a walkable cell
+/// just inside the southern border.
+fn entry_square(map: &WorldMap) -> (u8, u8) {
+    for y in (0..map.height).rev() {
+        for x in 0..map.width {
+            if map.terrain(x, y) == Terrain::DoorOrI && (y == map.height - 1 || y == 0 || x == 0 || x == map.width - 1) {
+                let iy = if y == 0 {
+                    1
+                } else if y + 1 == map.height {
+                    y - 1
+                } else {
+                    y
+                };
+                let ix = if x == 0 {
+                    1
+                } else if x + 1 == map.width {
+                    x - 1
+                } else {
+                    x
+                };
+                return (ix as u8, iy as u8);
+            }
+        }
+    }
+    for x in 0..map.width {
+        if map.terrain(x, map.height - 1) == Terrain::Road {
+            return (x as u8, (map.height - 2) as u8);
+        }
+    }
+    (32, 62)
 }
 
 #[cfg(test)]
@@ -134,20 +754,25 @@ mod tests {
         cells[5 * 64 + 4] = 4 * 4; // mountain at (4,5)
         cells[5 * 64 + 6] = 12 * 4; // orc at (6,5)
         cells[5 * 64 + 7] = 6 * 4; // town at (7,5)
+        cells[5 * 64 + 8] = 18 * 4; // ship at (8,5)
+        cells[6 * 64 + 8] = 0; // water at (8,6) so the ship has sea
         let map = WorldMap::parse_named(&cells, Some(MapId { group: MapGroup::X, number: 20 })).unwrap();
         let mut p = PlayerRecord::empty();
         p.set_name("Hero");
         p.set_hits(400);
         p.set_food(10);
+        p.set_gold(200);
         p.set_pos(5, 5);
         p.set_byte(off::CLASS, 1);
+        p.set_byte(off::STR, 40);
+        p.set_byte(off::READY_WEAPON, 3);
         (p, map)
     }
 
     #[test]
-    fn walk_block_combat_enter_food_and_wrap() {
+    fn walk_block_enter_food_and_wrap() {
         let (p, map) = grass_world();
-        let mut st = OutdoorState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
         assert_eq!(st.try_move(0, -1), TurnResult::Moved); // to (5,4) grass
         assert_eq!((st.player.x(), st.player.y()), (5, 4));
         assert_eq!(st.player.food(), 9);
@@ -156,13 +781,14 @@ mod tests {
         st.player.set_pos(5, 5);
         assert_eq!(st.try_move(-1, 0), TurnResult::Blocked); // mountain at (4,5)
         assert_eq!((st.player.x(), st.player.y()), (5, 5));
-        assert_eq!(st.player.food(), 9); // no food on a blocked move
+        assert_eq!(st.player.food(), 9);
 
-        assert_eq!(st.try_move(1, 0), TurnResult::Combat); // orc at (6,5)
-        assert_eq!(st.player.x(), 5);
-
-        assert_eq!(st.try_move(2, 0), TurnResult::Entered { dest: MapId { group: MapGroup::X, number: 22 } });
+        // Walking onto the town icon is allowed; E)nter requests the interior.
+        assert_eq!(st.try_move(2, 0), TurnResult::Moved);
+        assert_eq!((st.player.x(), st.player.y()), (7, 5));
+        assert_eq!(st.enter(), TurnResult::NeedPlace { dest: MapId { group: MapGroup::X, number: 22 } });
         assert!(st.message.contains("MAPX22"));
+        assert_eq!((st.player.world_x(), st.player.world_y()), (7, 5));
 
         st.player.set_pos(0, 0);
         assert_eq!(st.try_move(-1, 0), TurnResult::Moved);
@@ -172,5 +798,104 @@ mod tests {
         assert_eq!(st.pass(), TurnResult::Starved);
         assert_eq!(st.player.food(), 0);
         assert!(!st.alive());
+    }
+
+    #[test]
+    fn combat_kills_and_restores_terrain() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        let mut mon = MapMonsters::empty();
+        mon.set_slot(0, MonsterSlot { x: 6, y: 5, hits: 4, cell: 12 * 4, terrain: 2 * 4 });
+        st.monsters = mon;
+        let r = st.try_move(1, 0); // into the orc at (6,5)
+        match r {
+            TurnResult::Combat { killed, .. } => assert!(killed, "{r:?}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(st.terrain_at(6, 5), Terrain::Grass);
+        assert!(!st.monsters.slot(0).is_occupied());
+        assert!(st.player.gold() > 200);
+        assert!(st.player.experience() > 0);
+    }
+
+    #[test]
+    fn board_ship_and_sail() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.player.set_pos(7, 5); // next to the ship at (8,5)
+        assert_eq!(st.board(), TurnResult::Boarded(TransportKind::Ship));
+        assert_eq!(st.transport, TransportKind::Ship);
+        assert_eq!((st.player.x(), st.player.y()), (8, 5));
+        // sail south onto water
+        assert_eq!(st.try_move(0, 1), TurnResult::Moved);
+        assert_eq!((st.player.x(), st.player.y()), (8, 6));
+        // food is not eaten at sea
+        assert_eq!(st.player.food(), 10);
+        // X-it back onto land to the west (town at 7,5 is standable; from 8,6 west is (7,6) grass)
+        st.player.set_pos(8, 5);
+        assert_eq!(st.exit_craft(), TurnResult::Dismounted);
+        assert_eq!(st.transport, TransportKind::Foot);
+        assert_eq!(st.terrain_at(8, 5), Terrain::Ship);
+    }
+
+    #[test]
+    fn enter_requires_foot() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.player.set_pos(7, 5);
+        st.transport = TransportKind::Horse;
+        assert_eq!(st.enter(), TurnResult::Blocked);
+        assert!(st.message.contains("foot"));
+    }
+
+    #[test]
+    fn shop_buy_food() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.player.set_byte(off::CHA, 10);
+        st.player.set_byte(off::INT, 10);
+        let before = st.player.food();
+        let gold = st.player.gold();
+        assert_eq!(st.buy(ShopKind::Food, 1), TurnResult::Bought { what: "food".into(), cost: 52 });
+        assert_eq!(st.player.food(), before + 100);
+        assert_eq!(st.player.gold(), gold - 52);
+    }
+
+    #[test]
+    fn dungeon_climb_and_chest() {
+        use crate::map::{DungeonMap, MAP_CORE_SIZE as SZ};
+        let mut data = vec![0u8; SZ];
+        data[1] = 0x10; // ladder up at (1,0) level 0
+        data[2] = 0x20; // ladder down at (2,0)
+        data[3] = 0x40; // chest at (3,0)
+        data[4] = 0x80; // wall at (4,0)
+        data[256 + 2] = 0x00; // floor at level 1 (2,0)
+        let d = DungeonMap::parse_named(&data, MapId::parse("MAPX25")).unwrap();
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.arrive_dungeon(MapId { group: MapGroup::X, number: 25 }, d);
+        assert_eq!((st.player.x(), st.player.y()), (1, 0)); // spawned on ladder up
+                                                            // walk to chest
+        st.player.set_pos(3, 0);
+        let gold = st.player.gold();
+        assert!(matches!(st.get_chest(), TurnResult::Bought { .. }));
+        assert_eq!(st.player.gold(), gold + 20);
+        // wall blocks
+        st.player.set_pos(3, 0);
+        assert_eq!(st.try_move(1, 0), TurnResult::Blocked);
+        // climb the surface ladder to leave
+        st.player.set_pos(1, 0);
+        assert_eq!(st.climb(), TurnResult::NeedPlace { dest: MapId { group: MapGroup::X, number: 20 } });
+    }
+
+    #[test]
+    fn town_off_map_returns_home() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 22 });
+        st.player.set_pos(0, 5);
+        match st.try_move(-1, 0) {
+            TurnResult::NeedPlace { dest } => assert_eq!(dest, MapId { group: MapGroup::X, number: 20 }),
+            other => panic!("{other:?}"),
+        }
     }
 }

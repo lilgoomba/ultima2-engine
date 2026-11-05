@@ -164,7 +164,8 @@ pub enum Terrain {
     Guard,
     Jester,
     Shopkeep,
-    Unknown27,
+    /// Tile 27: a king (Lord British and the other castle rulers).
+    King,
     Road,
     Empty,
     Wall,
@@ -214,7 +215,7 @@ impl Terrain {
             24 => Terrain::Guard,
             25 => Terrain::Jester,
             26 => Terrain::Shopkeep,
-            27 => Terrain::Unknown27,
+            27 => Terrain::King,
             28 => Terrain::Road,
             29 => Terrain::Empty,
             30 => Terrain::Wall,
@@ -275,6 +276,12 @@ impl WorldMap {
     /// Re-pack into the on-disk core (no trailer).
     pub fn to_bytes(&self) -> Vec<u8> {
         self.cells.clone()
+    }
+
+    pub fn set_cell(&mut self, x: usize, y: usize, v: u8) {
+        if x < self.width && y < self.height {
+            self.cells[y * self.width + x] = v;
+        }
     }
 }
 
@@ -346,6 +353,27 @@ impl DungeonMap {
     /// True if every cell of every level is a documented dungeon code.
     pub fn all_documented(&self) -> bool {
         self.levels.iter().flat_map(|l| l.iter()).all(|&b| DungeonCell::from_raw(b).is_documented())
+    }
+
+    pub fn set_cell(&mut self, level: usize, x: usize, y: usize, v: u8) {
+        if level < self.levels.len() && x < DUNGEON_SIDE && y < DUNGEON_SIDE {
+            self.levels[level][y * DUNGEON_SIDE + x] = v;
+        }
+    }
+
+    /// First cell of `level` matching `want`, scanning row-major.
+    pub fn find_cell(&self, level: usize, want: DungeonCell) -> Option<(u8, u8)> {
+        if level >= self.levels.len() {
+            return None;
+        }
+        for y in 0..DUNGEON_SIDE {
+            for x in 0..DUNGEON_SIDE {
+                if DungeonCell::from_raw(self.levels[level][y * DUNGEON_SIDE + x]) == want {
+                    return Some((x as u8, y as u8));
+                }
+            }
+        }
+        None
     }
 }
 

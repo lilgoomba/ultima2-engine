@@ -23,6 +23,8 @@ pub enum TileEffect {
     TimeDoor,
     /// A signpost (look/read; not a move-into destination).
     Sign,
+    /// A shopkeeper, jester or king: block walking; use Transact.
+    Npc,
 }
 
 impl TileEffect {
@@ -45,6 +47,7 @@ impl TileEffect {
             Terrain::Village | Terrain::Town | Terrain::Castle | Terrain::Tower | Terrain::DungeonEntrance => TileEffect::Enter,
             Terrain::Moongate => TileEffect::TimeDoor,
             Terrain::Signpost => TileEffect::Sign,
+            Terrain::Shopkeep | Terrain::King => TileEffect::Npc,
             _ => TileEffect::Walk,
         }
     }
@@ -74,6 +77,58 @@ pub fn enter_destination(from: MapId, terrain: Terrain) -> Option<MapId> {
 /// food dwindling every turn; the observed rate on foot is 1.
 pub const FOOD_PER_TURN: u16 = 1;
 
+/// Can this tile be stepped on given the current transport?
+///
+/// * Foot / horse: the usual on-foot rules. Settlement icons are standable
+///   so the party can press E)nter while standing on them.
+/// * Ship: water (and other ships / sea creatures). Land is blocked.
+/// * Plane: everything except force fields (encoded as Blocked only for
+///   forcefield/wall/mountain/water — walls and mountains are flyable).
+pub fn can_step(terrain: Terrain, transport: TransportKind) -> bool {
+    match transport {
+        TransportKind::Foot | TransportKind::Horse | TransportKind::Rocket => match TileEffect::of(terrain) {
+            TileEffect::Walk | TileEffect::Sign | TileEffect::Enter | TileEffect::TimeDoor => true,
+            TileEffect::Board => matches!(terrain, Terrain::Horse | Terrain::Ship | Terrain::Airplane | Terrain::Rocket),
+            _ => false,
+        },
+        TransportKind::Ship => matches!(terrain, Terrain::Water | Terrain::Ship | Terrain::SeaMonster),
+        TransportKind::Plane => !matches!(terrain, Terrain::Forcefield),
+    }
+}
+
+/// Kind of craft the party is riding. Rocket does not move on the planet
+/// map (it is launched); treated as on-foot for passability if it ever does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportKind {
+    Foot,
+    Horse,
+    Ship,
+    Plane,
+    Rocket,
+}
+
+impl TransportKind {
+    pub fn tile_id(self) -> Option<u8> {
+        match self {
+            TransportKind::Foot => None,
+            TransportKind::Horse => Some(17),
+            TransportKind::Ship => Some(18),
+            TransportKind::Plane => Some(19),
+            TransportKind::Rocket => Some(20),
+        }
+    }
+
+    pub fn from_terrain(t: Terrain) -> Option<TransportKind> {
+        match t {
+            Terrain::Horse => Some(TransportKind::Horse),
+            Terrain::Ship => Some(TransportKind::Ship),
+            Terrain::Airplane => Some(TransportKind::Plane),
+            Terrain::Rocket => Some(TransportKind::Rocket),
+            _ => None,
+        }
+    }
+}
+
 /// Wrap a coordinate onto a `size`-wide (or tall) torus.
 pub fn wrap(v: i32, size: usize) -> u8 {
     let s = size as i32;
@@ -98,6 +153,15 @@ mod tests {
         assert_eq!(TileEffect::of(Terrain::Village), TileEffect::Enter);
         assert_eq!(TileEffect::of(Terrain::Moongate), TileEffect::TimeDoor);
         assert_eq!(TileEffect::of(Terrain::Ship), TileEffect::Board);
+        assert_eq!(TileEffect::of(Terrain::King), TileEffect::Npc);
+        assert_eq!(TileEffect::of(Terrain::Shopkeep), TileEffect::Npc);
+        assert_eq!(TileEffect::of(Terrain::Jester), TileEffect::Combat);
+        assert!(can_step(Terrain::Town, TransportKind::Foot));
+        assert!(!can_step(Terrain::Water, TransportKind::Foot));
+        assert!(can_step(Terrain::Water, TransportKind::Ship));
+        assert!(!can_step(Terrain::Grass, TransportKind::Ship));
+        assert!(can_step(Terrain::Mountain, TransportKind::Plane));
+        assert!(!can_step(Terrain::Forcefield, TransportKind::Plane));
     }
 
     #[test]

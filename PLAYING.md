@@ -5,11 +5,12 @@ copy** of the game: the CD-ROM *Ultima 1-3* collection or the GOG.com
 edition. The AppImage contains the engine and SDL2, but **no game
 files**.
 
-**Status: early.** With a saved character this build lets you walk the
-outdoor (planet) maps: movement, wrap, passability and food. Combat,
-boarding ships and horses, entering towns, dungeons and time doors,
-talking and writing a save are not implemented yet. `--preview` opens
-the scrollable map viewer.
+**Status: early.** With a saved character this build walks outdoor and
+town maps, enters villages, towns and castles, talks to NPCs, shops,
+boards horses/ships/planes/rockets, fights creatures, and crawls
+dungeons and towers (top-down). Q writes a save into `PLAYER.U2/`
+(outdoors only). Time doors and space travel are not implemented yet.
+`--preview` opens the scrollable map viewer.
 
 ## 1. Download
 
@@ -52,14 +53,18 @@ order and the first complete one wins:
 If no place has the files, the engine says which places it tried and which
 files each one lacks.
 
-The game folder is only ever read.
+The engine reads the game folder and, when you press Q outdoors,
+writes only inside its `PLAYER.U2/` subfolder (the Upgrade's save
+directory). Master `MAP*` / `MON*` files next to `ULTIMAII.EXE` are
+never overwritten.
 
 ## 3. Starting
 
 With a named character in `PLAYER` or `PLAYER.U2/PLAYER`, the engine
 starts outdoor play (default `MAPX20` if that file exists). `--map MAPX10`
-picks another planet. Arrow keys or N/S/E/W walk; Space or P passes a
-turn; Esc quits. The window title shows hits, food, gold and position.
+picks another planet. Arrow keys, N/S/W and the keypad walk (E is Enter,
+not East); Space or P passes a turn; Esc quits. The window title shows
+hits, food, gold and position.
 
 `--preview` opens the scrollable map viewer (`MAPX00` if present).
 `[` and `]` cycle through every map there. `--help` lists every option.
@@ -72,8 +77,15 @@ From a source checkout you can also run a demo that needs no game files
 
 | Key | What it does |
 |---|---|
-| Arrow keys or N/S/E/W | Walk one cell (play) |
-| Space or P | Pass a turn (play; food still decreases) |
+| Arrow keys, N/S/W, keypad | Walk one cell (play). E is Enter, not East. |
+| Space or P | Pass a turn (play; food still decreases on foot) |
+| E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
+| B / X | Board / X-it a horse, ship, plane or rocket |
+| T | Transact (talk or shop). In a shop, keys 1–9 buy |
+| A then a direction | Attack |
+| K / D | Climb / descend a dungeon or tower ladder |
+| G | Get a dungeon chest |
+| Q | Save to `PLAYER.U2/` (outdoors only) |
 | Esc | Quit |
 | `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
 | `--preview`: `[` / `]` | Previous / next map |

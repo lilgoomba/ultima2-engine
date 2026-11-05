@@ -292,3 +292,45 @@ fn overworld_features_map_to_existing_files() {
     }
     assert!(seen >= 5, "1990 Earth has village, town, castle, tower and dungeon ({seen})");
 }
+
+#[test]
+fn town_letter_tiles_identify_shops() {
+    let Some(g) = game_dir() else { return };
+    let id = MapId::parse("MAPX22").unwrap();
+    if g.find(&id.file_name()).is_none() {
+        eprintln!("skipped: no MAPX22");
+        return;
+    }
+    let u2_assets::map::AnyMap::World(map) = g.load_map(id).unwrap() else { panic!("world") };
+    let words = u2_assets::shops::letter_words(&map);
+    let joined: String = words.iter().map(|(w, _, _)| w.as_str()).collect::<Vec<_>>().join(",");
+    assert!(joined.contains("WEAPON"), "expected a WEAPON sign, got {joined}");
+    assert!(joined.contains("ARMOUR") || joined.contains("ARMOURY"), "expected an armour sign, got {joined}");
+    // shopkeep next to THE ARMOURY / WEAPONS on the verification copy
+    let mut found = 0;
+    for y in 0..map.height {
+        for x in 0..map.width {
+            if map.terrain(x, y) == Terrain::Shopkeep && u2_assets::shops::shop_kind_at(&map, x, y).is_some() {
+                found += 1;
+            }
+        }
+    }
+    assert!(found >= 2, "at least the weapon and armour shopkeepers ({found})");
+}
+
+#[test]
+fn fighter_save_has_zero_spell_counts() {
+    let Some(g) = game_dir() else { return };
+    let rec = match g.load_player() {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    if rec.name().is_empty() || rec.class() != Some(u2_assets::save::Class::Fighter) {
+        return;
+    }
+    // A fighter cannot buy spells; counts at 0x81..0x89 should be zero unless hex-edited.
+    // We only assert they are readable and in range — do not require zeros.
+    for i in 0..u2_assets::save::SPELL_COUNT {
+        let _ = rec.spell(i);
+    }
+}

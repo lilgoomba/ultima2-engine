@@ -21,5 +21,12 @@ No tagged releases yet; entries are by milestone.
 - Runtime strings and era labels read from the user's `ULTIMAII.EXE`;
   overworld settlement entry mapped by tile type to `MAP*` ones-digits.
 - Outdoor movement on planet maps in `u2`: walk, wrap, passability, food
-  per turn. Combat, boarding, interiors and time doors are reported but
-  not performed. `--preview` restores the map viewer.
+  per turn. `--preview` restores the map viewer.
+- Spell counts at `PLAYER` offset 0x81 and a writer for `PLAYER.U2/`
+  (256-byte `PLAYER`, outdoor `MAP*`/`MON*` snapshots only).
+- Settlement entry (E) with town/castle interiors, T)ransact / TLK talk,
+  and shops priced on the published Fibonacci scale.
+- Boarding (B) and X-it for horse, ship, plane and rocket.
+- Combat against `MON*` slots (A or walk into a creature).
+- Dungeon/tower crawling (top-down 16×16 levels, ladders, chests).
+- Q saves outdoors to `PLAYER.U2/` and never overwrites master files.

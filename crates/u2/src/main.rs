@@ -1,6 +1,6 @@
-//! u2: engine front-end for Ultima II. Gameplay is not implemented yet;
-//! with your own game files this binary opens a scrollable map preview
-//! (the same rendering as `u2view`).
+//! u2: engine front-end for Ultima II. With your own game files and a
+//! saved character this binary plays outdoor and town maps, shops, boarding,
+//! combat and dungeon crawling. `--preview` is the scrollable map viewer.
 
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
@@ -10,10 +10,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
 use u2_assets::map::{AnyMap, MapGroup, MapId, MapKind};
-use u2_assets::overworld::{OutdoorState, TurnKind};
+use u2_assets::monsters::MapMonsters;
+use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
-use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_world};
+use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_dungeon_level, render_world};
 use u2_assets::save::PlayerRecord;
+use u2_assets::shops::ShopKind;
 
 struct Args {
     game_dir: Option<PathBuf>,
@@ -34,8 +36,10 @@ USAGE:
     u2 [--game-dir <path>] [options]
 
 The game files are located automatically (see PLAYING.md) unless --game-dir
-is given. With a saved character this build walks the outdoor maps (movement,
-passability, food). Towns, combat and time doors are not implemented yet.
+is given. With a saved character this build walks outdoor and town maps,
+enters villages/towns/castles, talks (T), shops, boards transports (B/X),
+fights (A or walk into a creature), and crawls dungeons/towers (K/D, G).
+Q writes PLAYER.U2 (outdoors only). Time doors are not implemented yet.
 --preview opens the scrollable map viewer. For a demo without game files:
     cargo run -p u2view -- --demo
 
@@ -51,7 +55,10 @@ OPTIONS:
     --screenshot <file>   Render one frame to a PNG and exit
     -h, --help            Show this help
 
-KEYS (play): arrows or N/S/E/W move, Space/P pass, Esc quits.\n    KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
+KEYS (play): arrows or N/S/W and keypad move (E is Enter, not East).
+    Space/P pass, E enter/leave, B board, X X-it, T transact, A attack,
+    K climb, D descend, G get, Q save (outdoors), Esc quits.
+    KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
     let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false };
@@ -273,6 +280,44 @@ fn pick_planet(g: &GameDir, wanted: Option<&str>) -> Result<MapId, String> {
     ids.into_iter().find(|i| i.kind() == Some(MapKind::Planet)).ok_or_else(|| "no planet map found".into())
 }
 
+fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
+    match dest.kind() {
+        Some(MapKind::Dungeon) | Some(MapKind::Tower) => match g.load_play_map(dest) {
+            Ok(AnyMap::Dungeon(d)) => st.arrive_dungeon(dest, d),
+            Ok(_) => st.message = format!("{dest} is not a dungeon map"),
+            Err(e) => st.message = format!("{dest}: {e}"),
+        },
+        _ => match g.load_play_map(dest) {
+            Ok(AnyMap::World(w)) => {
+                let mon = g.load_play_monsters(dest).unwrap_or_else(|_| MapMonsters::empty());
+                let talk = g.load_play_talk(dest).ok();
+                st.arrive(dest, w, mon, talk);
+            }
+            Ok(_) => st.message = format!("{dest} is not a town map"),
+            Err(e) => st.message = format!("{dest}: {e}"),
+        },
+    }
+}
+
+fn save_game(g: &GameDir, st: &mut PlayState) {
+    if !st.outdoors() {
+        st.message = "Only outdoors!".into();
+        return;
+    }
+    let maps = vec![(st.map_id, &st.map)];
+    let mons = vec![(st.map_id, &st.monsters)];
+    match g.write_player_u2(&st.player, &maps, &mons) {
+        Ok(dir) => st.message = format!("Saved to {}", dir.display()),
+        Err(e) => st.message = format!("Save failed: {e}"),
+    }
+}
+
+fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
+    if let TurnResult::NeedPlace { dest } = r {
+        load_place(g, st, dest);
+    }
+}
+
 fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String> {
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
@@ -281,7 +326,9 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
     };
-    let mut st = OutdoorState::new(player, world, map_id);
+    let mon = g.load_play_monsters(map_id).unwrap_or_else(|_| MapMonsters::empty());
+    let mut st = PlayState::new(player, world, map_id);
+    st.monsters = mon;
     if let Some((x, y)) = a.start {
         st.player.set_pos(x.clamp(0, 63) as u8, y.clamp(0, 63) as u8);
     }
@@ -300,12 +347,43 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let tc = canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
     let mut events = sdl.event_pump()?;
+    let mut shop: Option<ShopKind> = None;
 
     loop {
-        let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (st.map.width as isize - a.cols as isize).max(0));
-        let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (st.map.height as isize - a.rows as isize).max(0));
-        let mut fb = render_world(&st.map, &tiles, &palette, left, top, a.cols, a.rows);
-        overlay_tile(&mut fb, st.map.width, st.map.height, &tiles, &palette, left, top, a.cols, a.rows, st.player.x() as isize, st.player.y() as isize, st.player.actor_tile() as usize);
+        let (fb_left, fb_top, fb) = if let Some(d) = st.dungeon.as_ref() {
+            let full = render_dungeon_level(d, st.dungeon_level as usize, tw, th);
+            let side = 16isize;
+            let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (side - a.cols as isize).max(0));
+            let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (side - a.rows as isize).max(0));
+            let sw = 16 * tw;
+            let dw = a.cols * tw;
+            let dh = a.rows * th;
+            let mut out = vec![0u8; dw * dh * 3];
+            for y in 0..dh {
+                let sy = top * th as isize + y as isize;
+                if sy < 0 || sy as usize >= 16 * th {
+                    continue;
+                }
+                for x in 0..dw {
+                    let sx = left * tw as isize + x as isize;
+                    if sx < 0 || sx as usize >= sw {
+                        continue;
+                    }
+                    let si = (sy as usize) * sw * 3 + (sx as usize) * 3;
+                    let di = y * dw * 3 + x * 3;
+                    out[di..di + 3].copy_from_slice(&full[si..si + 3]);
+                }
+            }
+            overlay_tile(&mut out, 16, 16, &tiles, &palette, left, top, a.cols, a.rows, st.player.x() as isize, st.player.y() as isize, st.actor_tile() as usize);
+            (left, top, out)
+        } else {
+            let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (st.map.width as isize - a.cols as isize).max(0));
+            let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (st.map.height as isize - a.rows as isize).max(0));
+            let mut fb = render_world(&st.map, &tiles, &palette, left, top, a.cols, a.rows);
+            overlay_tile(&mut fb, st.map.width, st.map.height, &tiles, &palette, left, top, a.cols, a.rows, st.player.x() as isize, st.player.y() as isize, st.actor_tile() as usize);
+            (left, top, fb)
+        };
+        let _ = (fb_left, fb_top);
         tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
         canvas.clear();
         canvas.copy(&tex, None, None)?;
@@ -338,22 +416,106 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
 
         for ev in events.poll_iter() {
             match ev {
-                Event::Quit { .. } | Event::KeyDown { keycode: Some(Keycode::Escape), .. } => return Ok(()),
+                Event::Quit { .. } | Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
+                    if shop.take().is_some() {
+                        st.message.clear();
+                    } else {
+                        return Ok(());
+                    }
+                }
                 Event::KeyDown { keycode: Some(k), .. } => {
-                    let kind = match k {
-                        Keycode::Left | Keycode::Num4 => Some(TurnKind::Move { dx: -1, dy: 0 }),
-                        Keycode::Right | Keycode::Num6 => Some(TurnKind::Move { dx: 1, dy: 0 }),
-                        Keycode::Up | Keycode::Num8 => Some(TurnKind::Move { dx: 0, dy: -1 }),
-                        Keycode::Down | Keycode::Num2 => Some(TurnKind::Move { dx: 0, dy: 1 }),
-                        Keycode::N => Some(TurnKind::Move { dx: 0, dy: -1 }),
-                        Keycode::S => Some(TurnKind::Move { dx: 0, dy: 1 }),
-                        Keycode::E => Some(TurnKind::Move { dx: 1, dy: 0 }),
-                        Keycode::W => Some(TurnKind::Move { dx: -1, dy: 0 }),
-                        Keycode::Space | Keycode::Period | Keycode::P => Some(TurnKind::Pass),
+                    if let Some(kind) = shop {
+                        let choice = match k {
+                            Keycode::Num1 | Keycode::Kp1 => Some(1),
+                            Keycode::Num2 | Keycode::Kp2 => Some(2),
+                            Keycode::Num3 | Keycode::Kp3 => Some(3),
+                            Keycode::Num4 | Keycode::Kp4 => Some(4),
+                            Keycode::Num5 | Keycode::Kp5 => Some(5),
+                            Keycode::Num6 | Keycode::Kp6 => Some(6),
+                            Keycode::Num7 | Keycode::Kp7 => Some(7),
+                            Keycode::Num8 | Keycode::Kp8 => Some(8),
+                            Keycode::Num9 | Keycode::Kp9 => Some(9),
+                            _ => None,
+                        };
+                        if let Some(c) = choice {
+                            let r = st.buy(kind, c);
+                            if !matches!(r, TurnResult::Bought { .. }) {
+                                // keep the menu open on a failed buy (not enough gold)
+                            } else {
+                                shop = None;
+                            }
+                        } else {
+                            shop = None;
+                            st.message.clear();
+                        }
+                        continue;
+                    }
+                    let pending = st.pending.is_some();
+                    let dir = match k {
+                        Keycode::Left | Keycode::Num4 | Keycode::Kp4 => Some((-1, 0)),
+                        Keycode::Right | Keycode::Num6 | Keycode::Kp6 => Some((1, 0)),
+                        Keycode::Up | Keycode::Num8 | Keycode::Kp8 => Some((0, -1)),
+                        Keycode::Down | Keycode::Num2 | Keycode::Kp2 => Some((0, 1)),
+                        Keycode::N => Some((0, -1)),
+                        Keycode::S => Some((0, 1)),
+                        Keycode::W => Some((-1, 0)),
+                        Keycode::E if pending => Some((1, 0)),
                         _ => None,
                     };
-                    if let Some(kind) = kind {
-                        st.apply(kind);
+                    if let Some((dx, dy)) = dir {
+                        {
+                            let r = st.direction(dx, dy);
+                            apply_result(g, &mut st, r);
+                        };
+                        continue;
+                    }
+                    match k {
+                        Keycode::Space | Keycode::Period | Keycode::P => {
+                            {
+                                let r = st.pass();
+                                apply_result(g, &mut st, r);
+                            };
+                        }
+                        Keycode::E => {
+                            let r = st.enter();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::B => {
+                            let r = st.board();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::X => {
+                            let r = st.exit_craft();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::T => {
+                            let r = st.transact();
+                            if let TurnResult::Shop { kind } = r {
+                                shop = Some(kind);
+                            } else {
+                                apply_result(g, &mut st, r);
+                            }
+                        }
+                        Keycode::A => {
+                            {
+                                let r = st.start_attack();
+                                apply_result(g, &mut st, r);
+                            };
+                        }
+                        Keycode::K => {
+                            let r = st.climb();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::D => {
+                            let r = st.descend();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::G => {
+                            let r = st.get_chest();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::Q => save_game(g, &mut st),
+                        _ => {}
                     }
                 }
                 _ => {}

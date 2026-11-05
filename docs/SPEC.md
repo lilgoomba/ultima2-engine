@@ -1,6 +1,6 @@
 # Ultima II (DOS) — data file & format specification
 
-Status: **draft 0.2 (2026-11-05)**. Compiled from public community
+Status: **draft 0.3 (2026-11-05)**. Compiled from public community
 documentation and checked against a legally owned original copy (the DOS
 release from the *Ultima 1-3* CD-ROM, with the Exodus Project *Ultima II
 Upgrade* files present in the same folder).
@@ -172,7 +172,7 @@ decoded sheets [M-decode]:
 | 24 | Guard |
 | 25 | Jester |
 | 26 | Shopkeep |
-| 27 | (unnamed) |
+| 27 | King (castle ruler; one stands at Lord British's throne) |
 | 28 | Road |
 | 29 | Empty |
 | 30 | Wall |
@@ -370,18 +370,22 @@ repository.
 | 0x5A | u8 | Overworld return X (written when entering a settlement) | VERIFIED from the enter-town code next to `"-Town"` in `ULTIMAII.EXE` (memory offsets 0x00/0x01 copied to 0x5A/0x5B) |
 | 0x5B | u8 | Overworld return Y | VERIFIED as above |
 | 0x61 | u8[6] | Armour counts (cloth .. power) | VERIFIED [S7] |
+| 0x81 | u8[9] | Spell counts (Light .. Kill) | VERIFIED from the Ztats loop in `ULTIMAII.EXE`, which reads spells at DS:[index+0xB6] the same way it reads weapons at DS:[index+0x76] and armour at DS:[index+0x96]. Those memory addresses sit 0x36 above the known file offsets 0x41 and 0x61, so the file table starts at 0xB7 − 0x36 = 0x81. A fighter save has zeros here. |
 | 0xA0 | u8[16] | Special items (ring .. tri-lithium) | VERIFIED [S7] |
 
 **UNKNOWN** in the 256-byte record: which planet map the party is on
 (the X/Y pair is stored, but not a `MAPXnn` / `MAPGnn` id we have
-located); bytes 0x14, 0x1F, 0x26–0x2B, 0x31–0x59 (except 0x5A/0x5B),
-0x67–0x9F, 0xB0–0xFF. Spell *counts* (as opposed to the ready-spell
-index) have not been placed.
+located). Bytes 0x14, 0x1F, 0x26–0x2B, 0x31–0x40, 0x4A–0x59
+(except 0x5A/0x5B), 0x67–0x80, 0x8A–0x9F and 0xB0–0xFF are unused
+on a fresh template; a played save may contain leftover scratch
+values there. They are preserved on read/write and not interpreted.
 
-`PLAYER.U2/` also holds 4,096-byte map cores and 256-byte monster
-cores for places the save has visited (§2, §4). The engine prefers
-those copies when playing, so spawned creatures are visible, but it
-does not yet write this directory.
+`PLAYER.U2/` holds a 256-byte `PLAYER` plus 4,096-byte planet-map
+cores and 256-byte `MON*` cores for wilderness maps (ones digit 0).
+Town, castle, tower and dungeon files are not written there. The
+executable refuses to save except outdoors ("Only outdoors!"). The
+engine writes the same directory and never overwrites master files
+outside `PLAYER.U2/`.
 
 ---
 
@@ -446,8 +450,16 @@ data) by locating the NUL-terminated strings in the owned copy.
 | 0x3612 … 0x36EF | `-Village`, `-Town`, `-Tower`, `-Castle`, `-Dungeon` |
 | 0x1F20, 0x2052, 0x199B, 0x17E7 | Armour shoppe, weapons shoppe, food-cost prompt, pub welcome |
 
-Shop *prices* (the number printed after "The food here costs", weapon
-and armour prices, hotel training) have not been traced yet: **UNKNOWN**.
+Shop *prices* are not stored as a 20,32,52 table in the executable
+(a search for that word list found none). They are computed from a
+Fibonacci scale that public sources document and that matches the
+printed maxima: 20, 32, 52, 84, 136, 220, 356, 576 (and 932 for
+Kill). Food uses the 52 rung (100 food). The sum of Charisma and
+Intelligence (added as 16-bit values in the Upgrade, so they do not
+wrap at 255) steps one rung down the scale at 64 and two rungs at
+128. Shop type is not a table either: letter tiles next to a
+shopkeeper spell WEAPONS, ARMOURY, PUB, TRANSPORT, and so on.
+Hotel training prices remain **UNKNOWN**.
 
 **Overworld entry.** Walking onto a settlement tile does not look up
 coordinates in the executable (those pairs are not stored as `x,y`
@@ -483,20 +495,42 @@ passability implied by the tile types:
 * The era banner for the current planet is the tens digit of the map
   number, read from the executable (§11).
 
-The engine implements the walk/block/food/wrap rules and reports
-(without yet performing) combat, boarding, settlement entry and time
-doors.
+The engine implements the walk/block/food/wrap rules on planet maps.
+Settlement icons are standable; E)nter (on foot) loads the destination
+of §11. Town and castle maps do not wrap: walking off the edge returns
+to the saved overworld coordinates. Interior movement uses the same
+passability as on foot. T)ransact talks to an adjacent NPC (dialogue
+from the matching `TLK*` file, picked by that NPC's `MON*` slot index
+modulo the number of dialogues) or opens a shop identified by nearby
+letter tiles, or heals at a king.
+
+B)oard mounts an adjacent horse, ship, plane or rocket; X-it leaves it
+on the cell (a ship can only be left onto adjacent land). A ship sails
+on water and does not eat food; a plane flies over everything except a
+force field. Attack (the A command, or walking into a creature) uses
+the `MON*` slot at that cell: damage is `ready_weapon + strength/8`
+(a stand-in — the exact original formula is not yet restated from the
+executable). A kill restores the slot's original terrain, then adds
+gold and experience proportional to the blow.
+
+Time-door travel is still **UNKNOWN** (the spawn table has not been
+located in the executable). Dungeon and tower crawling uses the 16×16
+levels of §5, top-down: walls block, ladders change level (or return
+to the surface from level 0), G)et turns a chest into floor and adds
+gold. A first-person view of those levels is not implemented.
 
 ---
 
 ## 13. What this milestone does not cover
 
-* Combat, boarding transports, settlement interiors, dungeon crawling,
-  time-door travel, shops and conversation.
+* Time-door spawn / destination table and era travel.
+* First-person dungeon rendering (levels are playable top-down).
+* Space travel (H)yper, L)aunch), pub/oracle/hotel extras, stealing,
+  and the exact original combat damage formula.
 * Sound / PC speaker, display drivers (`ega.drv`, `cga.drv`), and
   Upgrade theme selection beyond noting that `U2.CFG` can name a
   theme folder.
-* Writing saves.
+* Which planet map a save belongs to (still **UNKNOWN** inside `PLAYER`).
 
 ---
 
@@ -519,3 +553,6 @@ doors.
   (hex-cheat table of `PLAYER` offsets),
   <https://shrines.rpgclassics.com/pc/ultima2/cheats.shtml>
 * **[S8]** *Ultima II* player manual (food dwindles each turn)
+* **[S9]** Community price scale (Fibonacci rungs 20, 32, 52, … and the
+  Charisma+Intelligence discount steps), consistent with the printed
+  maxima for weapons, armour, spells and food

@@ -20,9 +20,11 @@ with SDL2, from a written specification. Linux first.
   * a small software renderer
 * `u2view`: a scrollable map viewer, either for your own game files
   or for a fully synthetic `--demo` world.
-* `u2`: walks the outdoor maps of your save (arrows or N/S/E/W, Space/P
-  to pass). Food decreases each turn; mountains and water block on foot.
-  `--preview` is the older scrollable map viewer.
+* `u2`: plays outdoor and town maps of your save (arrows or N/S/W, E to
+  enter, Space/P to pass, T to talk or shop, B/X to board, A to attack,
+  Q to save outdoors into `PLAYER.U2/`). Food decreases each turn on
+  foot; mountains and water block. Dungeons and towers are crawlable
+  top-down. `--preview` is the scrollable map viewer.
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,
   in conflict, or unknown.
