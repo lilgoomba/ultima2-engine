@@ -1,0 +1,177 @@
+# ultima2-engine
+
+An open-source re-implementation engine for Origin Systems' *Ultima II:
+The Revenge of the Enchantress* (the MS-DOS port, as sold on the
+*Ultima 1-3* CD-ROM and by GOG.com). It is written independently in Rust
+with SDL2, from a written specification. Linux first.
+
+**Status: early.** Today it has:
+
+* `u2-assets`: a library that parses the DOS data formats, verified
+  against an original copy:
+  * `EGATILES` and `CGATILES` (16×16, 65 tiles)
+  * `MAPXnn` / `MAPGnn` planet, town, dungeon and tower maps
+  * `TLKXnn` / `TLKGnn` talk files (bit-7 "encryption")
+  * `MONxnn` / `MONgnn` and `MONSTERS` (sizes; record layout still unknown)
+  * `PLAYER` / `PLAYER.U2/PLAYER` saves (name field; other offsets still unknown)
+  * `PIC*` CGA screens and the Upgrade's `PIC*.EGA` pictures
+  * case-insensitive game-folder discovery
+  * a small software renderer
+* `u2view`: a scrollable map viewer, either for your own game files
+  or for a fully synthetic `--demo` world.
+* `u2`: an engine front-end that finds your game folder and opens the
+  same preview. A playable game is not implemented yet.
+* [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
+  item is marked as verified against original data, documented publicly,
+  in conflict, or unknown.
+
+![demo screenshot (procedural placeholder art, not Origin's)](docs/demo.png)
+
+*The screenshot uses procedurally generated placeholder tiles and a
+synthetic map. It contains no original game art.*
+
+## Development policy: spec from reference, independent implementation
+
+This is **not** a strict clean-room project. It works like this:
+
+1. **Reference study stays outside the repository.** Maintainers may study
+   a legally owned copy of the original game, both its data files and its
+   executables (`ULTIMAII.EXE`, `ultima2.com`). Study methods include
+   running it in DOSBox, diffing save files, and disassembling or
+   decompiling the executables, but only **for reference**. Disassembly
+   listings, decompiled code, memory dumps and raw notes stay on the
+   maintainer's machine and are never committed.
+2. **Findings become a plain-language spec.** What was learned is restated
+   in [`docs/SPEC.md`](docs/SPEC.md) in our own words: layouts, rules,
+   and algorithms in prose or pseudocode, plus a few example values. Each
+   item says how it was established ("verified against original data",
+   public documentation, a conflict between sources, or unknown). Public
+   community documentation is cited there as well.
+3. **The engine is written fresh from the spec.** No original code is
+   translated or pasted in. Do not copy decompiled code or large data
+   tables from the executables into the repository. When the engine needs
+   such a table (for example destination coordinates or monster stats),
+   it will read it at run time from the user's own copy.
+4. **No original assets in the repository.** Never commit original game
+   files (`ULTIMAII.EXE`, `EGATILES`, `CGATILES`, `MAP*`, `MON*`, `TLK*`,
+   `PIC*`, `PLAYER`, `PLAYER.U2/`, `MONSTERS`, `*.drv`, `*.pat`), extracts
+   from them, or screenshots that show original art. `.gitignore` blocks
+   the usual names as a safety net. Do not use abandonware downloads.
+5. **Third-party code is not copied.** Other projects' descriptions may be
+   cited; their code may not be copied.
+6. **Tests use synthetic data only.** Tests build their inputs from the
+   spec and never read original files. One optional check runs against
+   your own install when `U2_GAME_DIR` is set.
+
+To run the engine with real data you need your own legally purchased copy.
+
+## Building on Linux
+
+Debian/Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libsdl2-dev
+# Rust toolchain: either the distro package...
+sudo apt install cargo rustc          # Debian 13 ships Rust 1.85
+# ...or rustup (https://rustup.rs):
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+cargo build --release
+cargo test
+```
+
+Fedora: `sudo dnf install SDL2-devel gcc pkgconf`.
+Arch: `sudo pacman -S sdl2 base-devel`.
+
+The minimum Rust version is 1.75. The project is developed and tested
+with 1.85.1.
+
+## Running
+
+### Demo mode (no game files needed)
+
+```sh
+cargo run --release -p u2view -- --demo
+cargo run --release -p u2view -- --demo --seed 42 --scale 4
+```
+
+### With your own copy (CD-ROM or GOG)
+
+From the *Ultima 1-3* CD-ROM, point `--game-dir` at the `ULTIMA2` folder
+(the one that contains `ULTIMAII.EXE`, `EGATILES` or `CGATILES`, and the
+`MAPXnn` / `MAPGnn` files). For GOG:
+
+1. Install *Ultima 1+2+3* from GOG.
+2. Find the Ultima II folder, for example `~/GOG Games/Ultima 1+2+3/Ultima2`
+   or the folder where you unpacked the Windows installer with
+   `innoextract`.
+3. Look for `ULTIMAII.EXE` and `EGATILES` (or `CGATILES`) in that folder.
+4. Run the viewer:
+
+```sh
+cargo run --release -p u2view -- --game-dir "/path/to/Ultima2"
+cargo run --release -p u2view -- --game-dir "/path/to/Ultima2" --map MAPX20
+cargo run --release -p u2view -- --game-dir "/path/to/Ultima2" --mode cga
+```
+
+`u2view` looks for files case-insensitively, in the folder itself and in
+`ULTIMA2/` or `U2` subfolders. It picks the best available tile set:
+EGA first, then CGA.
+
+The engine front-end finds the same folder automatically (see
+[PLAYING.md](PLAYING.md)):
+
+```sh
+cargo run --release -p u2 -- --game-dir "/path/to/Ultima2"
+```
+
+### Controls and options
+
+| Key | Action |
+|---|---|
+| Arrow keys | Scroll 1 cell (hold Shift to scroll 8 cells) |
+| `[` / `]` or PageUp / PageDown | Previous / next map |
+| `-` / `+` | Previous / next dungeon level (`u2view`) |
+| A | Dungeon atlas of all 16 levels (`u2view`) |
+| Home | Recentre |
+| Esc | Quit |
+
+Options:
+
+* `--scale N`, `--cols N`, `--rows N`
+* `--start X,Y`
+* `--seed N` (demo only)
+* `--mode ega|cga`
+* `--map MAPX20` (or any `MAPXnn` / `MAPGnn`)
+* `--list-maps` (needs `--game-dir`): prints every map in the folder
+* `--level N`: show dungeon/tower level N (0–15) instead of the atlas
+* `--screenshot out.png`: renders one frame and exits
+* `--full-map out.png`: renders the whole map to one image and exits
+
+Screenshots also work headless:
+
+```sh
+SDL_VIDEODRIVER=dummy cargo run -p u2view -- --demo --screenshot docs/demo.png
+```
+
+Tests that use your own files are skipped unless you point them at your
+install:
+
+```sh
+U2_GAME_DIR="/path/to/Ultima2" cargo test --workspace
+```
+
+## Packaging (Linux AppImage)
+
+```sh
+packaging/build-appimage.sh
+```
+
+builds `build/ultima2-engine-<version>-x86_64.AppImage`. It contains the
+`u2` binary and SDL2, but **no game files**. See [PLAYING.md](PLAYING.md).
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [CREDITS](CREDITS).
+Ultima II is copyright Origin Systems / Electronic Arts; this engine
+contains none of the original game's files.

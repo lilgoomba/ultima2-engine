@@ -1,0 +1,20 @@
+[package]
+name = "u2"
+description = "Ultima II engine front-end (needs your own game files; not yet playable)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+u2-assets = { path = "../u2-assets" }
+sdl2 = "0.37"
+png = "0.17"
+
+[features]
+# Build SDL2 from source (needs cmake and a C compiler) and link it in, for
+# platforms without a system SDL2 (the Windows CI job).
+bundled = ["sdl2/bundled", "sdl2/static-link"]
+
+[lints]
+workspace = true

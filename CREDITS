@@ -1,0 +1,21 @@
+ultima2-engine - credits
+========================
+
+Ultima II is by Richard Garriott / Origin Systems. This engine contains none
+of the original game's files, art, text or sound; it reads them from your
+own copy at run time.
+
+Engine code
+  The ultima2-engine contributors, 2026. GPL-3.0-or-later (LICENSE).
+
+Public format documentation cited in docs/SPEC.md
+  TheAlmightyGuru's Ultima II pages on ModdingWiki (map, dungeon and talk
+  formats). Descriptions were restated in our own words; no third-party
+  code was copied.
+
+  The Exodus Project (exodus.voyd.net) documented how the Ultima II
+  Upgrade extracted tile graphics from ULTIMAII.EXE into EGATILES and
+  CGATILES. That description is cited, not copied.
+
+Icon (packaging/ultima2-engine.png)
+  Original pixel art made for this project. CC-BY-SA 4.0.
