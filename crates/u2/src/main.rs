@@ -41,7 +41,8 @@ enters villages/towns/castles, talks (T), shops, boards transports (B/X),
 fights (A or walk into a creature), and crawls dungeons/towers (K/D, G).
 Q writes PLAYER.U2 (outdoors only). Resume uses the saved world and craft.
 Combat, talk, shops and dungeon rules still include unverified stand-ins;
-see SPEC. Time doors, space, creation and the endgame are not implemented.
+see SPEC. Earth time doors support era travel; space, creation and the endgame
+are not implemented. Step into a door; P waits without food cost.
 --preview opens the scrollable map viewer. For a demo without game files:
     cargo run -p u2view -- --demo
 
@@ -308,8 +309,10 @@ fn save_game(g: &GameDir, st: &mut PlayState) {
         st.message = "Only outdoors!".into();
         return;
     }
-    let maps = vec![(st.map_id, &st.map)];
-    let mons = vec![(st.map_id, &st.monsters)];
+    let mut maps: Vec<_> = st.visited_worlds.iter().map(|(id, map, _)| (*id, map)).collect();
+    let mut mons: Vec<_> = st.visited_worlds.iter().map(|(id, _, mon)| (*id, mon)).collect();
+    maps.push((st.map_id, &st.map));
+    mons.push((st.map_id, &st.monsters));
     let mut player = st.player.clone();
     if let Err(e) = player.set_map_id(st.map_id) {
         st.message = format!("Save failed: {e}");
@@ -322,16 +325,43 @@ fn save_game(g: &GameDir, st: &mut PlayState) {
     }
 }
 
-fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
-    if let TurnResult::NeedPlace { dest } = r {
-        load_place(g, st, dest);
+fn travel_era(g: &GameDir, st: &mut PlayState, dest: MapId, landing: (u8, u8)) -> Result<(), String> {
+    // Load before modifying the source or charging food. A missing map/MON
+    // must not destroy the active door, change phase or discard the cache.
+    let (world, monsters) = if let Some((_, map, mon)) = st.visited_worlds.iter().find(|(id, _, _)| *id == dest) {
+        (map.clone(), mon.clone())
+    } else {
+        let AnyMap::World(world) = g.load_play_map(dest).map_err(|e| e.to_string())? else {
+            return Err(format!("{dest} is not a planet map"));
+        };
+        (world, g.load_play_monsters(dest).map_err(|e| e.to_string())?)
+    };
+    if st.pay_door_food() != TurnResult::Starved {
+        st.arrive_era(dest, landing, world, monsters);
     }
+    Ok(())
+}
+
+fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
+    match r {
+        TurnResult::NeedPlace { dest } => load_place(g, st, dest),
+        TurnResult::NeedEra { dest, landing } => {
+            if let Err(e) = travel_era(g, st, dest, landing) {
+                st.message = format!("Time door failed: {e}");
+                return;
+            }
+        }
+        TurnResult::NeedDirection => return,
+        _ => {}
+    }
+    st.finish_turn();
 }
 
 fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String> {
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
-    let exe = g.load_exe().ok();
+    let exe = g.load_exe().map_err(|e| e.to_string())?;
+    let door_table = exe.time_doors().map_err(|e| e.to_string())?;
     let map_id = pick_planet(g, a.map.as_deref(), &player)?;
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
@@ -339,6 +369,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let mon = g.load_play_monsters(map_id).unwrap_or_else(|_| MapMonsters::empty());
     let mut st = PlayState::new(player, world, map_id);
     st.monsters = mon;
+    st.enable_time_doors(door_table).map_err(|e| e.to_string())?;
     if let Some((x, y)) = a.start {
         st.player.set_pos(x.clamp(0, 63) as u8, y.clamp(0, 63) as u8);
     }
@@ -409,7 +440,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
             return Ok(());
         }
         canvas.present();
-        let era = exe.as_ref().map(|e| e.era_label(st.map_id.tens())).unwrap_or_default();
+        let era = exe.era_label(st.map_id.tens());
         let status = format!(
             "{title}  {}  Hits:{} Food:{} Gold:{}  {} ({},{})  {}  {}",
             st.player.name(),
@@ -528,7 +559,10 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                             let r = st.get_chest();
                             apply_result(g, &mut st, r);
                         }
-                        Keycode::Q => save_game(g, &mut st),
+                        Keycode::Q => {
+                            save_game(g, &mut st);
+                            st.finish_turn();
+                        }
                         _ => {}
                     }
                 }
@@ -615,6 +649,198 @@ mod tests {
         save_game(&g, &mut st);
         assert_eq!(st.message, "Only outdoors!");
         assert_eq!(std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Runs the same binary command/load/save boundary with either wholly
+    /// synthetic assets or temporary copies of the user's owned map/MON files.
+    fn era_save_round_trip(owned: Option<&GameDir>, suffix: &str) {
+        use u2_assets::exe::{Exe, ULTIMAII_EXE_SIZE};
+        use u2_assets::map::{AnyMap, WorldMap};
+        use u2_assets::monsters::MonsterSlot;
+        use u2_assets::rules::TransportKind;
+        use u2_assets::save::off;
+        use u2_assets::time_doors::{DOOR_CELL, TABLE_OFFSET};
+        let dir = std::env::temp_dir().join(format!("u2-era-{suffix}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let table = if let Some(g) = owned {
+            g.load_exe().unwrap().time_doors().unwrap()
+        } else {
+            let mut exe = vec![0; ULTIMAII_EXE_SIZE];
+            for era in 0..5 {
+                for slot in 0..4 {
+                    exe[TABLE_OFFSET + era * 8 + slot * 2] = 10 + slot as u8 * 3;
+                    exe[TABLE_OFFSET + era * 8 + slot * 2 + 1] = 10 + era as u8 * 3;
+                }
+            }
+            Exe::new(exe).unwrap().time_doors().unwrap()
+        };
+        for era in 0..5 {
+            let id = MapId::parse(&format!("MAPX{era}0")).unwrap();
+            let (map, mon) = if let Some(g) = owned {
+                let AnyMap::World(map) = g.load_map(id).unwrap() else { panic!("world") };
+                (map, g.load_map_monsters(id).unwrap())
+            } else {
+                (WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap(), MapMonsters::empty())
+            };
+            std::fs::write(dir.join(id.file_name()), map.to_bytes()).unwrap();
+            std::fs::write(dir.join(id.mon_name()), mon.raw).unwrap();
+        }
+        let g = GameDir::new(&dir).unwrap();
+        let id = MapId::parse("MAPX20").unwrap();
+        let AnyMap::World(mut map) = g.load_play_map(id).unwrap() else { panic!("world") };
+        let mut p = owned.map(|g| g.load_player().unwrap()).unwrap_or_else(PlayerRecord::empty);
+        p.set_map_id(id).unwrap();
+        p.set_transport(TransportKind::Horse);
+        p.set_hits(1234);
+        p.set_food_hundredths(123456);
+        p.set_byte(off::PLANET_STATE, 0);
+        p.set_byte(off::DOOR_INDEX, 0);
+        p.set_byte(off::DOOR_COUNTDOWN, 5);
+        let (x, y) = table.position(id, 0).unwrap();
+        let underlying = map.cell(x as usize, y as usize);
+        p.set_byte(off::DOOR_TERRAIN, underlying);
+        p.set_pos(x.wrapping_sub(1) & 63, y);
+        map.set_cell(x as usize, y as usize, DOOR_CELL);
+        map.set_cell(1, 1, 20); // persistent mutation, not a permanent gate
+        let mut st = PlayState::new(p, map, id);
+        st.monsters = g.load_play_monsters(id).unwrap();
+        st.monsters.set_slot(31, MonsterSlot { x: 1, y: 1, hits: 7, cell: 20, terrain: 8 });
+        st.enable_time_doors(table.clone()).unwrap();
+        let (dest, landing) = table.destination(id, 0).unwrap();
+        let r = st.try_move(1, 0);
+        assert_eq!(r, TurnResult::NeedEra { dest, landing });
+        apply_result(&g, &mut st, r);
+        assert_eq!(st.map_id, dest);
+        assert_eq!((st.player.x(), st.player.y()), landing);
+        assert_ne!(st.map.cell(landing.0 as usize, landing.1 as usize), DOOR_CELL);
+        assert_eq!(st.player.food_hundredths(), 123418);
+        assert_eq!(st.player.byte(off::DOOR_COUNTDOWN), 4);
+        assert_eq!(st.visited_worlds[0].1.cell(x as usize, y as usize), underlying);
+        save_game(&g, &mut st);
+        assert!(st.message.starts_with("Saved"), "{}", st.message);
+        let p = g.load_player().unwrap();
+        assert_eq!(pick_planet(&g, None, &p).unwrap(), dest);
+        let AnyMap::World(map) = g.load_play_map(dest).unwrap() else { panic!("world") };
+        let mut resumed = PlayState::new(p, map, dest);
+        resumed.monsters = g.load_play_monsters(dest).unwrap();
+        resumed.enable_time_doors(table.clone()).unwrap();
+        assert_eq!(resumed.transport, TransportKind::Horse);
+        for remaining in (1..=3).rev() {
+            let r = resumed.pass();
+            apply_result(&g, &mut resumed, r);
+            assert_eq!(resumed.player.byte(off::DOOR_INDEX), 0);
+            assert_eq!(resumed.player.byte(off::DOOR_COUNTDOWN), remaining);
+        }
+        let r = resumed.pass();
+        apply_result(&g, &mut resumed, r);
+        assert_eq!(resumed.player.byte(off::DOOR_INDEX), 2);
+        assert_eq!(resumed.player.byte(off::DOOR_COUNTDOWN), 8);
+        let (x, y) = table.position(dest, 1).unwrap();
+        assert_eq!(resumed.map.cell(x as usize, y as usize), DOOR_CELL);
+        // Saving with an open door must preserve both overlay and exact phase.
+        save_game(&g, &mut resumed);
+        let saved_player = g.load_player().unwrap();
+        assert_eq!(saved_player.byte(off::DOOR_COUNTDOWN), 8);
+        assert_eq!(saved_player.byte(off::DOOR_INDEX), 2);
+        assert_eq!(saved_player.byte(off::DOOR_TERRAIN), resumed.player.byte(off::DOOR_TERRAIN));
+        let AnyMap::World(open) = g.load_play_map(dest).unwrap() else { panic!("world") };
+        assert_eq!(open.cell(x as usize, y as usize), DOOR_CELL);
+        resumed.player.set_pos(x.wrapping_sub(1) & 63, y);
+        resumed.map.set_cell(4, 4, 16);
+        let r = resumed.try_move(1, 0);
+        assert!(matches!(r, TurnResult::NeedEra { dest: d, .. } if d == id));
+        apply_result(&g, &mut resumed, r);
+        assert_eq!(resumed.map_id, id);
+        assert_eq!(resumed.map.cell(1, 1), 20);
+        assert_eq!(resumed.monsters.slot(31).hits, 7);
+        assert_eq!(resumed.player.food_hundredths(), 123380);
+        assert_eq!(resumed.player.byte(off::DOOR_COUNTDOWN), 7);
+        save_game(&g, &mut resumed);
+        assert!(resumed.message.starts_with("Saved"));
+        let AnyMap::World(saved) = g.load_play_map(dest).unwrap() else { panic!("world") };
+        assert_eq!(saved.cell(4, 4), 16);
+        assert_ne!(saved.cell(x as usize, y as usize), DOOR_CELL);
+        // Master files were not overwritten by either save.
+        for world_id in [id, dest] {
+            let raw = std::fs::read(dir.join(world_id.file_name())).unwrap();
+            if let Some(original) = owned {
+                let AnyMap::World(master) = original.load_map(world_id).unwrap() else { panic!("world") };
+                assert_eq!(raw, master.to_bytes());
+            } else {
+                assert_eq!(raw, vec![8; 4096]);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn synthetic_era_travel_and_save_resume_preserve_worlds_monsters_craft_and_phase() {
+        era_save_round_trip(None, "synthetic");
+    }
+
+    #[test]
+    fn owned_era_travel_and_save_resume_use_only_temporary_copies() {
+        let Some(dir) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(dir).unwrap();
+        era_save_round_trip(Some(&owned), "owned");
+    }
+
+    #[test]
+    fn failed_era_load_is_non_destructive_and_pending_direction_does_not_tick() {
+        use u2_assets::map::WorldMap;
+        use u2_assets::save::off;
+        use u2_assets::time_doors::TimeDoorTable;
+        let dir = std::env::temp_dir().join(format!("u2-era-failure-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let id = MapId::parse("MAPX20").unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_hits(10);
+        p.set_food(100);
+        p.set_byte(off::DOOR_COUNTDOWN, 1);
+        let map = WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap();
+        let mut st = PlayState::new(p, map.clone(), id);
+        let table = TimeDoorTable::parse(&(0..5).flat_map(|e| (0..4).flat_map(move |s| [10 + s, 10 + e])).collect::<Vec<_>>()).unwrap();
+        st.enable_time_doors(table.clone()).unwrap();
+        let before = st.player.clone();
+        let (dest, landing) = table.destination(id, 0).unwrap();
+        apply_result(&g, &mut st, TurnResult::NeedEra { dest, landing });
+        assert!(st.message.starts_with("Time door failed"));
+        assert_eq!(st.player, before);
+        assert_eq!(st.map, map);
+        assert_eq!(st.map_id, id);
+        assert!(st.visited_worlds.is_empty());
+        apply_result(&g, &mut st, TurnResult::NeedDirection);
+        assert_eq!(st.player, before);
+        apply_result(&g, &mut st, TurnResult::Blocked);
+        assert_eq!(st.player.byte(off::DOOR_INDEX), 2);
+        assert_eq!(st.player.byte(off::DOOR_COUNTDOWN), 8);
+        // Revisiting a live cached world must work even with no files on disk.
+        let (dest, landing) = table.destination(id, 1).unwrap();
+        let mut cached = WorldMap::parse_named(&vec![8; 4096], Some(dest)).unwrap();
+        cached.set_cell(1, 1, 20);
+        st.visited_worlds.push((dest, cached, MapMonsters::empty()));
+        let (x, y) = table.position(id, 1).unwrap();
+        st.player.set_pos(x - 1, y);
+        let r = st.try_move(1, 0);
+        assert_eq!(r, TurnResult::NeedEra { dest, landing });
+        let mut starving = st.clone();
+        starving.player.set_food_hundredths(18);
+        apply_result(&g, &mut starving, r.clone());
+        assert_eq!(starving.player.hits(), 0);
+        assert_eq!(starving.map_id, id);
+        assert_eq!(starving.player.byte(off::DOOR_COUNTDOWN), 8);
+        assert_eq!(starving.visited_worlds.len(), 1);
+        apply_result(&g, &mut st, r);
+        assert_eq!(st.map_id, dest);
+        assert_eq!((st.player.x(), st.player.y()), landing);
+        assert_eq!(st.map.cell(1, 1), 20);
+        assert_eq!(st.player.food_hundredths(), 9981);
+        assert_eq!(st.player.byte(off::DOOR_COUNTDOWN), 7);
+        assert_eq!(st.visited_worlds.len(), 1);
+        assert_eq!(st.visited_worlds[0].0, id);
+        assert_eq!(st.visited_worlds[0].1.cell(x as usize, y as usize), 8);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

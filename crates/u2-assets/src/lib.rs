@@ -42,3 +42,6 @@ pub fn split_core_trailer(data: &[u8], core: usize) -> Result<(&[u8], Option<&[u
 
 /// Length of the optional DOS EOF tail appended to many U2 data files.
 pub const TRAILER_LEN: usize = 128;
+
+/// Earth time doors; implemented from the independently verified specification.
+pub mod time_doors;

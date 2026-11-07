@@ -7,6 +7,7 @@ use crate::rules::{can_step, enter_destination, wrap, TileEffect, TransportKind,
 use crate::save::PlayerRecord;
 use crate::shops::{self, ShopKind};
 use crate::talk::TalkFile;
+use crate::time_doors::TimeDoorTable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnKind {
@@ -35,8 +36,12 @@ pub enum TurnResult {
     NeedPlace {
         dest: MapId,
     },
-    /// Stepped toward / entered a time door; travel is not implemented.
-    TimeDoor,
+    /// Load a validated Earth era, then call `arrive_era`; failed loads must
+    /// leave source terrain, position, phase and world cache unchanged.
+    NeedEra {
+        dest: MapId,
+        landing: (u8, u8),
+    },
     Boarded(TransportKind),
     Dismounted,
     Talk {
@@ -77,6 +82,9 @@ pub struct PlayState {
     /// offsets 0x24/0x25 also hold the current position at an outdoor save;
     /// keep a separate copy while interior movement updates player.x/y.
     pub return_position: Option<(u8, u8)>,
+    pub time_doors: Option<TimeDoorTable>,
+    /// Departed outdoor worlds, with their mutations; current world is separate.
+    pub visited_worlds: Vec<(MapId, WorldMap, MapMonsters)>,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -98,7 +106,49 @@ impl PlayState {
             pending: None,
             overworld_stash: None,
             return_position: None,
+            time_doors: None,
+            visited_worlds: Vec::new(),
         }
+    }
+
+    pub fn enable_time_doors(&mut self, table: TimeDoorTable) -> crate::error::Result<()> {
+        table.validate_phase(&self.player)?;
+        self.time_doors = Some(table);
+        Ok(())
+    }
+
+    /// Caller invokes once after resolving a completed command, never for an
+    /// intermediate prompt or failed world load. The binary owns this boundary.
+    pub fn finish_turn(&mut self) {
+        if self.alive() && self.outdoors() {
+            if let Some(table) = &self.time_doors {
+                table.advance(&mut self.player, self.map_id, &mut self.map, &self.monsters);
+            }
+        }
+    }
+
+    /// Food on the verified walking/horse/taxi door-entry path.
+    pub fn pay_door_food(&mut self) -> TurnResult {
+        self.consume_food(if self.transport == TransportKind::Foot { FOOT_MOVE_HUNDREDTHS } else { HORSE_MOVE_HUNDREDTHS })
+    }
+
+    /// Commit a successfully loaded era transition. Restore source terrain
+    /// before caching it, preserve craft, and do not create an arrival door.
+    pub fn arrive_era(&mut self, dest: MapId, landing: (u8, u8), map: WorldMap, monsters: MapMonsters) {
+        if let Some(table) = &self.time_doors {
+            table.close(&self.player, self.map_id, &mut self.map);
+        }
+        self.visited_worlds.retain(|(id, _, _)| *id != dest && *id != self.map_id);
+        self.visited_worlds.push((self.map_id, std::mem::replace(&mut self.map, map), std::mem::replace(&mut self.monsters, monsters)));
+        self.map_id = dest;
+        self.player.set_map_id(dest).expect("validated era destination");
+        self.player.set_pos(landing.0, landing.1);
+        self.player.set_transport(self.transport);
+        self.talk = None;
+        self.pending = None;
+        self.return_position = None;
+        self.overworld_stash = None;
+        self.message = format!("Time door — {dest}");
     }
 
     pub fn in_dungeon(&self) -> bool {
@@ -202,6 +252,22 @@ impl PlayState {
             return TurnResult::Blocked;
         }
         let terrain = self.terrain_at(nx, ny);
+        if terrain == Terrain::Moongate {
+            // Only the phase-selected, occupied map door can trigger travel.
+            if self.outdoors() && self.player.byte(crate::save::off::PLANET_STATE) == 0 && matches!(self.transport, TransportKind::Foot | TransportKind::Horse | TransportKind::Plane) {
+                if let Some(table) = &self.time_doors {
+                    let slot = self.player.byte(crate::save::off::DOOR_INDEX) / 2;
+                    if table.position(self.map_id, slot) == Some((nx, ny)) {
+                        if let Some((dest, landing)) = table.destination(self.map_id, slot) {
+                            // Charge only after caller has successfully loaded the world.
+                            return TurnResult::NeedEra { dest, landing };
+                        }
+                    }
+                }
+            }
+            self.message = "Invalid move!".into();
+            return TurnResult::Blocked;
+        }
         let effect = TileEffect::of(terrain);
         if matches!(effect, TileEffect::Combat) {
             return self.attack_at(nx, ny);
@@ -228,8 +294,7 @@ impl PlayState {
         }
     }
 
-    /// E)nter: settlements and dungeons from their overworld icon; time doors
-    /// are reported until the spawn table is read from the executable.
+    /// E)nter settlements and dungeons. Time doors trigger on movement, not E.
     pub fn enter(&mut self) -> TurnResult {
         if !self.alive() {
             return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
@@ -243,10 +308,6 @@ impl PlayState {
             return TurnResult::Blocked;
         }
         let terrain = self.terrain_at(self.player.x(), self.player.y());
-        if TileEffect::of(terrain) == TileEffect::TimeDoor {
-            self.message = "Time doors are not implemented yet.".into();
-            return TurnResult::TimeDoor;
-        }
         if let Some(dest) = enter_destination(self.map_id, terrain) {
             self.return_position = Some((self.player.x(), self.player.y()));
             if self.outdoors() {

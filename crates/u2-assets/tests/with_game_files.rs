@@ -368,3 +368,33 @@ fn owned_save_packed_decimal_and_location_round_trip_in_temp_copy_only() {
     assert_eq!(g.read_play("PLAYER").unwrap(), original); // original never written
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn runtime_time_doors_match_world_terrain_and_saved_active_phase() {
+    use u2_assets::map::{AnyMap, MapGroup};
+    use u2_assets::save::off;
+    use u2_assets::time_doors::DOOR_CELL;
+    let Some(g) = game_dir() else { return };
+    let table = g.load_exe().unwrap().time_doors().unwrap();
+    for era in 0..5 {
+        let id = MapId { group: MapGroup::X, number: era * 10 };
+        let AnyMap::World(map) = g.load_map(id).unwrap() else { panic!("Earth world") };
+        for slot in 0..4 {
+            let (x, y) = table.position(id, slot).unwrap();
+            assert!(map.cell(x as usize, y as usize) < 0x14, "door must originate on base terrain");
+            let (dest, landing) = table.destination(id, slot).unwrap();
+            assert!(g.find(&dest.file_name()).is_some());
+            assert!(g.find(&dest.mon_name()).is_some());
+            assert_eq!(landing, table.position(dest, slot).unwrap());
+        }
+    }
+    let p = g.load_player().unwrap();
+    table.validate_phase(&p).unwrap();
+    if let Some(id) = p.map_id() {
+        if let Some((x, y)) = table.position(id, p.byte(off::DOOR_INDEX) / 2) {
+            let AnyMap::World(map) = g.load_play_map(id).unwrap() else { panic!("Earth world") };
+            let doors: Vec<_> = map.cells.iter().enumerate().filter(|(_, c)| **c == DOOR_CELL).map(|(i, _)| (i % 64, i / 64)).collect();
+            assert!(doors.is_empty() || doors == vec![(x as usize, y as usize)]);
+        }
+    }
+}

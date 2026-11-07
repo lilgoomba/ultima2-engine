@@ -73,6 +73,13 @@ impl Exe {
         Exe { data }
     }
 
+    /// Known Upgrade layout only; never scan for plausible coordinates.
+    pub fn time_doors(&self) -> Result<crate::time_doors::TimeDoorTable> {
+        let start = crate::time_doors::TABLE_OFFSET;
+        let bytes = self.data.get(start..start + crate::time_doors::TABLE_LEN).ok_or_else(|| AssetError::Invalid("ULTIMAII.EXE time-door table is truncated".into()))?;
+        crate::time_doors::TimeDoorTable::parse(bytes)
+    }
+
     /// NUL-terminated string at a file offset.
     pub fn s(&self, off: usize) -> String {
         if off >= self.data.len() {

@@ -47,6 +47,11 @@ pub mod off {
     pub const TORCHES: usize = 0x2E;
     pub const KEYS: usize = 0x2F;
     pub const TOOLS: usize = 0x30;
+    /// Binary Earth/planet state and time-door phase (DS:6D..70 minus 36).
+    pub const PLANET_STATE: usize = 0x37;
+    pub const DOOR_INDEX: usize = 0x38; // doubled: 0, 2, 4, 6
+    pub const DOOR_COUNTDOWN: usize = 0x39; // binary, decrement wraps
+    pub const DOOR_TERRAIN: usize = 0x3A;
     pub const WEAPONS: usize = 0x41; // 9 bytes: dagger..quicksword
     pub const ARMOR: usize = 0x61; // 6 bytes: cloth..power
     /// Upgrade: current craft (tile id times 2; 0 means on foot).

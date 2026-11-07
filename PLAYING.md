@@ -15,8 +15,13 @@ movement 0.38; Space costs 0.10; P costs none on overhead maps.
 The older settlement, conversation, transport, combat, shop and top-down
 dungeon controls still exist, but many are stand-ins, not verified original
 rules. See the [fidelity audit](docs/SPEC.md#13-fidelity-audit-and-remaining-work-2026-11-07)
-before relying on them. Time doors, space travel, character creation and the
-Minax endgame are not integrated. No complete playthrough has been tested.
+before relying on them. Earth time doors now rotate every eight outdoor
+commands; step onto the active door on foot, horse or plane to travel between
+the five eras. Ships and rockets cannot pass. Occupied door locations suppress
+opening for that phase; P lets you wait without food. Q preserves visited
+worlds, their monsters, craft and the remaining door clock across resume.
+Space travel, character creation and the Minax endgame are not integrated.
+No complete playthrough has been tested.
 
 **Save compatibility warning:** engine builds through `f53da2f` wrote
 incompatible binary resource values and did not identify the saved map
@@ -106,6 +111,8 @@ From a source checkout you can also run a demo that needs no game files
 
 ## 5. What is not here yet
 
-Combat, boarding, town and dungeon interiors, time doors, shops,
-conversation, space flight and writing a save. Outdoor walking, food and
-passability on planet maps are in this build.
+Space travel, character creation and the Minax endgame are missing. Combat,
+shops, conversations and boarding retain provisional mechanics; dungeon/tower
+rendering is a top-down diagnostic rather than the original first-person
+crawler. See SPEC §13 for the specific stand-ins. Time-door travel is verified
+against the owned Upgrade executable, but the whole game is not yet faithful.

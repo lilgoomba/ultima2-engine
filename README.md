@@ -14,7 +14,7 @@ with SDL2, from a written specification. Linux first.
   * `TLKXnn` / `TLKGnn` talk files (bit-7 "encryption")
   * `MONxnn` / `MONgnn` (32 slots: x, y, hits, cell, terrain) and `MONSTERS` (size; global layout still unknown)
   * `PLAYER` / `PLAYER.U2/PLAYER` saves (name, sex/race/class, stats, hits, food, gold, position, inventory)
-  * runtime strings and era labels from the user's `ULTIMAII.EXE`
+  * runtime strings, era labels and the Earth time-door table from the user's `ULTIMAII.EXE`
   * `PIC*` CGA screens and the Upgrade's `PIC*.EGA` pictures
   * case-insensitive game-folder discovery
   * a small software renderer
@@ -25,6 +25,9 @@ with SDL2, from a written specification. Linux first.
   Q to save outdoors into `PLAYER.U2/`). Resume now uses the recorded world,
   transport and packed-decimal resources. Foot steps cost 0.19 food,
   Space waits for 0.10 and P passes for free on overhead maps. The older
+  Earth time doors now rotate every eight outdoor turns, support foot/horse/plane
+  travel, and preserve visited map/MON mutations and door phase across Q/resume.
+  Step into a door (not E); ships/rockets cannot pass. The older
   combat, shops, transports, talk and top-down dungeon rules include
   unverified stand-ins; see the fidelity audit in SPEC. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.
@@ -66,9 +69,10 @@ This is **not** a strict clean-room project. It works like this:
    the usual names as a safety net. Do not use abandonware downloads.
 5. **Third-party code is not copied.** Other projects' descriptions may be
    cited; their code may not be copied.
-6. **Tests use synthetic data only.** Tests build their inputs from the
-   spec and never read original files. One optional check runs against
-   your own install when `U2_GAME_DIR` is set.
+6. **Default tests use synthetic data only.** Inputs are built from the
+   spec; no original data is committed. Optional owned-file verification
+   runs when `U2_GAME_DIR` is set. Write/resume tests use temporary copies
+   only, never save into the owned install.
 
 To run the engine with real data you need your own legally purchased copy.
 

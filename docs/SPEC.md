@@ -519,7 +519,7 @@ VERIFIED (original data): `MAPX20` has one of each feature and the
 files `MAPX21`…`MAPX25` exist; `MAPX00` has a castle and `MAPX03`
 exists. Signposts (tile 10) stay on the planet map; time doors are
 not stored in the static map files we checked (they appear at run
-time). The time-door spawn / destination table is **UNKNOWN**.
+time). The time-door table and rules are now verified; see §14.
 
 ---
 
@@ -579,8 +579,8 @@ rule does not verify it against the original. Current stand-ins include:
   first-person game. Spawn location, ladder direction in towers, chests
   (fixed 20 gold), secrets, traps, spells, light and foes remain incomplete
   or guessed. Do not claim authentic dungeon progression.
-* Character creation is not integrated. Time-door overlays, timing/table
-  validation and era travel are not integrated. Minax and the winning
+* Character creation is not integrated. Time-door travel is implemented as
+  described in §14; space travel is not. Minax and the winning
   sequence are not integrated or tested. Full start-to-finish playthrough
   has not been performed.
 * Saturating resource/count setters are format-safe policy, not faithful
@@ -595,6 +595,76 @@ part of this milestone, and were preserved untouched. In particular a
 candidate coordinate range is not proof of a time-door table or routing.
 
 ---
+
+## 14. Earth time doors (2026-11-07 reference study)
+
+Evidence: an independent local trace of the owned 37,344-byte Upgrade EXE,
+not the untracked draft. No coordinate data, original instructions or
+reference disassembly belongs in this repository. Offsets below identify
+observations, not redistributed game content. [S10] independently corroborates
+four doors, eight-turn changes, occupation suppression and allowed craft.
+The reference study additionally executed the original scheduler in an isolated
+16-bit CPU emulator for 500 reproducible state cases, all 20 routing/arrival
+lookups, and all five transport branches (including decimal entry costs).
+Audio/delay loops alone were bypassed for the transport check. These local
+reference checks are not committed; repository tests use synthetic data or
+opt-in owned-file reads/temporary copies. This is not a full DOS playthrough.
+
+**Runtime table.** File 0x2998 contains 40 bytes: five rows of four binary
+`(x,y)` pairs, eight bytes per era. Rows use the map tens digit: 0 Pangea,
+1 1423 BC, 2 1990 AD, 3 Aftermath, 4 Legends. Both scheduler (0x291D/0x2962)
+and travel (0x28DE) reference this same table. The MZ load image begins
+512 bytes into this EXE; confusing code-segment with file offsets is wrong.
+Only this known-size layout is supported; bounds/row uniqueness are checked,
+with no coordinate-search fallback and no embedded original coordinates.
+
+**Routing and action.** Walking onto the active door triggers travel, not E.
+The movement path at 0x27C0–0x27C9 recognizes the door. A saved doubled door
+index is divided by two, then increased by one if it is >= the source era
+(0x28B7–0x28C6). This selects every other era exactly once. Arrival uses the
+**same door index in the destination row**, not a guessed inverse route;
+links are not necessarily reciprocal. Horse and plane movement reach this
+path via 0x2826; ship and rocket paths do not. Door entry costs 0.19 food
+on foot and 0.38 on horse or plane (two successive 0.19 subtractions). The
+plane taxi/flight model outside this action remains incomplete (§13).
+
+**Clock and overlay.** The outdoor end-of-command path 0x0E24–0x0E30 calls
+0x4C15, which invokes scheduler 0x28F9. Interiors do not advance this clock;
+non-Earth travel is gated by the original planet-state byte at DS:0x6D.
+The scheduler decrements its binary byte with wraparound and returns unless
+it became zero. On expiry it restores the previous location **only if its
+map byte is still 0xC0**, resets the counter to 8, advances the doubled index
+by 2 modulo 8, and attempts that next location. It opens only if the map byte
+is <0x14 (base terrain tiles 0–4); objects/actors suppress it for that entire
+eight-turn phase. The engine keeps the party separate from terrain, so it
+also explicitly checks party occupation. It does not retry another door or
+spawn all four permanently. A countdown of zero wraps to 255 on the next
+turn; it is not silently initialized to 8. At most one Earth door is open.
+
+The engine exposes an explicit end-of-command clock update, called once
+by the SDL binary for completed supported commands (including blocked
+moves), not for a direction prompt. P advances the clock without food;
+Space advances it with 0.10 food. Unsupported commands and idle timeout
+remain unimplemented. Q writes the current snapshot before its subsequent
+clock update, matching the Q path at 0x404A. Load failures do not perform a
+partial map transition or advance the clock.
+
+**PLAYER fields** (binary, not BCD): file 0x37 = planet-state byte (DS:0x6D),
+0x38 = doubled door index (DS:0x6E, 0/2/4/6), 0x39 = countdown (DS:0x6F),
+0x3A = underlying map byte (DS:0x70). Existing bytes are retained; the last
+three are updated along with the map, coordinates and saved craft. An active
+door stays in the saved current map, with its underlying byte and remaining
+clock, so it resumes at the same phase rather than respawning early.
+
+**World lifetime.** At travel, source door terrain is restored before the
+source map/MON snapshot (0x2889–0x28B4); cached destination map/MON is loaded
+(0x28C9). The destination arrival square is not given a new door. Leaving
+and revisiting an era retains map and monster mutations. Q writes all visited
+outdoor worlds as well as the current world, not just the last era. Files
+not visited in this process stay untouched. Existing per-file atomic writes
+are not a multi-file transaction (§8). Arrival does not spawn a door under
+the party: later phase occupation checks apply normally. No additional
+invented grace-period or reciprocal-return gate is added.
 
 ## Sources
 
