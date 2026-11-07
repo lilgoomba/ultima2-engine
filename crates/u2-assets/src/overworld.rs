@@ -3,7 +3,7 @@
 
 use crate::map::{DungeonCell, DungeonMap, MapId, MapKind, Terrain, WorldMap, DUNGEON_SIDE, MAP_HEIGHT, MAP_WIDTH};
 use crate::monsters::{MapMonsters, MonsterSlot};
-use crate::rules::{can_step, enter_destination, wrap, TileEffect, TransportKind, FOOD_PER_TURN};
+use crate::rules::{can_step, enter_destination, wrap, TileEffect, TransportKind, FOOT_MOVE_HUNDREDTHS, HORSE_MOVE_HUNDREDTHS, WAIT_HUNDREDTHS};
 use crate::save::PlayerRecord;
 use crate::shops::{self, ShopKind};
 use crate::talk::TalkFile;
@@ -12,6 +12,7 @@ use crate::talk::TalkFile;
 pub enum TurnKind {
     Move { dx: i32, dy: i32 },
     Pass,
+    Wait,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,10 @@ pub struct PlayState {
     pub pending: Option<PendingCmd>,
     /// Planet map set aside while the party is inside a settlement or dungeon.
     pub overworld_stash: Option<(MapId, WorldMap, MapMonsters)>,
+    /// Return coordinates are transient DS:5A/5B in the original. The file
+    /// offsets 0x24/0x25 also hold the current position at an outdoor save;
+    /// keep a separate copy while interior movement updates player.x/y.
+    pub return_position: Option<(u8, u8)>,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -80,18 +85,19 @@ pub type OutdoorState = PlayState;
 impl PlayState {
     pub fn new(player: PlayerRecord, map: WorldMap, map_id: MapId) -> Self {
         PlayState {
-            player,
             map,
             map_id,
             monsters: MapMonsters::empty(),
             talk: None,
-            transport: TransportKind::Foot,
+            transport: player.transport().unwrap_or(TransportKind::Foot),
+            player,
             dungeon: None,
             dungeon_level: 0,
             message: String::new(),
             turns: 0,
             pending: None,
             overworld_stash: None,
+            return_position: None,
         }
     }
 
@@ -104,7 +110,7 @@ impl PlayState {
     }
 
     pub fn alive(&self) -> bool {
-        self.player.hits() > 0 && self.player.food() > 0
+        self.player.hits() > 0
     }
 
     pub fn actor_tile(&self) -> u8 {
@@ -115,33 +121,53 @@ impl PlayState {
         self.map.terrain(x as usize, y as usize)
     }
 
-    fn consume_food(&mut self) -> TurnResult {
+    fn consume_food(&mut self, hundredths: u32) -> TurnResult {
         self.turns = self.turns.saturating_add(1);
-        // Ships and flying planes do not eat; on foot / horse / taxiing we
-        // keep the documented on-foot rate of 1 (SPEC §12). Plane food-free
-        // flight is represented by TransportKind::Plane.
-        let free = matches!(self.transport, TransportKind::Ship | TransportKind::Plane);
-        if free {
-            return TurnResult::Passed;
-        }
-        let food = self.player.food();
-        if food <= FOOD_PER_TURN {
-            self.player.set_food(0);
+        let food = self.player.food_hundredths();
+        // The original starves on subtraction borrow, not merely when the
+        // displayed integer reaches zero. A balance of exactly zero remains
+        // alive until the next positive cost cannot be paid.
+        if food < hundredths {
+            self.player.set_food_hundredths(0);
+            self.player.set_hits(0);
             self.message = "You have starved!".into();
             TurnResult::Starved
         } else {
-            self.player.set_food(food - FOOD_PER_TURN);
+            self.player.set_food_hundredths(food - hundredths);
             TurnResult::Passed
         }
     }
 
+    /// P is a command that passes without food cost on an overhead map.
     pub fn pass(&mut self) -> TurnResult {
-        if !self.alive() {
-            return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
+        if self.player.hits() == 0 {
+            return TurnResult::Dead;
         }
         self.message.clear();
         self.pending = None;
-        self.consume_food()
+        self.consume_food(if self.in_dungeon() { WAIT_HUNDREDTHS } else { 0 })
+    }
+
+    /// Space (and idle timeout in the original) subtracts ten hundredths.
+    pub fn wait(&mut self) -> TurnResult {
+        if self.player.hits() == 0 {
+            return TurnResult::Dead;
+        }
+        self.message.clear();
+        self.pending = None;
+        self.consume_food(WAIT_HUNDREDTHS)
+    }
+
+    fn movement_cost(&self) -> u32 {
+        if self.in_dungeon() {
+            WAIT_HUNDREDTHS
+        } else {
+            match self.transport {
+                TransportKind::Foot => FOOT_MOVE_HUNDREDTHS,
+                TransportKind::Horse => HORSE_MOVE_HUNDREDTHS,
+                TransportKind::Ship | TransportKind::Plane | TransportKind::Rocket => 0,
+            }
+        }
     }
 
     pub fn try_move(&mut self, dx: i32, dy: i32) -> TurnResult {
@@ -185,7 +211,7 @@ impl PlayState {
             return TurnResult::Blocked;
         }
         self.player.set_pos(nx, ny);
-        let r = self.consume_food();
+        let r = self.consume_food(self.movement_cost());
         if r == TurnResult::Starved {
             r
         } else {
@@ -197,6 +223,7 @@ impl PlayState {
     pub fn apply(&mut self, kind: TurnKind) -> TurnResult {
         match kind {
             TurnKind::Pass => self.pass(),
+            TurnKind::Wait => self.wait(),
             TurnKind::Move { dx, dy } => self.try_move(dx, dy),
         }
     }
@@ -221,7 +248,7 @@ impl PlayState {
             return TurnResult::TimeDoor;
         }
         if let Some(dest) = enter_destination(self.map_id, terrain) {
-            self.player.set_world_pos(self.player.x(), self.player.y());
+            self.return_position = Some((self.player.x(), self.player.y()));
             if self.outdoors() {
                 self.overworld_stash = Some((self.map_id, self.map.clone(), self.monsters.clone()));
             }
@@ -247,7 +274,6 @@ impl PlayState {
 
     /// Load an overhead destination (town/castle/planet).
     pub fn arrive(&mut self, dest: MapId, map: WorldMap, monsters: MapMonsters, talk: Option<TalkFile>) {
-        let coming_from_planet = self.map_id.kind() == Some(MapKind::Planet);
         self.talk = talk;
         self.dungeon = None;
         self.pending = None;
@@ -257,8 +283,9 @@ impl PlayState {
                     self.map = stashed;
                     self.monsters = stashed_mon;
                     self.map_id = dest;
-                    let (wx, wy) = (self.player.world_x(), self.player.world_y());
-                    self.player.set_pos(wx, wy);
+                    if let Some((wx, wy)) = self.return_position.take() {
+                        self.player.set_pos(wx, wy);
+                    }
                     self.message = format!("{}", dest);
                     return;
                 }
@@ -267,8 +294,7 @@ impl PlayState {
             self.map = map;
             self.map_id = dest;
             self.monsters = monsters;
-            let (wx, wy) = (self.player.world_x(), self.player.world_y());
-            if wx < 64 && wy < 64 && (wx != 0 || wy != 0 || coming_from_planet) {
+            if let Some((wx, wy)) = self.return_position.take() {
                 self.player.set_pos(wx, wy);
             }
         } else {
@@ -624,7 +650,7 @@ impl PlayState {
             | DungeonCell::LadderBoth
             | DungeonCell::Other(_) => {
                 self.player.set_pos(x as u8, y as u8);
-                let r = self.consume_food();
+                let r = self.consume_food(self.movement_cost());
                 if r == TurnResult::Starved {
                     r
                 } else {
@@ -662,7 +688,7 @@ impl PlayState {
             if self.dungeon_level > 0 {
                 self.dungeon_level -= 1;
                 self.message = format!("Level {}", self.dungeon_level);
-                return self.consume_food();
+                return self.consume_food(self.movement_cost());
             }
         }
         if !up && can_down {
@@ -674,7 +700,7 @@ impl PlayState {
             if (self.dungeon_level as usize) + 1 < d.level_count() {
                 self.dungeon_level += 1;
                 self.message = format!("Level {}", self.dungeon_level);
-                return self.consume_food();
+                return self.consume_food(self.movement_cost());
             }
         }
         self.message = "what?".into();
@@ -710,37 +736,9 @@ fn strike_damage(p: &PlayerRecord) -> u8 {
     w.saturating_add(s)
 }
 
-/// Square to appear on when entering a town or castle: a south-edge door
-/// if one exists, otherwise a south-edge road, otherwise a walkable cell
-/// just inside the southern border.
-fn entry_square(map: &WorldMap) -> (u8, u8) {
-    for y in (0..map.height).rev() {
-        for x in 0..map.width {
-            if map.terrain(x, y) == Terrain::DoorOrI && (y == map.height - 1 || y == 0 || x == 0 || x == map.width - 1) {
-                let iy = if y == 0 {
-                    1
-                } else if y + 1 == map.height {
-                    y - 1
-                } else {
-                    y
-                };
-                let ix = if x == 0 {
-                    1
-                } else if x + 1 == map.width {
-                    x - 1
-                } else {
-                    x
-                };
-                return (ix as u8, iy as u8);
-            }
-        }
-    }
-    for x in 0..map.width {
-        if map.terrain(x, map.height - 1) == Terrain::Road {
-            return (x as u8, (map.height - 2) as u8);
-        }
-    }
-    (32, 62)
+/// Original E)nter village/town/castle routines all set DS:0/1 to (31,62).
+fn entry_square(_map: &WorldMap) -> (u8, u8) {
+    (31, 62)
 }
 
 #[cfg(test)]
@@ -775,27 +773,27 @@ mod tests {
         let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
         assert_eq!(st.try_move(0, -1), TurnResult::Moved); // to (5,4) grass
         assert_eq!((st.player.x(), st.player.y()), (5, 4));
-        assert_eq!(st.player.food(), 9);
+        assert_eq!(st.player.food_hundredths(), 981);
         assert_eq!(st.turns, 1);
 
         st.player.set_pos(5, 5);
         assert_eq!(st.try_move(-1, 0), TurnResult::Blocked); // mountain at (4,5)
         assert_eq!((st.player.x(), st.player.y()), (5, 5));
-        assert_eq!(st.player.food(), 9);
+        assert_eq!(st.player.food_hundredths(), 981);
 
         // Walking onto the town icon is allowed; E)nter requests the interior.
         assert_eq!(st.try_move(2, 0), TurnResult::Moved);
         assert_eq!((st.player.x(), st.player.y()), (7, 5));
         assert_eq!(st.enter(), TurnResult::NeedPlace { dest: MapId { group: MapGroup::X, number: 22 } });
         assert!(st.message.contains("MAPX22"));
-        assert_eq!((st.player.world_x(), st.player.world_y()), (7, 5));
+        assert_eq!(st.return_position, Some((7, 5)));
 
         st.player.set_pos(0, 0);
         assert_eq!(st.try_move(-1, 0), TurnResult::Moved);
         assert_eq!(st.player.x(), 63);
 
-        st.player.set_food(1);
-        assert_eq!(st.pass(), TurnResult::Starved);
+        st.player.set_food_hundredths(9);
+        assert_eq!(st.wait(), TurnResult::Starved);
         assert_eq!(st.player.food(), 0);
         assert!(!st.alive());
     }
@@ -897,5 +895,43 @@ mod tests {
             TurnResult::NeedPlace { dest } => assert_eq!(dest, MapId { group: MapGroup::X, number: 20 }),
             other => panic!("{other:?}"),
         }
+    }
+    #[test]
+    fn fractional_food_carries_and_pass_differs_from_wait() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId::parse("MAPX20").unwrap());
+        st.player.set_pos(10, 10);
+        st.player.set_food_hundredths(100);
+        assert_eq!(st.pass(), TurnResult::Passed);
+        assert_eq!(st.player.food_hundredths(), 100);
+        assert_eq!(st.try_move(1, 0), TurnResult::Moved);
+        assert_eq!(st.player.food_hundredths(), 81);
+        assert_eq!(st.wait(), TurnResult::Passed);
+        assert_eq!(st.player.food_hundredths(), 71);
+        st.transport = TransportKind::Horse;
+        assert_eq!(st.try_move(1, 0), TurnResult::Moved);
+        assert_eq!(st.player.food_hundredths(), 33);
+        st.player.set_food_hundredths(10);
+        assert_eq!(st.wait(), TurnResult::Passed); // exact zero is not a subtraction borrow
+        assert!(st.alive());
+        assert_eq!(st.wait(), TurnResult::Starved);
+        assert_eq!(st.player.hits(), 0);
+    }
+
+    #[test]
+    fn settlement_round_trip_preserves_planet_and_unknown_player_bytes() {
+        let (p, map) = grass_world();
+        let id = MapId::parse("MAPX20").unwrap();
+        let mut st = PlayState::new(p, map.clone(), id);
+        st.player.raw[0x5A] = 0xAB;
+        st.player.set_pos(7, 5);
+        assert_eq!(st.enter(), TurnResult::NeedPlace { dest: MapId::parse("MAPX22").unwrap() });
+        st.arrive(MapId::parse("MAPX22").unwrap(), map.clone(), MapMonsters::empty(), None);
+        assert_eq!((st.player.x(), st.player.y()), (31, 62));
+        st.player.set_pos(20, 20); // interior walking must not overwrite outdoor return position
+        st.arrive(id, map, MapMonsters::empty(), None);
+        assert_eq!((st.player.x(), st.player.y()), (7, 5));
+        assert_eq!(st.player.raw[0x5A], 0xAB);
+        assert!(st.return_position.is_none());
     }
 }

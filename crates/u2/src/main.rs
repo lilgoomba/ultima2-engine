@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
-use u2_assets::map::{AnyMap, MapGroup, MapId, MapKind};
+use u2_assets::map::{AnyMap, MapId, MapKind};
 use u2_assets::monsters::MapMonsters;
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
@@ -39,13 +39,15 @@ The game files are located automatically (see PLAYING.md) unless --game-dir
 is given. With a saved character this build walks outdoor and town maps,
 enters villages/towns/castles, talks (T), shops, boards transports (B/X),
 fights (A or walk into a creature), and crawls dungeons/towers (K/D, G).
-Q writes PLAYER.U2 (outdoors only). Time doors are not implemented yet.
+Q writes PLAYER.U2 (outdoors only). Resume uses the saved world and craft.
+Combat, talk, shops and dungeon rules still include unverified stand-ins;
+see SPEC. Time doors, space, creation and the endgame are not implemented.
 --preview opens the scrollable map viewer. For a demo without game files:
     cargo run -p u2view -- --demo
 
 OPTIONS:
     --game-dir <path>     Folder of your legally owned Ultima II (DOS) install
-    --map <name>          Map to open (play: default MAPX20 if present; preview: MAPX00)
+    --map <name>          Explicit map override (play defaults to PLAYER location)
     --preview             Force the map viewer instead of outdoor play
     --mode <ega|cga>      Tile set to use (default: best available)
     --scale <n>           Pixel scale factor (default 3)
@@ -56,7 +58,8 @@ OPTIONS:
     -h, --help            Show this help
 
 KEYS (play): arrows or N/S/W and keypad move (E is Enter, not East).
-    Space/P pass, E enter/leave, B board, X X-it, T transact, A attack,
+    Space waits (0.10 food), P passes (no food overhead), E enter/leave,
+    B board, X X-it, T transact, A attack,
     K climb, D descend, G get, Q save (outdoors), Esc quits.
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
@@ -117,9 +120,11 @@ fn run(a: Args) -> Result<(), String> {
     let candidates = gamedir::game_dir_candidates(a.game_dir.clone(), exe_dir());
     let root = gamedir::locate(&candidates)?;
     let g = GameDir::new(&root).map_err(|e| e.to_string())?;
-    if !a.preview {
-        if let Ok(player) = g.load_player() {
-            if !player.name().is_empty() && player.hits() > 0 {
+    if !a.preview && g.find_play("PLAYER").is_some() {
+        let player = g.load_player().map_err(|e| e.to_string())?;
+        if !player.name().is_empty() {
+            player.validate_for_play().map_err(|e| e.to_string())?;
+            if player.hits() > 0 {
                 return run_outdoor(&g, &a, player);
             }
         }
@@ -265,19 +270,18 @@ fn run(a: Args) -> Result<(), String> {
     }
 }
 
-fn pick_planet(g: &GameDir, wanted: Option<&str>) -> Result<MapId, String> {
-    let ids = g.list_maps();
-    if let Some(name) = wanted {
-        if let Some(id) = MapId::parse(name) {
-            return Ok(id);
-        }
-        return Err(format!("not a map name: {name}"));
+fn pick_planet(g: &GameDir, wanted: Option<&str>, player: &PlayerRecord) -> Result<MapId, String> {
+    player.validate_for_play().map_err(|e| e.to_string())?;
+    let id = if let Some(name) = wanted { MapId::parse(name).ok_or_else(|| format!("not a map name: {name}"))? } else { player.map_id().ok_or("PLAYER map is invalid")? };
+    // Q only saves wilderness in the reference. Do not pretend an interior
+    // record contains enough transient state to resume there.
+    if id.kind() != Some(MapKind::Planet) {
+        return Err(format!("{id}: resuming an interior save is unsupported; original Q saves outdoors only"));
     }
-    let prefer = MapId { group: MapGroup::X, number: 20 };
-    if ids.contains(&prefer) {
-        return Ok(prefer);
+    if g.find_play(&id.file_name()).is_none() {
+        return Err(format!("saved map {id} is missing; refusing to substitute another world"));
     }
-    ids.into_iter().find(|i| i.kind() == Some(MapKind::Planet)).ok_or_else(|| "no planet map found".into())
+    Ok(id)
 }
 
 fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
@@ -306,7 +310,13 @@ fn save_game(g: &GameDir, st: &mut PlayState) {
     }
     let maps = vec![(st.map_id, &st.map)];
     let mons = vec![(st.map_id, &st.monsters)];
-    match g.write_player_u2(&st.player, &maps, &mons) {
+    let mut player = st.player.clone();
+    if let Err(e) = player.set_map_id(st.map_id) {
+        st.message = format!("Save failed: {e}");
+        return;
+    }
+    player.set_transport(st.transport);
+    match g.write_player_u2(&player, &maps, &mons) {
         Ok(dir) => st.message = format!("Saved to {}", dir.display()),
         Err(e) => st.message = format!("Save failed: {e}"),
     }
@@ -322,7 +332,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let exe = g.load_exe().ok();
-    let map_id = pick_planet(g, a.map.as_deref())?;
+    let map_id = pick_planet(g, a.map.as_deref(), &player)?;
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
     };
@@ -470,11 +480,15 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         continue;
                     }
                     match k {
-                        Keycode::Space | Keycode::Period | Keycode::P => {
+                        Keycode::P => {
                             {
                                 let r = st.pass();
                                 apply_result(g, &mut st, r);
                             };
+                        }
+                        Keycode::Space | Keycode::Period => {
+                            let r = st.wait();
+                            apply_result(g, &mut st, r);
                         }
                         Keycode::E => {
                             let r = st.enter();
@@ -539,5 +553,68 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn startup_uses_saved_map_and_errors_instead_of_substituting_earth() {
+        let dir = std::env::temp_dir().join(format!("u2-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("MAPX20"), []).unwrap();
+        std::fs::write(dir.join("MAPX30"), []).unwrap();
+        std::fs::write(dir.join("MAPG70"), []).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let mut p = PlayerRecord::empty();
+        for name in ["MAPX30", "MAPG70"] {
+            let id = MapId::parse(name).unwrap();
+            p.set_map_id(id).unwrap();
+            assert_eq!(pick_planet(&g, None, &p).unwrap(), id);
+        }
+        assert_eq!(pick_planet(&g, Some("MAPX20"), &p).unwrap(), MapId::parse("MAPX20").unwrap());
+        p.set_map_id(MapId::parse("MAPX10").unwrap()).unwrap();
+        assert!(pick_planet(&g, None, &p).unwrap_err().contains("missing"));
+        p.set_map_id(MapId::parse("MAPX23").unwrap()).unwrap();
+        assert!(pick_planet(&g, None, &p).unwrap_err().contains("interior"));
+        p.raw[u2_assets::save::off::MAP_GROUP] = 2;
+        assert!(pick_planet(&g, None, &p).unwrap_err().contains("invalid"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn save_command_records_actual_world_craft_and_fraction_without_touching_master() {
+        use u2_assets::map::{WorldMap, MAP_CORE_SIZE};
+        use u2_assets::rules::TransportKind;
+        let dir = std::env::temp_dir().join(format!("u2-save-command-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let id = MapId::parse("MAPG70").unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_name("Synthetic");
+        p.set_hits(1234);
+        p.set_food_hundredths(9950);
+        p.set_pos(10, 20);
+        p.set_map_id(MapId::parse("MAPX20").unwrap()).unwrap(); // stale in-memory record, command must synchronize
+        let bytes = vec![8u8; MAP_CORE_SIZE];
+        std::fs::write(dir.join(id.file_name()), &bytes).unwrap();
+        let map = WorldMap::parse_named(&bytes, Some(id)).unwrap();
+        let mut st = PlayState::new(p, map, id);
+        st.transport = TransportKind::Ship;
+        save_game(&g, &mut st);
+        assert!(st.message.starts_with("Saved"));
+        let loaded = g.load_player().unwrap();
+        assert_eq!(loaded.map_id(), Some(id));
+        assert_eq!(loaded.transport(), Some(TransportKind::Ship));
+        assert_eq!(loaded.food_hundredths(), 9950);
+        assert_eq!(pick_planet(&g, None, &loaded).unwrap(), id);
+        assert_eq!(PlayState::new(loaded, st.map.clone(), id).transport, TransportKind::Ship);
+        assert_eq!(std::fs::read(dir.join(id.file_name())).unwrap(), bytes);
+        let before = std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap();
+        st.map_id = MapId::parse("MAPG72").unwrap();
+        save_game(&g, &mut st);
+        assert_eq!(st.message, "Only outdoors!");
+        assert_eq!(std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

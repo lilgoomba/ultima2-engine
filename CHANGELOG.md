@@ -2,6 +2,28 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Save/resume correctness milestone (2026-11-07)
+
+### Fixed and verified against owned Upgrade executable
+- PLAYER hits/food/experience/gold are high-pair-first packed decimal, not
+  little-endian binary. Inventory amounts are BCD; attributes stay encoded
+  for original byte comparisons. Weapon index is at 0x2B, not 0x13.
+- Resume the map digits at 0x13/0x14, group at 0xFF and transport at 0xFE;
+  missing/invalid worlds fail explicitly instead of falling back to MAPX20.
+- Keep the fractional food byte at 0x1F: foot steps 0.19, horse 0.38,
+  Space 0.10, overhead P zero. Starvation occurs on subtraction borrow.
+- Keep interior return coordinates separate from save bytes. Original
+  village/town/castle entry is (31,62), not a heuristic door search.
+- Stage and flush save files before per-file replacement; publish PLAYER
+  last and preserve DOS filename case. This is not a multi-file transaction.
+- Portable absolute paths in the Windows XDG test that broke earlier CI.
+
+### Fidelity clarification
+Earlier engine-written binary saves are not safely auto-migratable. See
+SPEC §13 for the audit of existing combat, talk, shop, transport and dungeon
+stand-ins. No era travel, space, creation, Minax or complete playthrough is
+claimed by this milestone. Four untracked local drafts were left untouched.
+
 ## 0.1.0 (unreleased)
 
 ### Added

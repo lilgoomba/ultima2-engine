@@ -5,12 +5,24 @@ copy** of the game: the CD-ROM *Ultima 1-3* collection or the GOG.com
 edition. The AppImage contains the engine and SDL2, but **no game
 files**.
 
-**Status: early.** With a saved character this build walks outdoor and
-town maps, enters villages, towns and castles, talks to NPCs, shops,
-boards horses/ships/planes/rockets, fights creatures, and crawls
-dungeons and towers (top-down). Q writes a save into `PLAYER.U2/`
-(outdoors only). Time doors and space travel are not implemented yet.
-`--preview` opens the scrollable map viewer.
+**Status: incomplete gameplay prototype, not a complete faithful game.**
+With a named original character, outdoor exploration now resumes the map,
+position and transport recorded in PLAYER (including Upgrade galactic
+saves). Resource values and counts use the original packed-decimal encoding,
+and fractional food survives saving. Foot movement costs 0.19 food; horse
+movement 0.38; Space costs 0.10; P costs none on overhead maps.
+
+The older settlement, conversation, transport, combat, shop and top-down
+dungeon controls still exist, but many are stand-ins, not verified original
+rules. See the [fidelity audit](docs/SPEC.md#13-fidelity-audit-and-remaining-work-2026-11-07)
+before relying on them. Time doors, space travel, character creation and the
+Minax endgame are not integrated. No complete playthrough has been tested.
+
+**Save compatibility warning:** engine builds through `f53da2f` wrote
+incompatible binary resource values and did not identify the saved map
+correctly. Start from a backup of an original save; do not assume old engine
+saves can be repaired automatically. Invalid decimal bytes now report an
+error instead of silently resuming. Back up PLAYER.U2 before using Q.
 
 ## 1. Download
 
@@ -61,9 +73,10 @@ never overwritten.
 ## 3. Starting
 
 With a named character in `PLAYER` or `PLAYER.U2/PLAYER`, the engine
-starts outdoor play (default `MAPX20` if that file exists). `--map MAPX10`
-picks another planet. Arrow keys, N/S/W and the keypad walk (E is Enter,
-not East); Space or P passes a turn; Esc quits. The window title shows
+starts outdoor play on the saved map. Missing maps and unsupported interior
+records produce an error, not a fallback to Earth. `--map MAPX10` explicitly
+overrides the saved map for testing. Arrow keys, N/S/W and the keypad walk (E is Enter,
+not East); Space waits (0.10 food), P passes without food on overhead maps; Esc quits. The window title shows
 hits, food, gold and position.
 
 `--preview` opens the scrollable map viewer (`MAPX00` if present).
@@ -78,7 +91,7 @@ From a source checkout you can also run a demo that needs no game files
 | Key | What it does |
 |---|---|
 | Arrow keys, N/S/W, keypad | Walk one cell (play). E is Enter, not East. |
-| Space or P | Pass a turn (play; food still decreases on foot) |
+| Space / P | Wait (0.10 food) / pass (no food on overhead maps) |
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
 | B / X | Board / X-it a horse, ship, plane or rocket |
 | T | Transact (talk or shop). In a shop, keys 1–9 buy |

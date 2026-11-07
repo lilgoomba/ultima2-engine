@@ -22,9 +22,12 @@ with SDL2, from a written specification. Linux first.
   or for a fully synthetic `--demo` world.
 * `u2`: plays outdoor and town maps of your save (arrows or N/S/W, E to
   enter, Space/P to pass, T to talk or shop, B/X to board, A to attack,
-  Q to save outdoors into `PLAYER.U2/`). Food decreases each turn on
-  foot; mountains and water block. Dungeons and towers are crawlable
-  top-down. `--preview` is the scrollable map viewer.
+  Q to save outdoors into `PLAYER.U2/`). Resume now uses the recorded world,
+  transport and packed-decimal resources. Foot steps cost 0.19 food,
+  Space waits for 0.10 and P passes for free on overhead maps. The older
+  combat, shops, transports, talk and top-down dungeon rules include
+  unverified stand-ins; see the fidelity audit in SPEC. This is not a
+  complete faithful game. `--preview` is the scrollable map viewer.
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,
   in conflict, or unknown.

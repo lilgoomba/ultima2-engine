@@ -1,6 +1,6 @@
 # Ultima II (DOS) — data file & format specification
 
-Status: **draft 0.3 (2026-11-05)**. Compiled from public community
+Status: **draft 0.4 (2026-11-07)**. Compiled from public community
 documentation and checked against a legally owned original copy (the DOS
 release from the *Ultima 1-3* CD-ROM, with the Exodus Project *Ultima II
 Upgrade* files present in the same folder).
@@ -41,7 +41,9 @@ Verification methods referenced below:
 * **[M-dungeon]**: every map whose name ends in 4 or 5 contains only the
   documented dungeon/tower cell codes.
 
-All multi-byte integers are little-endian (x86) unless stated otherwise.
+Do not infer numeric encoding from x86 byte order. PLAYER resources are
+packed decimal with the most significant digit pair first (§8). Coordinates,
+indices and monster hit bytes use their separately documented encodings.
 
 ---
 
@@ -76,7 +78,7 @@ case-insensitively.
 | `EGATILES` | 8,320 | 65 × 16×16 EGA tiles (§3) | VERIFIED (original data) [M-size][M-decode] |
 | `CGATILES` | 4,160 | 65 × 16×16 CGA tiles (§3) | VERIFIED (original data) [M-size][M-decode] |
 | `MAPXnn` / `MAPGnn` | 4,096 or 4,224 | Planet, town, dungeon and tower maps (§4, §5) | VERIFIED (original data) |
-| `MONXnn` / `MONGnn` | 256 or 384 | Per-map monster table (§7) | size VERIFIED; layout UNKNOWN |
+| `MONXnn` / `MONGnn` | 256 or 384 | Per-map monster table (§7) | parallel arrays VERIFIED |
 | `TLKXnn` / `TLKGnn` | 256 or 384 | Per-map NPC dialogue (§6) | VERIFIED (original data) [M-talk] |
 | `MONSTERS` | 2,176 | Global monster table (§7) | size VERIFIED (2,048 + 128); layout UNKNOWN |
 | `PLAYER` | 384 | Save template / last save (§8) | size VERIFIED; name field VERIFIED |
@@ -328,64 +330,114 @@ verbatim.
 
 ## 8. Player save (`PLAYER`, `PLAYER.U2/`)
 
-The logical record is 256 bytes. `PLAYER` in the game folder is often
-384 bytes (256 plus the usual `0x1A` tail); `PLAYER.U2/PLAYER` is 256
-bytes. VERIFIED (original data) [M-size][M-trailer].
+**Correction to drafts 0.1–0.3.** The old implementation incorrectly treated
+resource numbers as little-endian binary, confused map tens with the readied
+weapon, and confused *memory* return coordinates with *file* offsets. Those
+were consistency guesses, not adequate verification. Do not use its written
+saves as a known-good source. There is no reliable automatic migration: some
+binary byte sequences also look like valid decimal digits.
 
-Offset `0x00` is an ASCIIZ name of at most 16 bytes. VERIFIED (original
-data) on `PLAYER.U2/PLAYER`. A fresh `PLAYER` in the game folder may be
-all zeros (empty name).
+### Reference evidence and mapping
 
-The other documented fields were published as a hex-cheat table [S7]
-and checked against the owned in-progress save ([M-save]: the values
-are internally consistent, and sex/race/class match the executable's
-creation menu). No character's name or scores are stored in this
-repository.
+The 37,344-byte owned Upgrade executable loads and writes a 256-byte buffer
+starting at DS:0x36 (load routine at file 0x0996; write routine at 0x7BE0).
+Thus a memory field at DS:n has PLAYER **file offset n − 0x36**, not n.
+Reference disassembly stays outside this repository; only these findings
+and offsets are recorded here. The public hex-cheat table [S7] corroborates
+resource and inventory offsets, but did not establish byte order.
 
-| Offset | Type | Field | Status |
-|---:|---|---|---|
-| 0x00 | ASCIIZ[16] | Name | VERIFIED (original data) |
-| 0x10 | u8 `'M'`/`'F'` | Sex | VERIFIED (original data); creation strings in `ULTIMAII.EXE` |
-| 0x11 | u8 1..=4 | Race (1 Human, 2 Elf, 3 Dwarf, 4 Hobbit) | VERIFIED (original data) against the creation menu |
-| 0x12 | u8 1..=4 | Class (1 Fighter, 2 Cleric, 3 Wizard, 4 Thief) | VERIFIED (original data) |
-| 0x13 | u8 | Ready weapon (0 = hands, 1..=9 = dagger..quicksword) | VERIFIED by consistency with owned counts and the EXE name list |
-| 0x15 | u8 | Strength | VERIFIED (original data) [S7] |
-| 0x16 | u8 | Agility | VERIFIED [S7] |
-| 0x17 | u8 | Stamina | VERIFIED [S7] |
-| 0x18 | u8 | Charisma | VERIFIED [S7] |
-| 0x19 | u8 | Wisdom | VERIFIED [S7] |
-| 0x1A | u8 | Intelligence | VERIFIED [S7] |
-| 0x1B | u16le | Hits | VERIFIED [S7] |
-| 0x1D | u16le | Food | VERIFIED [S7] |
-| 0x20 | u16le | Experience | VERIFIED [S7] |
-| 0x22 | u16le | Gold | VERIFIED [S7] |
-| 0x24 | u8 | X position (0..=63) | VERIFIED (original data): in range, next to the numeric block |
-| 0x25 | u8 | Y position (0..=63) | VERIFIED (original data) |
-| 0x2C | u8 | Ready armour (0 = skin, 1..=6 = cloth..power) | VERIFIED by consistency with owned counts and the EXE name list |
-| 0x2D | u8 | Ready spell (0 = none, 1..=9) | consistent with a fighter (no spells) |
-| 0x2E | u8 | Torches | VERIFIED [S7] |
-| 0x2F | u8 | Keys | VERIFIED [S7] |
-| 0x30 | u8 | Tools | VERIFIED [S7] |
-| 0x41 | u8[9] | Weapon counts (dagger .. quicksword) | VERIFIED [S7] |
-| 0x5A | u8 | Overworld return X (written when entering a settlement) | VERIFIED from the enter-town code next to `"-Town"` in `ULTIMAII.EXE` (memory offsets 0x00/0x01 copied to 0x5A/0x5B) |
-| 0x5B | u8 | Overworld return Y | VERIFIED as above |
-| 0x61 | u8[6] | Armour counts (cloth .. power) | VERIFIED [S7] |
-| 0x81 | u8[9] | Spell counts (Light .. Kill) | VERIFIED from the Ztats loop in `ULTIMAII.EXE`, which reads spells at DS:[index+0xB6] the same way it reads weapons at DS:[index+0x76] and armour at DS:[index+0x96]. Those memory addresses sit 0x36 above the known file offsets 0x41 and 0x61, so the file table starts at 0xB7 − 0x36 = 0x81. A fighter save has zeros here. |
-| 0xA0 | u8[16] | Special items (ring .. tri-lithium) | VERIFIED [S7] |
+* Display at file 0x533C–0x5393 prints the high digit pair from DS:0x53,
+  then the low pair from DS:0x54 (food), similarly DS:0x56/57 (experience)
+  and DS:0x58/59 (gold). The digit renderer at 0x55B5 prints nibbles, not a
+  binary-to-decimal conversion. Addition at 0x3121/0x314C uses decimal
+  adjust and carries from the second byte to the first. **VERIFIED**:
+  hits, food, experience and gold are two packed-BCD bytes, high pair first.
+  Synthetic example: bytes `12 34` mean 1234, not 0x3412.
+* Map filename construction at file 0x2490 reads DS:0x49 and DS:0x4A,
+  adds ASCII zero to each, and substitutes the two map-number digits.
+  The Upgrade resume path at 0x7D68 selects X/G from DS:0x135.
+* Ready weapon stores the selected index at DS:0x61 (file 0x411C);
+  Wear armour stores DS:0x62 (0x46CB); Magic-ready uses DS:0x63
+  (0x3DAC). These are indices, not packed-decimal resource amounts.
+* The writer at 0x7BE4 copies current DS:0/1 to DS:0x5A/5B before
+  saving; the resume code at 0x0A26 restores them to DS:0/1. Town entry
+  also uses DS:0x5A/5B as transient return coordinates. Their file offsets
+  are **0x24/0x25**. File bytes 0x5A/0x5B are NOT these coordinates.
+* Upgrade boarding at 0x7D92 stores DS:0x13 in DS:0x134; X-it at
+  0x7D9B clears it. Resume at 0x7D80 uses that saved byte when nonzero.
+  The craft codes are twice their tile ids: 0x22 horse, 0x24 ship,
+  0x26 plane, 0x28 rocket; zero means on foot.
+* Count operations use decimal adjustment (for example weapon/armour
+  purchases near 0x2160/0x2040 and item decrement at 0x3E04). Counts
+  are one packed-BCD byte. Attribute display uses digit pairs too, but
+  original comparisons use the **encoded byte**. Attribute accessors
+  intentionally retain that raw representation; counts return decimal.
 
-**UNKNOWN** in the 256-byte record: which planet map the party is on
-(the X/Y pair is stored, but not a `MAPXnn` / `MAPGnn` id we have
-located). Bytes 0x14, 0x1F, 0x26–0x2B, 0x31–0x40, 0x4A–0x59
-(except 0x5A/0x5B), 0x67–0x80, 0x8A–0x9F and 0xB0–0xFF are unused
-on a fresh template; a played save may contain leftover scratch
-values there. They are preserved on read/write and not interpreted.
+### File layout (verified on this Upgrade build)
 
-`PLAYER.U2/` holds a 256-byte `PLAYER` plus 4,096-byte planet-map
-cores and 256-byte `MON*` cores for wilderness maps (ones digit 0).
-Town, castle, tower and dungeon files are not written there. The
-executable refuses to save except outdoors ("Only outdoors!"). The
-engine writes the same directory and never overwrites master files
-outside `PLAYER.U2/`.
+The logical record is 256 bytes. The master may add a 128-byte DOS trailer;
+`PLAYER.U2/PLAYER` is a core without that trailer. The 16-byte name is ASCIIZ.
+A zero-filled template is an uncreated character, not a playable record.
+
+| File offset | Encoding | Field |
+|---:|---|---|
+| 0x00 | ASCIIZ[16] | Name |
+| 0x10 | ASCII M/F | Sex |
+| 0x11 | binary 1..4 | Race (Human, Elf, Dwarf, Hobbit) |
+| 0x12 | binary 1..4 | Class (Fighter, Cleric, Wizard, Thief) |
+| 0x13 | binary digit | Map tens (X: 0 Pangea, 1 B.C., 2 A.D., 3 Aftermath, 4 Legends) |
+| 0x14 | binary digit | Map ones (0 wilderness, 1/2/3 village/town/castle, 4/5 tower/dungeon) |
+| 0x15..0x1A | BCD display, raw-byte comparisons | STR, AGI, STA, CHA, WIS, INT |
+| 0x1B..0x1C | BCD, high pair first | Hits |
+| 0x1D..0x1E | BCD, high pair first | Whole food |
+| 0x1F | BCD | Hundredths of food |
+| 0x20..0x21 | BCD, high pair first | Experience |
+| 0x22..0x23 | BCD, high pair first | Gold |
+| 0x24..0x25 | binary | Saved outdoor X/Y (0..63) |
+| 0x2B | binary index | Ready weapon (0 hands .. 9 quick sword) |
+| 0x2C | binary index | Ready armour (0 skin .. 6 power) |
+| 0x2D | binary index | Ready spell (0 none .. 9 kill) |
+| 0x2E..0x30 | BCD | Torches, keys, tools |
+| 0x41..0x49 | BCD[9] | Weapon counts (dagger .. quick sword) |
+| 0x61..0x66 | BCD[6] | Armour counts (cloth .. power) |
+| 0x81..0x89 | BCD[9] | Spell counts (Light .. Kill) |
+| 0xA0..0xAF | BCD[16] | Special-item counts |
+| 0xFE | binary code | Upgrade transport (0 or 0x22/24/26/28) |
+| 0xFF | binary flag | Upgrade map group (0 X, 1 G) |
+
+Other bytes are preserved, **not assumed unused or safe scratch storage**.
+Remaining purposes are UNKNOWN. The spell list comes from the Ztats loop
+at file 0x4A0C reading DS:[index+0xB6], with index starting at 1 and
+buffer base DS:0x36: first file byte 0xB7 − 0x36 = 0x81.
+
+### Engine resume and save behavior
+
+A named live record is validated for decimal digits, location, transport and
+coordinate bounds. Missing or invalid maps produce an error; the engine no
+longer silently substitutes MAPX20. `--map` is an explicit testing override,
+not automatic recovery. Interior resume is rejected because Q in the
+reference permits only outdoor saves. A saved craft is restored, but its
+flight/boarding mechanics still have limitations (§13).
+
+Interior return coordinates now live separately in engine state: entering,
+walking around and leaving an interior must not change unrelated PLAYER
+bytes. Village/town/castle entry is (31,62), as set by each original Enter
+handler (file 0x362A, 0x365F, 0x36CF), rather than a guessed door scan.
+
+Q writes 256-byte PLAYER and outdoor map (4096-byte) / monster (256-byte)
+cores under PLAYER.U2 next to the located install's EXE. Existing filename
+case is preserved. Master files are untouched. Each file is written to a
+new temporary sibling, flushed and renamed, with PLAYER replaced last.
+This prevents per-file truncation but **is not a multi-file transaction**;
+a crash between renames can still leave mixed snapshots. Tests use synthetic
+folders and a temporary copy of the owned save; the owned original is never
+written by tests.
+
+Setters currently saturate resources at 9999 and counts at 99; this is a
+conservative engine policy, **not a verified universal original overflow
+rule**. Per-command decimal carry/wrap behavior still needs tracing.
+Neither loading this engine's output in DOS nor an end-to-end original-game
+save/resume interchange has been tested yet.
 
 ---
 
@@ -450,16 +502,13 @@ data) by locating the NUL-terminated strings in the owned copy.
 | 0x3612 … 0x36EF | `-Village`, `-Town`, `-Tower`, `-Castle`, `-Dungeon` |
 | 0x1F20, 0x2052, 0x199B, 0x17E7 | Armour shoppe, weapons shoppe, food-cost prompt, pub welcome |
 
-Shop *prices* are not stored as a 20,32,52 table in the executable
-(a search for that word list found none). They are computed from a
-Fibonacci scale that public sources document and that matches the
-printed maxima: 20, 32, 52, 84, 136, 220, 356, 576 (and 932 for
-Kill). Food uses the 52 rung (100 food). The sum of Charisma and
-Intelligence (added as 16-bit values in the Upgrade, so they do not
-wrap at 255) steps one rung down the scale at 64 and two rungs at
-128. Shop type is not a table either: letter tiles next to a
-shopkeeper spell WEAPONS, ARMOURY, PUB, TRANSPORT, and so on.
-Hotel training prices remain **UNKNOWN**.
+**Price implementation is provisional.** Public maximum-price lists suggest
+Fibonacci-like values and attribute discounts. Current `shops.rs` generates
+a scale and recognizes nearest map letter-tile words. The exact original
+shop dispatch, price computation, item restrictions, clergical/wizard stock
+and patched overflow handling have **not** been independently verified.
+A failed byte-pattern search does not prove there is no table. The old
+claim that these rules were original-verified was too strong.
 
 **Overworld entry.** Walking onto a settlement tile does not look up
 coordinates in the executable (those pairs are not stored as `x,y`
@@ -474,63 +523,76 @@ time). The time-door spawn / destination table is **UNKNOWN**.
 
 ---
 
-## 12. Outdoor movement, passability, food and time
+## 12. Food and movement (correction to the first milestone)
 
-Restated from the manual [S8], public command lists, and the
-passability implied by the tile types:
+Food is six decimal digits: the two whole-food BCD bytes plus the fractional
+byte at file 0x1F. Original arithmetic subtracts from DS:0x55 first, then
+borrows through DS:0x54 and DS:0x53, applying decimal adjustment at each step.
 
-* Planet maps wrap (a torus). Walking off the west edge appears on the
-  east, and the same for north/south. CONFIRMED (standard behaviour of
-  this overworld; `--Invalid move!` is used for blocked tiles, not
-  edges).
-* On foot, grass, swamp, forest, road, empty ground, letters and
-  signposts are walkable. Water, mountains, walls and force fields
-  block (`--Invalid move!`). Stepping onto a creature is combat (not
-  specified here yet). Stepping onto a horse/ship/plane/rocket is
-  boarding (not specified here yet).
-* Each turn, including Pass, consumes 1 food while on foot [S8]. When
-  food reaches 0 the adventurer starves. Hits reaching 0 is death
-  (combat is the usual cause; not specified here yet).
-* A blocked step does not consume food or advance the turn.
-* The era banner for the current planet is the tens digit of the map
-  number, read from the executable (§11).
+| Action | Food | Evidence in owned EXE (file offsets) |
+|---|---:|---|
+| Walking | 0.19 | subtraction at 0x2799–0x27B8 |
+| Horse movement | 0.38 | the 0.19 path plus second subtraction at 0x2826–0x2846 |
+| Space / idle wait | 0.10 | 0x0B0C–0x0B2B |
+| P on overhead map | 0 | P handler at 0x3FBC jumps to next turn without food subtraction |
+| Dungeon movement / turning | 0.10 | 0x14DE–0x14FF |
 
-The engine implements the walk/block/food/wrap rules on planet maps.
-Settlement icons are standable; E)nter (on foot) loads the destination
-of §11. Town and castle maps do not wrap: walking off the edge returns
-to the saved overworld coordinates. Interior movement uses the same
-passability as on foot. T)ransact talks to an adjacent NPC (dialogue
-from the matching `TLK*` file, picked by that NPC's `MON*` slot index
-modulo the number of dialogues) or opens a shop identified by nearby
-letter tiles, or heals at a king.
+Public [S10] corroborates these costs. Starvation branches on subtraction
+borrow: a fraction can remain even when displayed whole food is zero;
+exactly paying the balance leaves zero until the next positive cost.
+The engine now retains that fraction across save/load, distinguishes P
+from Space, and consumes 0.19/0.38 for implemented foot/horse steps.
+Dungeon movement and ladder actions use 0.10. Automatic idle waiting is
+not implemented. This does **not** verify every action or blocked-step cost:
+blocked moves currently cost nothing, and chest/combat/transport commands
+remain incomplete as itemized below.
 
-B)oard mounts an adjacent horse, ship, plane or rocket; X-it leaves it
-on the cell (a ship can only be left onto adjacent land). A ship sails
-on water and does not eat food; a plane flies over everything except a
-force field. Attack (the A command, or walking into a creature) uses
-the `MON*` slot at that cell: damage is `ready_weapon + strength/8`
-(a stand-in — the exact original formula is not yet restated from the
-executable). A kill restores the slot's original terrain, then adds
-gold and experience proportional to the blow.
+Planet coordinates wrap via a 0x3F mask (file 0x2864–0x286F). Town edges
+return outdoors rather than wrap. Current passability and directional
+command handling are only partly traced; see §13.
 
-Time-door travel is still **UNKNOWN** (the spawn table has not been
-located in the executable). Dungeon and tower crawling uses the 16×16
-levels of §5, top-down: walls block, ladders change level (or return
-to the surface from level 0), G)et turns a chest into floor and adds
-gold. A first-person view of those levels is not implemented.
+## 13. Fidelity audit and remaining work (2026-11-07)
 
----
+This is **not a complete faithful game**, despite the breadth of controls
+introduced in the preceding milestone. Passing synthetic tests of a guessed
+rule does not verify it against the original. Current stand-ins include:
 
-## 13. What this milestone does not cover
+* Combat: deterministic `weapon + strength/8`, token counter-blows and
+  damage-based gold/experience are **not original formulas**. Walking into
+  an NPC auto-attacks; original attack targeting, hit chance, AI, spawning,
+  drops, armour and special effects need verification. `MON*` parallel
+  arrays are established; the global `MONSTERS` grouping is still UNKNOWN.
+* Conversations: NPC slot modulo dialogue count is a heuristic, not a
+  verified TLK binding. Excess strings may be buffer residue; do not treat
+  them as authentic conversation choices. T chooses a nearby actor instead
+  of reproducing the full original direction prompt.
+* Shops: nearest letter-word dispatch and stock/prices remain provisional
+  (§11). Class restrictions are incomplete. King healing is fixed at 50
+  gold / 150 hits without verified original gain rules. Pub/oracle/hotel,
+  offering, stealing, ready/wear controls and quest transactions are missing.
+* Transports: adjacency auto-selection, boarding without item checks,
+  unlimited plane flight, dismount placement and craft map removal are
+  incomplete. Boarding can leave a duplicate craft on the map. Serialized
+  type is now correct, but taxi/flight state, fuel, launch and space travel
+  are not implemented.
+* Dungeon/tower display is a top-down diagnostic, not the original
+  first-person game. Spawn location, ladder direction in towers, chests
+  (fixed 20 gold), secrets, traps, spells, light and foes remain incomplete
+  or guessed. Do not claim authentic dungeon progression.
+* Character creation is not integrated. Time-door overlays, timing/table
+  validation and era travel are not integrated. Minax and the winning
+  sequence are not integrated or tested. Full start-to-finish playthrough
+  has not been performed.
+* Saturating resource/count setters are format-safe policy, not faithful
+  per-command overflow behavior (§8). Ordinary stat getters are raw BCD
+  bytes for original comparisons, not displayed decimal attributes.
+* PC-speaker sound, theme selection and original display composition are
+  not yet reproduced. No enhancements are being prioritized over gameplay.
 
-* Time-door spawn / destination table and era travel.
-* First-person dungeon rendering (levels are playable top-down).
-* Space travel (H)yper, L)aunch), pub/oracle/hotel extras, stealing,
-  and the exact original combat damage formula.
-* Sound / PC speaker, display drivers (`ega.drv`, `cga.drv`), and
-  Upgrade theme selection beyond noting that `U2.CFG` can name a
-  theme folder.
-* Which planet map a save belongs to (still **UNKNOWN** inside `PLAYER`).
+Four local untracked drafts (`combat`, `creation`, `space`, `timedoors`) were
+found during the Nov 7 audit. They are not exported, compiled, verified or
+part of this milestone, and were preserved untouched. In particular a
+candidate coordinate range is not proof of a time-door table or routing.
 
 ---
 
@@ -556,3 +618,6 @@ gold. A first-person view of those levels is not implemented.
 * **[S9]** Community price scale (Fibonacci rungs 20, 32, 52, … and the
   Charisma+Intelligence discount steps), consistent with the printed
   maxima for weapons, armour, spells and food
+* **[S10]** Gamer Corner Guides, "Game Systems – Ultima II" (decimal
+  attributes and fractional food consumption),
+  <https://guides.gamercorner.net/ultimaii/game-systems/>

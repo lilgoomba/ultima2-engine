@@ -1,10 +1,9 @@
 //! Shop identification and prices. See docs/SPEC.md §14.
 //!
-//! Prices follow a Fibonacci scale published by the community and consistent
-//! with the executable printing a computed number (no stored 20,32,52 table
-//! was found in `ULTIMAII.EXE`). Discounts step down that scale from the
-//! sum of Charisma and Intelligence. Shop type is read from letter tiles
-//! near a shopkeeper on the town map.
+//! PROVISIONAL: public price lists motivate this scale, but the original
+//! dispatch, full stock, discount/overflow and class restrictions have not
+//! been verified. Nearby-letter classification is a heuristic, not an EXE
+//! table decoder. See docs/SPEC.md §§11/13 before treating this as faithful.
 
 use crate::map::{Terrain, WorldMap};
 
@@ -24,8 +23,8 @@ pub fn price_scale(n: i32) -> u16 {
 }
 
 /// How many steps down the scale a character's Charisma+Intelligence unlocks.
-/// Internal (byte) values: mid tier at 64, cheap tier at 128. The Upgrade
-/// adds the two stats as 16-bit values so the sum does not wrap at 255.
+/// Internal (byte) values: published tiers at 64 and 128. This engine uses
+/// a wider sum; exact patched-original overflow handling is unverified.
 pub fn discount_steps(charisma: u8, intelligence: u8) -> i32 {
     let sum = charisma as u16 + intelligence as u16;
     if sum >= 128 {

@@ -6,7 +6,9 @@
 //! established from public hex-cheat notes and checked against an owned
 //! save; the raw record is preserved so unknown bytes round-trip.
 
-use crate::error::Result;
+use crate::error::{AssetError, Result};
+use crate::map::{MapGroup, MapId};
+use crate::rules::TransportKind;
 use crate::split_core_trailer;
 
 pub const SAVE_CORE_SIZE: usize = 256;
@@ -22,17 +24,20 @@ pub mod off {
     pub const RACE: usize = 0x11; // 1..=4
     pub const CLASS: usize = 0x12; // 1..=4
     /// Ready weapon index (0 = hands, 1..=9 = dagger..quicksword).
-    pub const READY_WEAPON: usize = 0x13;
+    pub const READY_WEAPON: usize = 0x2B;
+    pub const MAP_TENS: usize = 0x13;
+    pub const MAP_ONES: usize = 0x14;
     pub const STR: usize = 0x15;
     pub const AGI: usize = 0x16;
     pub const STA: usize = 0x17;
     pub const CHA: usize = 0x18;
     pub const WIS: usize = 0x19;
     pub const INT: usize = 0x1A;
-    pub const HITS: usize = 0x1B; // u16le
-    pub const FOOD: usize = 0x1D; // u16le
-    pub const EXP: usize = 0x20; // u16le
-    pub const GOLD: usize = 0x22; // u16le
+    pub const HITS: usize = 0x1B; // two packed-BCD bytes, high digits first
+    pub const FOOD: usize = 0x1D; // two packed-BCD bytes, high digits first
+    pub const FOOD_FRACTION: usize = 0x1F; // packed-BCD hundredths
+    pub const EXP: usize = 0x20; // two packed-BCD bytes, high digits first
+    pub const GOLD: usize = 0x22; // two packed-BCD bytes, high digits first
     pub const POS_X: usize = 0x24;
     pub const POS_Y: usize = 0x25;
     /// Ready armour index (0 = skin, 1..=6 = cloth..power).
@@ -44,15 +49,12 @@ pub mod off {
     pub const TOOLS: usize = 0x30;
     pub const WEAPONS: usize = 0x41; // 9 bytes: dagger..quicksword
     pub const ARMOR: usize = 0x61; // 6 bytes: cloth..power
-    /// Overworld return X/Y, written when entering a settlement (DS:5A/5B).
-    pub const WORLD_X: usize = 0x5A;
-    pub const WORLD_Y: usize = 0x5B;
+    /// Upgrade: current craft (tile id times 2; 0 means on foot).
+    pub const TRANSPORT: usize = 0xFE;
+    /// Upgrade: 0 = X (Earth), 1 = G (galactic).
+    pub const MAP_GROUP: usize = 0xFF;
     pub const ITEMS: usize = 0xA0; // 16 bytes: ring..tri-lithium
-    /// Spell counts for Light..Kill (9 bytes). File offsets restated from the
-    /// Ztats loop in `ULTIMAII.EXE`, which reads spells at DS:[di+0xB6] the
-    /// same way it reads weapons at DS:[di+0x76] and armour at DS:[di+0x96];
-    /// those memory addresses sit 0x36 above the known file offsets 0x41 and
-    /// 0x61, so the file spell table starts at 0xB7 - 0x36 = 0x81.
+    /// Spell counts for Light..Kill. DS:0xB7 minus PLAYER buffer DS:0x36.
     pub const SPELLS: usize = 0x81;
 }
 
@@ -132,8 +134,17 @@ pub struct PlayerRecord {
     pub raw: Vec<u8>,
 }
 
-fn rd16(b: &[u8], o: usize) -> u16 {
-    u16::from_le_bytes([b[o], b[o + 1]])
+fn decode_bcd(v: u8) -> u8 {
+    (v >> 4) * 10 + (v & 15)
+}
+
+fn encode_bcd(v: u8) -> u8 {
+    let v = v.min(99);
+    ((v / 10) << 4) | (v % 10)
+}
+
+fn valid_bcd(v: u8) -> bool {
+    v >> 4 < 10 && v & 15 < 10
 }
 
 impl PlayerRecord {
@@ -160,18 +171,91 @@ impl PlayerRecord {
         }
     }
 
-    pub fn u16_at(&self, o: usize) -> u16 {
-        if o + 1 < self.raw.len() {
-            rd16(&self.raw, o)
-        } else {
-            0
+    fn number(&self, o: usize) -> u16 {
+        decode_bcd(self.byte(o)) as u16 * 100 + decode_bcd(self.byte(o + 1)) as u16
+    }
+
+    fn set_number(&mut self, o: usize, v: u16) {
+        // Preserve the pre-existing saturation policy, now within the format's
+        // four decimal digits. Original overflow varies by command; see SPEC.
+        let v = v.min(9999);
+        self.set_byte(o, encode_bcd((v / 100) as u8));
+        self.set_byte(o + 1, encode_bcd((v % 100) as u8));
+    }
+
+    /// Check interpretation before playing or saving. Parsing alone preserves
+    /// all bytes, even a damaged or hex-edited record, for read-only inspection.
+    pub fn validate_for_play(&self) -> Result<()> {
+        self.map_id().ok_or_else(|| AssetError::Invalid("PLAYER map location is invalid; refusing to guess a map".into()))?;
+        self.transport().ok_or_else(|| AssetError::Invalid("PLAYER transport is not recognized".into()))?;
+        if self.x() >= 64 || self.y() >= 64 {
+            return Err(AssetError::Invalid("PLAYER position is outside the 64x64 map".into()));
+        }
+        for o in [off::HITS, off::FOOD, off::EXP, off::GOLD] {
+            if !valid_bcd(self.byte(o)) || !valid_bcd(self.byte(o + 1)) {
+                return Err(AssetError::Invalid(format!("PLAYER number at {o:#04x} is not packed decimal (older engine saves used an incompatible binary encoding)")));
+            }
+        }
+        let ranges = [(off::FOOD_FRACTION, 1), (off::TORCHES, 3), (off::WEAPONS, WEAPON_COUNT), (off::ARMOR, ARMOR_COUNT), (off::SPELLS, SPELL_COUNT), (off::ITEMS, ITEM_COUNT)];
+        for (start, count) in ranges {
+            for o in start..start + count {
+                if !valid_bcd(self.byte(o)) {
+                    return Err(AssetError::Invalid(format!("PLAYER count at {o:#04x} is not packed decimal")));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Serialized map number and Upgrade disk group, without fallback guesses.
+    pub fn map_id(&self) -> Option<MapId> {
+        let tens = self.byte(off::MAP_TENS);
+        let ones = self.byte(off::MAP_ONES);
+        if tens > 9 || ones > 5 {
+            return None;
+        }
+        let group = match self.byte(off::MAP_GROUP) {
+            0 => MapGroup::X,
+            1 => MapGroup::G,
+            _ => return None,
+        };
+        Some(MapId { group, number: tens * 10 + ones })
+    }
+
+    pub fn set_map_id(&mut self, id: MapId) -> Result<()> {
+        if id.number > 99 || id.kind().is_none() {
+            return Err(AssetError::Invalid(format!("not a supported map id: {id}")));
+        }
+        self.set_byte(off::MAP_TENS, id.tens());
+        self.set_byte(off::MAP_ONES, id.ones());
+        self.set_byte(off::MAP_GROUP, if id.group == MapGroup::X { 0 } else { 1 });
+        Ok(())
+    }
+
+    pub fn transport(&self) -> Option<TransportKind> {
+        match self.byte(off::TRANSPORT) {
+            0 => Some(TransportKind::Foot),
+            0x22 => Some(TransportKind::Horse),
+            0x24 => Some(TransportKind::Ship),
+            0x26 => Some(TransportKind::Plane),
+            0x28 => Some(TransportKind::Rocket),
+            _ => None,
         }
     }
 
-    pub fn set_u16(&mut self, o: usize, v: u16) {
-        if o + 1 < self.raw.len() {
-            self.raw[o..o + 2].copy_from_slice(&v.to_le_bytes());
-        }
+    pub fn set_transport(&mut self, kind: TransportKind) {
+        self.set_byte(off::TRANSPORT, kind.tile_id().map_or(0, |t| t * 2));
+    }
+
+    /// Food in hundredths, including the third byte in the original record.
+    pub fn food_hundredths(&self) -> u32 {
+        self.food() as u32 * 100 + decode_bcd(self.byte(off::FOOD_FRACTION)) as u32
+    }
+
+    pub fn set_food_hundredths(&mut self, food: u32) {
+        let food = food.min(999_999);
+        self.set_food((food / 100) as u16);
+        self.set_byte(off::FOOD_FRACTION, encode_bcd((food % 100) as u8));
     }
 
     /// The ASCIIZ name at offset 0 (lossy if the bytes are not UTF-8;
@@ -234,28 +318,28 @@ impl PlayerRecord {
     }
 
     pub fn hits(&self) -> u16 {
-        self.u16_at(off::HITS)
+        self.number(off::HITS)
     }
     pub fn set_hits(&mut self, v: u16) {
-        self.set_u16(off::HITS, v);
+        self.set_number(off::HITS, v);
     }
     pub fn food(&self) -> u16 {
-        self.u16_at(off::FOOD)
+        self.number(off::FOOD)
     }
     pub fn set_food(&mut self, v: u16) {
-        self.set_u16(off::FOOD, v);
+        self.set_number(off::FOOD, v);
     }
     pub fn experience(&self) -> u16 {
-        self.u16_at(off::EXP)
+        self.number(off::EXP)
     }
     pub fn gold(&self) -> u16 {
-        self.u16_at(off::GOLD)
+        self.number(off::GOLD)
     }
     pub fn set_gold(&mut self, v: u16) {
-        self.set_u16(off::GOLD, v);
+        self.set_number(off::GOLD, v);
     }
     pub fn set_experience(&mut self, v: u16) {
-        self.set_u16(off::EXP, v);
+        self.set_number(off::EXP, v);
     }
 
     pub fn x(&self) -> u8 {
@@ -280,49 +364,49 @@ impl PlayerRecord {
     }
 
     pub fn torches(&self) -> u8 {
-        self.byte(off::TORCHES)
+        decode_bcd(self.byte(off::TORCHES))
     }
     pub fn keys(&self) -> u8 {
-        self.byte(off::KEYS)
+        decode_bcd(self.byte(off::KEYS))
     }
     pub fn tools(&self) -> u8 {
-        self.byte(off::TOOLS)
+        decode_bcd(self.byte(off::TOOLS))
     }
 
     pub fn weapon(&self, i: usize) -> u8 {
         if i < WEAPON_COUNT {
-            self.byte(off::WEAPONS + i)
+            decode_bcd(self.byte(off::WEAPONS + i))
         } else {
             0
         }
     }
     pub fn armor(&self, i: usize) -> u8 {
         if i < ARMOR_COUNT {
-            self.byte(off::ARMOR + i)
+            decode_bcd(self.byte(off::ARMOR + i))
         } else {
             0
         }
     }
     pub fn item(&self, i: usize) -> u8 {
         if i < ITEM_COUNT {
-            self.byte(off::ITEMS + i)
+            decode_bcd(self.byte(off::ITEMS + i))
         } else {
             0
         }
     }
     pub fn set_weapon(&mut self, i: usize, v: u8) {
         if i < WEAPON_COUNT {
-            self.set_byte(off::WEAPONS + i, v);
+            self.set_byte(off::WEAPONS + i, encode_bcd(v));
         }
     }
     pub fn set_armor(&mut self, i: usize, v: u8) {
         if i < ARMOR_COUNT {
-            self.set_byte(off::ARMOR + i, v);
+            self.set_byte(off::ARMOR + i, encode_bcd(v));
         }
     }
     pub fn set_item(&mut self, i: usize, v: u8) {
         if i < ITEM_COUNT {
-            self.set_byte(off::ITEMS + i, v);
+            self.set_byte(off::ITEMS + i, encode_bcd(v));
         }
     }
     pub fn set_ready_weapon(&mut self, v: u8) {
@@ -335,38 +419,27 @@ impl PlayerRecord {
         self.set_byte(off::READY_SPELL, v);
     }
     pub fn set_torches(&mut self, v: u8) {
-        self.set_byte(off::TORCHES, v);
+        self.set_byte(off::TORCHES, encode_bcd(v));
     }
     pub fn set_keys(&mut self, v: u8) {
-        self.set_byte(off::KEYS, v);
+        self.set_byte(off::KEYS, encode_bcd(v));
     }
     pub fn set_tools(&mut self, v: u8) {
-        self.set_byte(off::TOOLS, v);
+        self.set_byte(off::TOOLS, encode_bcd(v));
     }
 
     /// Count of spell `i` (0 = Light .. 8 = Kill).
     pub fn spell(&self, i: usize) -> u8 {
         if i < SPELL_COUNT {
-            self.byte(off::SPELLS + i)
+            decode_bcd(self.byte(off::SPELLS + i))
         } else {
             0
         }
     }
     pub fn set_spell(&mut self, i: usize, v: u8) {
         if i < SPELL_COUNT {
-            self.set_byte(off::SPELLS + i, v);
+            self.set_byte(off::SPELLS + i, encode_bcd(v));
         }
-    }
-
-    pub fn world_x(&self) -> u8 {
-        self.byte(off::WORLD_X)
-    }
-    pub fn world_y(&self) -> u8 {
-        self.byte(off::WORLD_Y)
-    }
-    pub fn set_world_pos(&mut self, x: u8, y: u8) {
-        self.set_byte(off::WORLD_X, x);
-        self.set_byte(off::WORLD_Y, y);
     }
 
     /// Tile used to draw the party on an overworld map.
@@ -393,7 +466,7 @@ mod tests {
         p.set_byte(off::INT, 18);
         p.set_hits(400);
         p.set_food(398);
-        p.set_u16(off::EXP, 0);
+        p.set_experience(0);
         p.set_gold(400);
         p.set_pos(10, 20);
         p.set_byte(off::READY_WEAPON, 5);
@@ -402,7 +475,6 @@ mod tests {
         p.set_byte(off::ARMOR + 2, 1); // chain
         p.set_byte(off::ITEMS, 2); // rings
         p.set_spell(0, 5); // Light
-        p.set_world_pos(12, 13);
         p
     }
 
@@ -443,7 +515,6 @@ mod tests {
         assert_eq!(p.armor(2), 1);
         assert_eq!(p.item(0), 2);
         assert_eq!(p.spell(0), 5);
-        assert_eq!((p.world_x(), p.world_y()), (12, 13));
         assert_eq!(p.actor_tile(), 60);
         assert_eq!(p.class().unwrap().tile_id(), 60);
         assert_eq!(Class::Wizard.tile_id(), 62);
@@ -458,5 +529,77 @@ mod tests {
         assert_eq!(p.sex(), None);
         assert_eq!(p.race(), None);
         assert_eq!(p.class(), None);
+    }
+    #[test]
+    fn packed_decimal_is_high_byte_first_not_binary() {
+        let mut p = PlayerRecord::empty();
+        // Synthetic digits chosen to differ in both byte order and encoding.
+        for (offset, value, expected) in [(off::HITS, 1234, [0x12, 0x34]), (off::FOOD, 400, [0x04, 0x00]), (off::EXP, 9876, [0x98, 0x76]), (off::GOLD, 14, [0x00, 0x14])] {
+            p.set_number(offset, value);
+            assert_eq!(&p.raw[offset..offset + 2], &expected);
+            assert_eq!(p.number(offset), value);
+        }
+        p.set_gold(u16::MAX);
+        assert_eq!(&p.raw[off::GOLD..off::GOLD + 2], &[0x99, 0x99]);
+    }
+
+    #[test]
+    fn all_packed_decimal_values_round_trip() {
+        let mut p = PlayerRecord::empty();
+        for n in 0..=9999 {
+            p.set_hits(n);
+            assert_eq!(p.hits(), n);
+            assert!(valid_bcd(p.byte(off::HITS)) && valid_bcd(p.byte(off::HITS + 1)));
+        }
+        for n in 0..=99 {
+            p.set_weapon(0, n);
+            p.set_armor(0, n);
+            p.set_spell(0, n);
+            p.set_item(0, n);
+            p.set_keys(n);
+            p.set_torches(n);
+            p.set_tools(n);
+            assert_eq!((p.weapon(0), p.armor(0), p.spell(0), p.item(0), p.keys(), p.torches(), p.tools()), (n, n, n, n, n, n, n));
+        }
+    }
+
+    #[test]
+    fn map_weapon_transport_and_unknown_bytes_are_independent() {
+        let mut p = PlayerRecord::empty();
+        p.raw[0x5A..0x5C].copy_from_slice(&[0xAA, 0xBB]); // not return coordinates in the file
+        p.set_map_id(MapId { group: MapGroup::G, number: 70 }).unwrap();
+        p.set_ready_weapon(9);
+        p.set_pos(63, 0);
+        p.set_transport(TransportKind::Ship);
+        assert_eq!((p.raw[0x13], p.raw[0x14], p.raw[0x2B], p.raw[0xFE], p.raw[0xFF]), (7, 0, 9, 0x24, 1));
+        let loaded = PlayerRecord::parse(&p.to_bytes()).unwrap();
+        assert_eq!(loaded.map_id(), Some(MapId { group: MapGroup::G, number: 70 }));
+        assert_eq!(loaded.ready_weapon(), 9);
+        assert_eq!(loaded.transport(), Some(TransportKind::Ship));
+        assert_eq!(&loaded.raw[0x5A..0x5C], &[0xAA, 0xBB]);
+        assert!(loaded.validate_for_play().is_ok());
+        for kind in [TransportKind::Foot, TransportKind::Horse, TransportKind::Ship, TransportKind::Plane, TransportKind::Rocket] {
+            p.set_transport(kind);
+            assert_eq!(p.transport(), Some(kind));
+        }
+    }
+
+    #[test]
+    fn fractional_food_and_invalid_records() {
+        let mut p = PlayerRecord::empty();
+        p.set_food_hundredths(123456);
+        assert_eq!(&p.raw[off::FOOD..=off::FOOD_FRACTION], &[0x12, 0x34, 0x56]);
+        assert_eq!(p.food_hundredths(), 123456);
+        assert!(p.validate_for_play().is_ok());
+        p.raw[off::HITS] = 0xAF;
+        let p = PlayerRecord::parse(&p.to_bytes()).unwrap(); // raw inspection is lossless
+        assert!(p.validate_for_play().is_err());
+        let mut p = PlayerRecord::empty();
+        p.raw[off::MAP_GROUP] = 2;
+        assert_eq!(p.map_id(), None);
+        assert!(p.validate_for_play().is_err());
+        p.raw[off::MAP_GROUP] = 0;
+        p.raw[off::MAP_ONES] = 9;
+        assert_eq!(p.map_id(), None);
     }
 }

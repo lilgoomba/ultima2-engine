@@ -73,9 +73,11 @@ pub fn enter_destination(from: MapId, terrain: Terrain) -> Option<MapId> {
     enter_ones(terrain).map(|ones| from.planet().with_ones(ones))
 }
 
-/// Food units eaten at the end of a turn on foot. The manual describes
-/// food dwindling every turn; the observed rate on foot is 1.
-pub const FOOD_PER_TURN: u16 = 1;
+/// Fixed-point food costs, restated from the original decimal arithmetic
+/// (SPEC §12). A food unit contains 100 hundredths.
+pub const FOOT_MOVE_HUNDREDTHS: u32 = 19;
+pub const HORSE_MOVE_HUNDREDTHS: u32 = 38;
+pub const WAIT_HUNDREDTHS: u32 = 10;
 
 /// Can this tile be stepped on given the current transport?
 ///

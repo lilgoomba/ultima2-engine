@@ -171,7 +171,7 @@ impl GameDir {
         if let Some(existing) = self.find_player_u2_dir() {
             return existing;
         }
-        self.root.join("PLAYER.U2")
+        self.find(REQUIRED_EXE).and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.root.clone()).join("PLAYER.U2")
     }
 
     fn find_player_u2_dir(&self) -> Option<PathBuf> {
@@ -191,21 +191,30 @@ impl GameDir {
     /// Settlement interiors are not written (the original only saves outdoors).
     /// Master files outside `PLAYER.U2/` are never touched.
     pub fn write_player_u2(&self, player: &PlayerRecord, maps: &[(MapId, &crate::map::WorldMap)], mons: &[(MapId, &MapMonsters)]) -> Result<PathBuf> {
+        player.validate_for_play()?;
+        let saved_id = player.map_id().ok_or_else(|| AssetError::Invalid("PLAYER map location is invalid".into()))?;
+        if saved_id.ones() != 0 {
+            return Err(AssetError::Invalid("Only outdoors!".into()));
+        }
+        // Reject inconsistent snapshots before touching any destination file.
+        if player.raw.len() != 256 || maps.iter().any(|(id, m)| id.ones() == 0 && (m.cells.len() != 4096 || m.id != Some(*id))) || mons.iter().any(|(id, m)| id.ones() == 0 && m.raw.len() != 256) {
+            return Err(AssetError::Invalid("save snapshot size or map identity is inconsistent".into()));
+        }
         let dir = self.player_u2_dir();
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("PLAYER"), player.to_bytes())?;
+        // Each file is staged, flushed, then renamed. PLAYER is published last.
+        // This is per-file atomic replacement, not an all-files transaction.
         for (id, map) in maps {
-            if id.ones() != 0 {
-                continue;
+            if id.ones() == 0 {
+                replace_save_file(&dir, &id.file_name(), &map.to_bytes())?;
             }
-            std::fs::write(dir.join(id.file_name()), map.to_bytes())?;
         }
         for (id, mon) in mons {
-            if id.ones() != 0 {
-                continue;
+            if id.ones() == 0 {
+                replace_save_file(&dir, &id.mon_name(), &mon.raw)?;
             }
-            std::fs::write(dir.join(id.mon_name()), mon.raw.clone())?;
         }
+        replace_save_file(&dir, "PLAYER", &player.to_bytes())?;
         Ok(dir)
     }
 
@@ -246,6 +255,28 @@ impl GameDir {
     pub fn load_ega_picture(&self, name: &str) -> Result<IndexedImage> {
         decode_ega_screen(&self.read(name)?)
     }
+}
+
+/// Preserve an existing DOS filename's case. Never leave a truncated save
+/// when writing or flushing fails. Temporary files stay in the same directory
+/// so the final rename does not cross filesystems.
+fn replace_save_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let target = std::fs::read_dir(dir)?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)).map(|e| e.path()).unwrap_or_else(|| dir.join(name));
+    let temp = dir.join(format!(".{name}.{}-{}.tmp", std::process::id(), SEQUENCE.fetch_add(1, Ordering::Relaxed)));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let result = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, &target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result.map_err(AssetError::Io)
 }
 
 /// Files the engine cannot start without.
@@ -377,6 +408,7 @@ mod tests {
         p.set_food(50);
         p.set_pos(3, 4);
         p.set_spell(0, 7);
+        p.set_map_id(MapId { group: MapGroup::X, number: 20 }).unwrap();
         let mut cells = vec![8u8; MAP_CORE_SIZE];
         cells[4 * 64 + 3] = 12;
         let map = WorldMap::parse_named(&cells, Some(MapId { group: MapGroup::X, number: 20 })).unwrap();
@@ -400,7 +432,46 @@ mod tests {
 
     #[test]
     fn data_dir_prefers_xdg() {
-        assert_eq!(data_dir_from(Some("/xdg".into()), Some("/home/u".into()), None).unwrap(), PathBuf::from("/xdg/ultima2-engine"));
-        assert_eq!(data_dir_from(None, Some("/home/u".into()), None).unwrap(), PathBuf::from("/home/u/.local/share/ultima2-engine"));
+        let root = std::env::temp_dir(); // absolute on Windows as well as Unix
+        let xdg = root.join("xdg");
+        let home = root.join("home");
+        assert_eq!(data_dir_from(Some(xdg.clone()), Some(home.clone()), None).unwrap(), xdg.join("ultima2-engine"));
+        assert_eq!(data_dir_from(None, Some(home.clone()), None).unwrap(), home.join(".local/share/ultima2-engine"));
+        assert_eq!(data_dir_from(Some("relative".into()), Some(home.clone()), None).unwrap(), home.join(".local/share/ultima2-engine"));
+    }
+    #[test]
+    fn saves_beside_nested_install_and_preserves_lowercase_names() {
+        use crate::map::MapId;
+        let root = std::env::temp_dir().join(format!("u2-case-save-{}", std::process::id()));
+        let install = root.join("ULTIMA2");
+        let save_dir = install.join("player.u2");
+        std::fs::create_dir_all(&save_dir).unwrap();
+        std::fs::write(install.join("ultimaii.exe"), b"master").unwrap();
+        std::fs::write(save_dir.join("player"), [0; 256]).unwrap();
+        let g = GameDir::new(&root).unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_name("Case");
+        p.set_gold(1234);
+        p.set_map_id(MapId::parse("MAPX30").unwrap()).unwrap();
+        assert_eq!(g.write_player_u2(&p, &[], &[]).unwrap(), save_dir);
+        assert_eq!(g.load_player().unwrap(), p);
+        assert_eq!(std::fs::read_dir(&save_dir).unwrap().count(), 1); // no duplicate PLAYER, no temporary files
+        assert_eq!(std::fs::read(install.join("ultimaii.exe")).unwrap(), b"master");
+        assert!(!root.join("PLAYER.U2").exists());
+        let before = std::fs::read(save_dir.join("player")).unwrap();
+        p.set_map_id(MapId::parse("MAPX32").unwrap()).unwrap();
+        assert!(g.write_player_u2(&p, &[], &[]).is_err());
+        assert_eq!(std::fs::read(save_dir.join("player")).unwrap(), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_replacement_cleans_staging_file() {
+        let root = std::env::temp_dir().join(format!("u2-failed-save-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("PLAYER")).unwrap(); // a directory cannot be replaced with a file
+        assert!(replace_save_file(&root, "PLAYER", b"new").is_err());
+        assert!(root.join("PLAYER").is_dir());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -334,3 +334,37 @@ fn fighter_save_has_zero_spell_counts() {
         let _ = rec.spell(i);
     }
 }
+
+#[test]
+fn owned_save_packed_decimal_and_location_round_trip_in_temp_copy_only() {
+    use u2_assets::map::AnyMap;
+    use u2_assets::monsters::MapMonsters;
+    let Some(g) = game_dir() else { return };
+    let original = g.read_play("PLAYER").unwrap();
+    let p = g.load_player().unwrap();
+    if p.name().is_empty() {
+        return;
+    }
+    p.validate_for_play().unwrap();
+    let id = p.map_id().unwrap();
+    assert_eq!(p.ready_weapon(), p.raw[0x2B]);
+    assert_eq!(p.transport().unwrap().tile_id().map_or(0, |t| t * 2), p.raw[0xFE]);
+    // Independently check the display's four decimal digits, never naming
+    // this owner's character or scores in an assertion message.
+    for (o, value) in [(0x1B, p.hits()), (0x1D, p.food()), (0x20, p.experience()), (0x22, p.gold())] {
+        let digits = format!("{:02X}{:02X}", p.raw[o], p.raw[o + 1]);
+        assert_eq!(digits.parse::<u16>().unwrap(), value);
+    }
+    let AnyMap::World(map) = g.load_play_map(id).unwrap() else { panic!("wilderness save expected") };
+    let mon = g.load_play_monsters(id).unwrap_or_else(|_| MapMonsters::empty());
+    let root = std::env::temp_dir().join(format!("u2-owned-save-copy-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let copy = GameDir::new(&root).unwrap();
+    copy.write_player_u2(&p, &[(id, &map)], &[(id, &mon)]).unwrap();
+    assert_eq!(copy.load_player().unwrap().to_bytes(), p.to_bytes());
+    assert_eq!(copy.load_player().unwrap().map_id(), Some(id));
+    assert_eq!(copy.load_play_map(id).unwrap(), AnyMap::World(map));
+    assert_eq!(copy.load_play_monsters(id).unwrap(), mon);
+    assert_eq!(g.read_play("PLAYER").unwrap(), original); // original never written
+    std::fs::remove_dir_all(root).unwrap();
+}
