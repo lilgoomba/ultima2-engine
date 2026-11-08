@@ -20,7 +20,7 @@ you attack. R readies a weapon, W wears armour, M readies a spell; then press on
 Names are loaded from your EXE and selections persist across saves. Combat results, inventory and monsters survive Q/resume;
 transient random state and status counters do not (as in the original).
 
-The older settlement, conversation, transport, shop and top-down dungeon
+The older settlement, conversation, transport and top-down dungeon
 controls still exist, but many are stand-ins, not verified original rules. See the [fidelity audit](docs/SPEC.md#13-fidelity-audit-and-remaining-work-2026-11-07)
 before relying on them. Earth time doors now rotate every eight outdoor
 commands; step onto the active door on foot, horse or plane to travel between
@@ -107,7 +107,7 @@ From a source checkout you can also run a demo that needs no game files
 | Space / P | Wait (0.10 food) / pass (no food on overhead maps) |
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
 | B / X | Board / X-it a horse, ship, plane or rocket |
-| T | Transact (talk or shop). In a shop, keys 1–9 buy |
+| T then a direction | Transact across a counter; select stock, then Y confirms |
 | A then a direction | Attack |
 | R then 0–9 | Ready weapon (0 = hands) |
 | W then 0–9 | Wear armour (0 or 7–9 = skin); W no longer moves west |
@@ -135,11 +135,36 @@ choice equipped. Inventory is not consumed. Magic-ready checks neither
 ownership nor class; it prepares a spell but does not cast one. Menus and
 results use the existing window-title interface, not the original text panel.
 
+### Retail shops
+
+Stand next to a counter with the merchant one cell beyond it. Press T, then
+an arrow direction. Signs are not used for identification: town quadrants
+NW/NE/SE contain weapons/armour/horses; village NE/SW/SE contain food/wizard
+spells/cleric spells. Pub/oracle/king/hotel transactions are not implemented.
+Directly adjacent NPCs are not retail counters; their conversations remain
+explicitly unverified.
+
+Weapons offer 1–8, armour 1–6; spell shops offer 1–6 and require the matching
+class. Choose a digit to see the exact quote, then Y to buy; any other key
+at confirmation declines. At numeric selection, Escape/non-digits are
+ignored and 0 or an out-of-stock digit ends the transaction. Food and horse
+shops go directly to Y/N. Purchases give one weapon/armour, five spells,
+100 food, or a mounted horse. Counts wrap at 100 and food at 10,000, as in
+the original. Bought gear is not automatically readied; use R/W/M.
+
+Each completed transaction (including invalid, declined or unaffordable)
+takes one turn without food cost. Prompts/quotes do not add turns. Choices,
+payment and inventory persist when you walk off a village/town/castle edge,
+return outdoors and save with Q.
+Class/race decoding is corrected to their original zero-based fields; save
+bytes are preserved, not migrated. Shops still use the window-title UI.
+
 ## 5. What is not here yet
 
 Space travel, character creation and the Minax endgame are missing. Dungeon
 combat, ship cannons and spellcasting are not implemented.
-Shops, conversations and boarding retain provisional mechanics; dungeon/tower
+Pub/hotel/oracle/king transactions remain unsupported; NPC conversations and
+boarding retain provisional mechanics; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
 crawler. The original death menu is absent; death blocks saving. Sleep phases
 advance automatically without original presentation timing. See SPEC §§13–15

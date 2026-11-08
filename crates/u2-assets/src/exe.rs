@@ -73,6 +73,19 @@ impl Exe {
         Exe { data }
     }
 
+    /// Verified instruction operands, never an embedded original price table.
+    pub fn shop_rules(&self) -> Result<crate::shops::ShopRules> {
+        let read = |i: usize| self.data.get(i).copied().ok_or_else(|| AssetError::Invalid("truncated EXE shop parameters".into()));
+        let seed = read(0x22BB)?;
+        let rank_offset = read(0x22AE)?;
+        let food_rank = read(0x19B3)?;
+        let horse_rank = read(0x21AE)?;
+        if seed == 0 || seed >> 4 > 9 || seed & 15 > 9 || !(8..=16).contains(&rank_offset) || !(1..=9).contains(&food_rank) || !(1..=9).contains(&horse_rank) {
+            return Err(AssetError::Invalid("invalid EXE shop parameters".into()));
+        }
+        Ok(crate::shops::ShopRules { seed: (seed >> 4) as u16 * 10 + (seed & 15) as u16, rank_offset, food_rank, horse_rank })
+    }
+
     /// Spawn constants are read from the verified Upgrade instruction operands,
     /// not embedded as a copied creature table. No damage table is needed.
     pub fn overhead_combat(&self) -> Result<crate::battle::OverheadRules> {

@@ -20,6 +20,7 @@ pub enum TurnKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingCmd {
     Attack,
+    Transact,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -561,6 +562,7 @@ impl PlayState {
                 }
                 self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy)
             }
+            Some(PendingCmd::Transact) => self.transact_direction(dx, dy),
             None => self.try_move(dx, dy),
         }
     }
@@ -582,43 +584,34 @@ impl PlayState {
         }
     }
 
-    /// T)ransact with an adjacent (or current) NPC or shopkeeper.
+    /// Original T asks for a direction; no automatic adjacent target search.
     pub fn transact(&mut self) -> TurnResult {
         if !self.alive() {
-            return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
+            return TurnResult::Dead;
         }
-        let (px, py) = (self.player.x() as i32, self.player.y() as i32);
-        let mut target = None;
-        for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let x = px + dx;
-            let y = py + dy;
-            if x < 0 || y < 0 || x >= MAP_WIDTH as i32 || y >= MAP_HEIGHT as i32 {
-                continue;
-            }
-            let t = self.terrain_at(x as u8, y as u8);
-            if matches!(t, Terrain::Shopkeep | Terrain::Jester | Terrain::King | Terrain::Guard | Terrain::Fighter | Terrain::Cleric | Terrain::Mage | Terrain::Thief) {
-                target = Some((x as u8, y as u8, t));
-                if !matches!(t, Terrain::Guard) {
-                    break;
+        self.pending = Some(PendingCmd::Transact);
+        self.movement_phase = false;
+        self.message = "Transact-direction?".into();
+        TurnResult::NeedDirection
+    }
+    fn transact_direction(&mut self, dx: i32, dy: i32) -> TurnResult {
+        match shops::target(&self.player, self.map_id, &self.map, &self.monsters, dx, dy) {
+            shops::ShopTarget::Shop(kind) => TurnResult::Shop { kind },
+            shops::ShopTarget::Npc(i) => {
+                let npc = self.monsters.slot(i);
+                if npc.cell == 0x6c {
+                    self.message = "King transactions are not verified/implemented.".into();
+                    return TurnResult::Blocked;
                 }
+                let text = format!("Unverified conversation: {}", self.dialogue_for(npc.x, npc.y));
+                self.message = text.clone();
+                TurnResult::Talk { text }
+            }
+            shops::ShopTarget::None => {
+                self.message = "No response (dungeon/space transactions remain unsupported).".into();
+                TurnResult::Blocked
             }
         }
-        let Some((x, y, t)) = target else {
-            self.message = "Transact-".into();
-            return TurnResult::Blocked;
-        };
-        if t == Terrain::King {
-            return self.heal_at_king();
-        }
-        if t == Terrain::Shopkeep {
-            if let Some(kind) = shops::shop_kind_at(&self.map, x as usize, y as usize) {
-                self.message = format!("{} Shoppe", kind.label());
-                return TurnResult::Shop { kind };
-            }
-        }
-        let text = self.dialogue_for(x, y);
-        self.message = text.clone();
-        TurnResult::Talk { text }
     }
 
     fn dialogue_for(&self, x: u8, y: u8) -> String {
@@ -638,97 +631,6 @@ impl PlayState {
             }
         }
         "They have nothing to say.".into()
-    }
-
-    fn heal_at_king(&mut self) -> TurnResult {
-        const COST: u16 = 50;
-        const GAIN: u16 = 150;
-        if self.player.gold() < COST {
-            self.message = "Not enough gold.".into();
-            return TurnResult::Blocked;
-        }
-        self.player.set_gold(self.player.gold() - COST);
-        self.player.set_hits(self.player.hits().saturating_add(GAIN));
-        self.message = format!("The king heals you (+{GAIN} hits, -{COST} gold)");
-        TurnResult::Healed { gained: GAIN, cost: COST }
-    }
-
-    pub fn buy(&mut self, kind: ShopKind, choice: usize) -> TurnResult {
-        let cha = self.player.charisma();
-        let int = self.player.intelligence();
-        match kind {
-            ShopKind::Food => {
-                let cost = shops::food_price(cha, int);
-                if self.player.gold() < cost {
-                    self.message = "Not enough gold.".into();
-                    return TurnResult::Blocked;
-                }
-                self.player.set_gold(self.player.gold() - cost);
-                self.player.set_food(self.player.food().saturating_add(100));
-                self.message = format!("Food +100 (-{cost} gold)");
-                TurnResult::Bought { what: "food".into(), cost }
-            }
-            ShopKind::Weapons => {
-                let Some(cost) = shops::weapon_price(choice, cha, int) else {
-                    self.message = "No such weapon.".into();
-                    return TurnResult::Blocked;
-                };
-                if self.player.gold() < cost {
-                    self.message = "Not enough gold.".into();
-                    return TurnResult::Blocked;
-                }
-                self.player.set_gold(self.player.gold() - cost);
-                let i = choice - 1;
-                self.player.set_weapon(i, self.player.weapon(i).saturating_add(1));
-                self.message = format!("Bought weapon {choice} (-{cost} gold)");
-                TurnResult::Bought { what: format!("weapon {choice}"), cost }
-            }
-            ShopKind::Armour => {
-                let Some(cost) = shops::armor_price(choice, cha, int) else {
-                    self.message = "No such armour.".into();
-                    return TurnResult::Blocked;
-                };
-                if self.player.gold() < cost {
-                    self.message = "Not enough gold.".into();
-                    return TurnResult::Blocked;
-                }
-                self.player.set_gold(self.player.gold() - cost);
-                let i = choice - 1;
-                self.player.set_armor(i, self.player.armor(i).saturating_add(1));
-                self.message = format!("Bought armour {choice} (-{cost} gold)");
-                TurnResult::Bought { what: format!("armour {choice}"), cost }
-            }
-            ShopKind::Spells => {
-                let Some(cost) = shops::spell_price(choice, cha, int) else {
-                    self.message = "No such spell.".into();
-                    return TurnResult::Blocked;
-                };
-                if self.player.gold() < cost {
-                    self.message = "Not enough gold.".into();
-                    return TurnResult::Blocked;
-                }
-                self.player.set_gold(self.player.gold() - cost);
-                let i = choice - 1;
-                self.player.set_spell(i, self.player.spell(i).saturating_add(5));
-                self.message = format!("Bought 5 of spell {choice} (-{cost} gold)");
-                TurnResult::Bought { what: format!("spell {choice}"), cost }
-            }
-            ShopKind::Transport => {
-                let cost = shops::horse_price(cha, int);
-                if self.player.gold() < cost {
-                    self.message = "Not enough gold.".into();
-                    return TurnResult::Blocked;
-                }
-                self.player.set_gold(self.player.gold() - cost);
-                self.transport = TransportKind::Horse;
-                self.message = format!("Bought a horse (-{cost} gold)");
-                TurnResult::Bought { what: "horse".into(), cost }
-            }
-            ShopKind::Pub | ShopKind::Oracle | ShopKind::Hotel => {
-                self.message = format!("{}: not implemented yet.", kind.label());
-                TurnResult::Blocked
-            }
-        }
     }
 
     fn move_dungeon(&mut self, dx: i32, dy: i32) -> TurnResult {
@@ -948,19 +850,6 @@ mod tests {
     }
 
     #[test]
-    fn shop_buy_food() {
-        let (p, map) = grass_world();
-        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
-        st.player.set_byte(off::CHA, 10);
-        st.player.set_byte(off::INT, 10);
-        let before = st.player.food();
-        let gold = st.player.gold();
-        assert_eq!(st.buy(ShopKind::Food, 1), TurnResult::Bought { what: "food".into(), cost: 52 });
-        assert_eq!(st.player.food(), before + 100);
-        assert_eq!(st.player.gold(), gold - 52);
-    }
-
-    #[test]
     fn dungeon_climb_and_chest() {
         use crate::map::{DungeonMap, MAP_CORE_SIZE as SZ};
         let mut data = vec![0u8; SZ];
@@ -1104,5 +993,19 @@ mod tests {
         assert_eq!((st.monsters.slot(31).x, st.monsters.slot(31).y), (x, y));
         assert_eq!(st.player.byte(off::DOOR_INDEX), 2);
         assert_eq!(st.map.cell(x as usize, y as usize), 48);
+    }
+    #[test]
+    fn all_overhead_settlement_edges_return_without_charging_a_step() {
+        for ones in 1..=3 {
+            for (x, y, dx, dy) in [(0, 10, -1, 0), (63, 10, 1, 0), (10, 0, 0, -1), (10, 63, 0, 1)] {
+                let (p, map) = grass_world();
+                let mut st = PlayState::new(p, map, MapId::parse("MAPX20").unwrap());
+                st.map_id = MapId::parse(&format!("MAPX2{ones}")).unwrap();
+                st.player.set_pos(x, y);
+                let food = st.player.food_hundredths();
+                assert_eq!(st.try_move(dx, dy), TurnResult::NeedPlace { dest: MapId::parse("MAPX20").unwrap() });
+                assert_eq!(st.player.food_hundredths(), food);
+            }
+        }
     }
 }

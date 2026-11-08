@@ -391,8 +391,8 @@ A zero-filled template is an uncreated character, not a playable record.
 |---:|---|---|
 | 0x00 | ASCIIZ[16] | Name |
 | 0x10 | ASCII M/F | Sex |
-| 0x11 | binary 1..4 | Race (Human, Elf, Dwarf, Hobbit) |
-| 0x12 | binary 1..4 | Class (Fighter, Cleric, Wizard, Thief) |
+| 0x11 | binary 0..3 | Class (Fighter, Cleric, Wizard, Thief); corrected in §17 |
+| 0x12 | binary 0..3 | Race (Human, Elf, Dwarf, Hobbit); corrected in §17 |
 | 0x13 | binary digit | Map tens (X: 0 Pangea, 1 B.C., 2 A.D., 3 Aftermath, 4 Legends) |
 | 0x14 | binary digit | Map ones (0 wilderness, 1/2/3 village/town/castle, 4/5 tower/dungeon) |
 | 0x15..0x1A | BCD display, raw-byte comparisons | STR, AGI, STA, CHA, WIS, INT |
@@ -510,13 +510,10 @@ data) by locating the NUL-terminated strings in the owned copy.
 | 0x3612 … 0x36EF | `-Village`, `-Town`, `-Tower`, `-Castle`, `-Dungeon` |
 | 0x1F20, 0x2052, 0x199B, 0x17E7 | Armour shoppe, weapons shoppe, food-cost prompt, pub welcome |
 
-**Price implementation is provisional.** Public maximum-price lists suggest
-Fibonacci-like values and attribute discounts. Current `shops.rs` generates
-a scale and recognizes nearest map letter-tile words. The exact original
-shop dispatch, price computation, item restrictions, clergical/wizard stock
-and patched overflow handling have **not** been independently verified.
-A failed byte-pattern search does not prove there is no table. The old
-claim that these rules were original-verified was too strong.
+**Retail rules now verified:** §17 replaces the provisional public-price
+formula and sign heuristic with original counter/quadrant dispatch, BCD
+pricing, stock, class gates, confirmation, delivery and payment behavior.
+Pub, hotel, oracle and king transactions remain explicitly unsupported.
 
 **Overworld entry.** Walking onto a settlement tile does not look up
 coordinates in the executable (those pairs are not stored as `x,y`
@@ -573,11 +570,12 @@ rule does not verify it against the original. Current stand-ins include:
   verified TLK binding. Excess strings may be buffer residue; do not treat
   them as authentic conversation choices. T chooses a nearby actor instead
   of reproducing the full original direction prompt.
-* Shops: nearest letter-word dispatch and stock/prices remain provisional
-  (§11). Class restrictions are incomplete. King healing is fixed at 50
-  gold / 150 hits without verified original gain rules. Pub/oracle/hotel,
-  offering, stealing and quest transactions are missing; equipment commands are
-  now independently verified in §16.
+* Retail purchases are now independently verified in §17. The former sign
+  heuristic, price guesses, saturating delivery, fixed king healing and
+  instant-buy menu were removed. Pub, hotel, oracle, king, offering, stealing
+  and quest transactions remain unsupported. NPC/TLK conversation binding
+  still uses an explicitly labelled unverified stand-in.
+
 * Transports: adjacency auto-selection, boarding without item checks,
   unlimited plane flight, dismount placement and craft map removal are
   incomplete. Boarding can leave a duplicate craft on the map. Serialized
@@ -799,7 +797,7 @@ as described in §16. The original death menu,
 messages, sound and sleep presentation timing are not reproduced. DOS clock
 and input timing do not promise the same random sequence as a running DOS
 session; original transient random/status state is not serialized. Existing
-shop/TLK/transport/top-down dungeon stand-ins in §13 remain unverified.
+TLK/transport/top-down dungeon stand-ins in §13 remain unverified.
 
 ## 16. Ready, Wear and Magic-ready commands (2026-11-07)
 
@@ -858,6 +856,80 @@ Both synthetic and owned-file era/save round trips now select equipment
 through the new commands and verify it survives era travel and reload.
 The UI uses the existing window caption rather than the original text panel;
 original delays and keyboard scan-code timing are not reproduced.
+
+## 17. Verified retail shops and PLAYER class correction (2026-11-08)
+
+Studied owned Upgrade T dispatch 0x4250–0x42C8, quadrant router
+0x1790–0x17E1, retail routines 0x1999–0x1CDE and 0x1F1D–0x2221,
+pricing 0x22AB–0x2321, and payment 0x2252–0x22AA outside the repository.
+Fresh implementation uses no extracted game-data fixtures or copied code.
+
+T requires a cardinal direction. First look for an active MON slot 31 down
+to 1 at the adjacent coordinate; NPC interaction takes precedence and slot
+zero is ignored. With no such target, an interior shop requires the adjacent
+MAP byte to have bit 7 set or equal 0x7C, and the next cell in that direction
+to equal merchant 0x68. A directly adjacent merchant is not a shop. Outdoors
+there is no shop response. Signs, nearby words and merchant identity do not
+select stock: the **party's** X/Y halves and map ones digit do. In a town
+(ones digit 2), NW/NE/SW/SE mean weapons/armour/pub/horse. In the other
+verified overhead interiors they mean oracle/food/wizard spells/cleric
+spells. NPC/TLK, king, pub, hotel and oracle transactions remain outside
+this milestone; their unsupported paths must not invent payments/rewards.
+
+Weapon stock is 1–8, one each (9 is not sold); armour 1–6, one each.
+Clerics buy spell indices 1–6; wizards choose 1–6 which map to 1–3,7–9.
+Each spell purchase gives five. These spell merchants check class before
+opening the numeric menu. Food is a direct Y/N offer for 100 food, and the
+transport shop directly sells a horse and changes current craft. Other
+shops first take a digit, then quote and ask Y/N. Non-digits (including
+Escape) are ignored at numeric menus; zero/out-of-stock digits finish with
+no purchase. Only Y confirms; any other confirmation key declines. The
+whole interaction is one command, including declined/unaffordable/invalid
+choices. Prompts/quotes and ignored numeric input do not advance turns;
+completion runs the normal overhead phase once, with no direct food cost.
+
+Pricing is arithmetic, not an embedded stock-price table. It BCD-adds
+charisma and intelligence, saturates their decimal sum at 99, and takes
+bit-length of the **packed BCD byte**, with zero counting as one bit.
+Starting from two equal seed values, it advances a two-term recurrence
+(rank + runtime offset - bit-length) times; the current term is the price.
+Weapon/spell rank is the selected original index, armour rank twice its
+index. Food/horse ranks, recurrence seed and rank offset are read from
+verified EXE instruction operands at runtime. Decimal arithmetic wraps at
+10,000. This replaces the old two-threshold discount guess and wrong
+armour/horse price formulas. Payment succeeds even at exact equality;
+unaffordable offers restore gold and deliver nothing, then finish rather
+than keeping the menu open. No arbitrary quantity input or stock limit is
+present: inventory wraps modulo 100, food modulo 10,000, preserving its
+hundredths. Buying does not auto-ready gear or consume other inventory.
+
+The spell guards exposed an earlier PLAYER layout error. Independent
+creation tracing at 0x59BC/0x5A79/0x5A91/0x5B53 establishes class at file
+0x11 and race at 0x12, both **zero-based** (fighter/cleric/wizard/thief and
+human/elf/dwarf/hobbit). The previous reversed one-based interpretation was
+wrong; existing save bytes must not be migrated or rewritten to compensate.
+Sex remains ASCII M/F (0x594E–0x598F). Actor selection at 0x0A0D agrees
+with the corrected class. This correction is required for spell-shop gates.
+
+Retail visits must also be escapable: original 0x2623–0x2677 checks an
+out-of-range coordinate for every nonzero interior digit, restores the
+outdoor return position/map, and joins the next phase **before** the food
+subtraction. The engine's generic Town map kind already covers all three
+interior digits; this path is now explicitly regression-tested for each.
+Twelve original executions cover all four edges, bypassing file
+I/O only; return position/map digit and unchanged food match. This does not
+validate the remaining settlement entry/interaction stand-ins.
+
+Retail evidence: 5,888 original purchase executions match all PLAYER bytes,
+quoted packed-decimal prices, key consumption, completion and current craft.
+Another 2,304 original T/counter/quadrant executions match dispatch, including
+NPC precedence, slot zero, counter threshold and quadrant boundaries. These
+fixtures/harnesses remain outside the repository; optional tests read
+`U2_SHOP_REFERENCE` and `U2_SHOP_DISPATCH` with `U2_GAME_DIR`.
+Original display calls are bypassed while preserving their pricing register
+preconditions; pricing, payment, branch and delivery instructions run in the
+owned executable. DOS direction timeout/input timing and text panels are not
+reproduced. Dungeon/space commerce is not supported by this milestone.
 
 ## Sources
 

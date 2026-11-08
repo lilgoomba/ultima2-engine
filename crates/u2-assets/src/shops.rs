@@ -1,255 +1,337 @@
-//! Shop identification and prices. See docs/SPEC.md §14.
-//!
-//! PROVISIONAL: public price lists motivate this scale, but the original
-//! dispatch, full stock, discount/overflow and class restrictions have not
-//! been verified. Nearby-letter classification is a heuristic, not an EXE
-//! table decoder. See docs/SPEC.md §§11/13 before treating this as faithful.
-
-use crate::map::{Terrain, WorldMap};
-
-/// A Fibonacci-like scale used for weapon, armour, spell and food prices:
-/// 4, 4, 8, 12, 20, 32, 52, 84, 136, 220, 356, 576, 932, …
-pub fn price_scale(n: i32) -> u16 {
-    if n <= 0 {
-        return 4;
-    }
-    let (mut a, mut b) = (4u16, 4u16);
-    for _ in 0..n {
-        let c = a.saturating_add(b);
-        a = b;
-        b = c;
-    }
-    a
-}
-
-/// How many steps down the scale a character's Charisma+Intelligence unlocks.
-/// Internal (byte) values: published tiers at 64 and 128. This engine uses
-/// a wider sum; exact patched-original overflow handling is unverified.
-pub fn discount_steps(charisma: u8, intelligence: u8) -> i32 {
-    let sum = charisma as u16 + intelligence as u16;
-    if sum >= 128 {
-        2
-    } else if sum >= 64 {
-        1
-    } else {
-        0
-    }
-}
-
-fn scaled(base_n: i32, charisma: u8, intelligence: u8) -> u16 {
-    price_scale(base_n - discount_steps(charisma, intelligence))
-}
-
-/// Maximum-price index on the scale: dagger / Light / first armour = 4 (20 gold).
-pub const FIRST_ITEM_N: i32 = 4;
-
-/// Gold charged for 100 food at this character's discount.
-pub fn food_price(charisma: u8, intelligence: u8) -> u16 {
-    // Food uses the same slot as the third weapon (axe): scale index 6 = 52.
-    scaled(6, charisma, intelligence)
-}
-
-/// Gold charged for weapon `index` (1 = dagger .. 8 = phaser). Quick Sword is not sold.
-pub fn weapon_price(index: usize, charisma: u8, intelligence: u8) -> Option<u16> {
-    if (1..=8).contains(&index) {
-        Some(scaled(FIRST_ITEM_N + (index as i32 - 1), charisma, intelligence))
-    } else {
-        None
-    }
-}
-
-/// Gold charged for armour `index` (1 = cloth .. 6 = power).
-pub fn armor_price(index: usize, charisma: u8, intelligence: u8) -> Option<u16> {
-    if (1..=6).contains(&index) {
-        Some(scaled(FIRST_ITEM_N + (index as i32 - 1), charisma, intelligence))
-    } else {
-        None
-    }
-}
-
-/// Gold charged for five copies of spell `index` (1 = Light .. 9 = Kill).
-pub fn spell_price(index: usize, charisma: u8, intelligence: u8) -> Option<u16> {
-    if (1..=9).contains(&index) {
-        Some(scaled(FIRST_ITEM_N + (index as i32 - 1), charisma, intelligence))
-    } else {
-        None
-    }
-}
-
-/// Gold charged for a horse at the transport shoppe.
-pub fn horse_price(charisma: u8, intelligence: u8) -> u16 {
-    // "I sell you horse" then a computed amount; public lists put a horse at the
-    // first (20 gold) rung of the same scale before discounts.
-    scaled(FIRST_ITEM_N, charisma, intelligence)
-}
+//! Independently implemented retail rules from SPEC §17. Names and numeric
+//! pricing parameters are read from the owned EXE; no original tables here.
+use crate::equipment::EquipmentKind;
+use crate::exe::Exe;
+use crate::map::{MapId, WorldMap};
+use crate::monsters::MapMonsters;
+use crate::save::{off, PlayerRecord};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShopKind {
     Weapons,
     Armour,
     Food,
-    Spells,
+    Cleric,
+    Wizard,
     Transport,
     Pub,
     Oracle,
     Hotel,
 }
-
 impl ShopKind {
     pub fn label(self) -> &'static str {
         match self {
-            ShopKind::Weapons => "Weapons",
-            ShopKind::Armour => "Armour",
-            ShopKind::Food => "Food",
-            ShopKind::Spells => "Spells",
-            ShopKind::Transport => "Transport",
-            ShopKind::Pub => "Pub",
-            ShopKind::Oracle => "Oracle",
-            ShopKind::Hotel => "Hotel",
+            Self::Weapons => "Weapons",
+            Self::Armour => "Armour",
+            Self::Food => "Food",
+            Self::Cleric => "Cleric spells",
+            Self::Wizard => "Wizard spells",
+            Self::Transport => "Horse",
+            Self::Pub => "Pub",
+            Self::Oracle => "Oracle",
+            Self::Hotel => "Hotel",
         }
     }
-
-    fn from_word(word: &str) -> Option<ShopKind> {
-        let w = word.to_ascii_uppercase();
-        const RULES: &[(&str, ShopKind)] = &[
-            ("WEAPON", ShopKind::Weapons),
-            ("ARMOUR", ShopKind::Armour),
-            ("ARMORY", ShopKind::Armour),
-            ("ARMOURY", ShopKind::Armour),
-            ("TRANSPORT", ShopKind::Transport),
-            ("STABLE", ShopKind::Transport),
-            ("HORSE", ShopKind::Transport),
-            ("ORACLE", ShopKind::Oracle),
-            ("HOTEL", ShopKind::Hotel),
-            ("PUB", ShopKind::Pub),
-            ("TAVERN", ShopKind::Pub),
-            ("SPELL", ShopKind::Spells),
-            ("WIZARD", ShopKind::Spells),
-            ("MAGIC", ShopKind::Spells),
-            ("MAGE", ShopKind::Spells),
-            ("HOLY", ShopKind::Spells),
-            ("CLERG", ShopKind::Spells),
-            ("DELI", ShopKind::Food),
-            ("FOOD", ShopKind::Food),
-            ("FISH", ShopKind::Food),
-            ("CHIP", ShopKind::Food),
-            ("CHEF", ShopKind::Food),
-            ("MESS", ShopKind::Food),
-        ];
-        for (key, kind) in RULES {
-            if w.contains(key) {
-                return Some(*kind);
+    fn index(self, digit: u8) -> Option<u8> {
+        match self {
+            Self::Weapons if (1..=8).contains(&digit) => Some(digit),
+            Self::Armour | Self::Cleric if (1..=6).contains(&digit) => Some(digit),
+            Self::Wizard if (1..=6).contains(&digit) => Some(if digit >= 4 { digit + 3 } else { digit }),
+            Self::Food | Self::Transport => Some(0),
+            _ => None,
+        }
+    }
+    pub fn item_name(self, exe: &Exe, index: u8) -> String {
+        match self {
+            Self::Weapons => EquipmentKind::Weapon.name(exe, index),
+            Self::Armour => EquipmentKind::Armor.name(exe, index),
+            Self::Cleric | Self::Wizard => EquipmentKind::Spell.name(exe, index),
+            _ => self.label().into(),
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShopTarget {
+    None,
+    Npc(usize),
+    Shop(ShopKind),
+}
+/// Original target priority and counter/quadrant dispatch. No sign scanning.
+pub fn target(p: &PlayerRecord, id: MapId, map: &WorldMap, mon: &MapMonsters, dx: i32, dy: i32) -> ShopTarget {
+    if !matches!((dx, dy), (1, 0) | (-1, 0) | (0, 1) | (0, -1)) {
+        return ShopTarget::None;
+    }
+    let (x, y) = (p.x() as i32 + dx, p.y() as i32 + dy);
+    if let Some(i) = (1..32).rev().find(|&i| {
+        let s = mon.slot(i);
+        s.cell != 0 && s.x as i32 == x && s.y as i32 == y
+    }) {
+        return if id.ones() != 0 { ShopTarget::Npc(i) } else { ShopTarget::None };
+    }
+    if id.ones() == 0 || id.ones() > 3 {
+        return ShopTarget::None;
+    }
+    let (xx, yy) = (x + dx, y + dy);
+    if !(0..64).contains(&x) || !(0..64).contains(&y) || !(0..64).contains(&xx) || !(0..64).contains(&yy) {
+        return ShopTarget::None;
+    }
+    let counter = map.cell(x as usize, y as usize);
+    if !(counter >= 128 || counter == 0x7c) || map.cell(xx as usize, yy as usize) != 0x68 {
+        return ShopTarget::None;
+    }
+    let east = p.x() >= 32;
+    let south = p.y() >= 32;
+    ShopTarget::Shop(if id.ones() == 2 {
+        match (east, south) {
+            (false, false) => ShopKind::Weapons,
+            (true, false) => ShopKind::Armour,
+            (false, true) => ShopKind::Pub,
+            (true, true) => ShopKind::Transport,
+        }
+    } else {
+        match (east, south) {
+            (false, false) => ShopKind::Oracle,
+            (true, false) => ShopKind::Food,
+            (false, true) => ShopKind::Wizard,
+            (true, true) => ShopKind::Cleric,
+        }
+    })
+}
+#[derive(Debug, Clone, Copy)]
+pub struct ShopRules {
+    pub seed: u16,
+    pub rank_offset: u8,
+    pub food_rank: u8,
+    pub horse_rank: u8,
+}
+impl ShopRules {
+    pub fn price(self, p: &PlayerRecord, kind: ShopKind, index: u8) -> u16 {
+        let decimal = |raw: u8| (raw >> 4) as u16 * 10 + (raw & 15) as u16;
+        let sum = (decimal(p.charisma()) + decimal(p.intelligence())).min(99) as u8;
+        let packed = (sum / 10) * 16 + sum % 10;
+        let bits = (8 - packed.leading_zeros() as u8).max(1);
+        let rank = match kind {
+            ShopKind::Food => self.food_rank,
+            ShopKind::Transport => self.horse_rank,
+            ShopKind::Armour => index * 2,
+            _ => index,
+        };
+        let (mut a, mut b) = (self.seed, self.seed);
+        for _ in 0..(rank + self.rank_offset).saturating_sub(bits) {
+            let next = (a + b) % 10000;
+            a = b;
+            b = next;
+        }
+        b
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quote {
+    pub kind: ShopKind,
+    pub index: u8,
+    pub cost: u16,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Bought(Quote),
+    Declined,
+    InvalidChoice,
+    Unaffordable,
+    WrongClass,
+    Unsupported(ShopKind),
+}
+impl Outcome {
+    pub fn message(self, exe: &Exe) -> String {
+        match self {
+            Self::Bought(q) => format!("Bought {} (-{} gold)", q.kind.item_name(exe, q.index), q.cost),
+            Self::Declined => "No purchase.".into(),
+            Self::InvalidChoice => "No such stock. No purchase.".into(),
+            Self::Unaffordable => "You do not have that much gold!".into(),
+            Self::WrongClass => "This spell merchant does not serve your class.".into(),
+            Self::Unsupported(kind) => format!("{} interaction is not verified/implemented.", kind.label()),
+        }
+    }
+}
+#[derive(Debug, Clone)]
+pub struct ShopSession {
+    pub kind: ShopKind,
+    pub quote: Option<Quote>,
+    rules: ShopRules,
+}
+impl ShopSession {
+    pub fn new(kind: ShopKind, p: &PlayerRecord, rules: ShopRules) -> Result<Self, Outcome> {
+        if matches!(kind, ShopKind::Pub | ShopKind::Oracle | ShopKind::Hotel) {
+            return Err(Outcome::Unsupported(kind));
+        }
+        if (kind == ShopKind::Cleric && p.byte(off::CLASS) != 1) || (kind == ShopKind::Wizard && p.byte(off::CLASS) != 2) {
+            return Err(Outcome::WrongClass);
+        }
+        let quote = if matches!(kind, ShopKind::Food | ShopKind::Transport) { Some(Quote { kind, index: 0, cost: rules.price(p, kind, 0) }) } else { None };
+        Ok(Self { kind, quote, rules })
+    }
+    pub fn prompt(&self, exe: &Exe) -> String {
+        if let Some(q) = self.quote {
+            let amount = match q.kind {
+                ShopKind::Food => 100,
+                ShopKind::Cleric | ShopKind::Wizard => 5,
+                _ => 1,
+            };
+            return format!("{}: {} x{} for {} gold. Y/N?", q.kind.label(), q.kind.item_name(exe, q.index), amount, q.cost);
+        }
+        let max = if self.kind == ShopKind::Weapons { 8 } else { 6 };
+        let choices: Vec<_> = (1..=max).map(|i| format!("{i}={}", self.kind.item_name(exe, self.kind.index(i).unwrap()))).collect();
+        format!("{}: {}. Digit? (0 leaves; Esc ignored)", self.kind.label(), choices.join(", "))
+    }
+    /// None is an unfinished modal interaction. A finished rejection also ends
+    /// this command; callers must not reopen it or charge a separate turn.
+    pub fn input(&mut self, p: &mut PlayerRecord, key: u8) -> Option<Outcome> {
+        let Some(q) = self.quote else {
+            if !key.is_ascii_digit() {
+                return None;
             }
+            let Some(index) = self.kind.index(key - b'0') else {
+                return Some(Outcome::InvalidChoice);
+            };
+            self.quote = Some(Quote { kind: self.kind, index, cost: self.rules.price(p, self.kind, index) });
+            return None;
+        };
+        if !key.eq_ignore_ascii_case(&b'Y') {
+            return Some(Outcome::Declined);
         }
-        None
+        if p.gold() < q.cost {
+            return Some(Outcome::Unaffordable);
+        }
+        p.set_gold(p.gold() - q.cost);
+        match q.kind {
+            ShopKind::Weapons => p.set_weapon(q.index as usize - 1, (p.weapon(q.index as usize - 1) + 1) % 100),
+            ShopKind::Armour => p.set_armor(q.index as usize - 1, (p.armor(q.index as usize - 1) + 1) % 100),
+            ShopKind::Cleric | ShopKind::Wizard => p.set_spell(q.index as usize - 1, (p.spell(q.index as usize - 1) + 5) % 100),
+            ShopKind::Food => p.set_food((p.food() + 100) % 10000),
+            _ => {}
+        }
+        Some(Outcome::Bought(q))
     }
-}
-
-fn letter_of(t: Terrain) -> Option<char> {
-    match t {
-        Terrain::Letter(c) => Some(c),
-        Terrain::DoorOrI => Some('I'),
-        _ => None,
-    }
-}
-
-/// Horizontal letter-tile words on the map (length >= 3).
-pub fn letter_words(map: &WorldMap) -> Vec<(String, usize, usize)> {
-    let mut words = Vec::new();
-    for y in 0..map.height {
-        let mut run = String::new();
-        let mut sx = 0;
-        for x in 0..map.width {
-            if let Some(c) = letter_of(map.terrain(x, y)) {
-                if run.is_empty() {
-                    sx = x;
-                }
-                run.push(c);
-            } else {
-                if run.len() >= 3 {
-                    words.push((run.clone(), sx, y));
-                }
-                run.clear();
-            }
-        }
-        if run.len() >= 3 {
-            words.push((run, sx, y));
-        }
-    }
-    words
-}
-
-/// Shop kind advertised by letter tiles nearest to `(x, y)`.
-pub fn shop_kind_at(map: &WorldMap, x: usize, y: usize) -> Option<ShopKind> {
-    let mut best: Option<(u32, ShopKind)> = None;
-    for (word, wx, wy) in letter_words(map) {
-        let Some(kind) = ShopKind::from_word(&word) else { continue };
-        let cx = wx + word.len() / 2;
-        let dx = cx.abs_diff(x) as u32;
-        let dy = wy.abs_diff(y) as u32;
-        let d = dx + dy;
-        if d > 12 {
-            continue;
-        }
-        if best.as_ref().map_or(true, |(bd, _)| d < *bd) {
-            best = Some((d, kind));
-        }
-    }
-    best.map(|(_, k)| k)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn scale_matches_published_max_prices() {
-        // dagger..phaser = 20,32,52,84,136,220,356,576
-        let expected = [20u16, 32, 52, 84, 136, 220, 356, 576];
-        for (i, &p) in expected.iter().enumerate() {
-            assert_eq!(weapon_price(i + 1, 10, 10), Some(p), "weapon {}", i + 1);
+    fn rules() -> ShopRules {
+        ShopRules { seed: 7, rank_offset: 9, food_rank: 2, horse_rank: 5 }
+    }
+    fn player() -> PlayerRecord {
+        let mut p = PlayerRecord::empty();
+        p.set_gold(9999);
+        p.set_food_hundredths(999999);
+        p
+    }
+    fn purchase(kind: ShopKind, p: &mut PlayerRecord, choice: u8) -> Outcome {
+        let mut s = ShopSession::new(kind, p, rules()).unwrap();
+        if s.quote.is_none() {
+            assert_eq!(s.input(p, b'0' + choice), None);
         }
-        assert_eq!(weapon_price(0, 10, 10), None);
-        assert_eq!(weapon_price(9, 10, 10), None);
-        assert_eq!(food_price(10, 10), 52);
-        assert_eq!(spell_price(9, 10, 10), Some(932)); // Kill
-        assert_eq!(armor_price(1, 10, 10), Some(20));
-        assert_eq!(horse_price(10, 10), 20);
+        s.input(p, b'Y').unwrap()
     }
-
     #[test]
-    fn discounts_step_down_the_scale() {
-        // displayed "20"+"20" are bytes 0x20+0x20 = 64 -> one step: 52 -> 32
-        assert_eq!(discount_steps(0x20, 0x20), 1);
-        assert_eq!(food_price(0x20, 0x20), 32);
-        // 0x40+0x40 = 128 -> two steps: 52 -> 20
-        assert_eq!(discount_steps(0x40, 0x40), 2);
-        assert_eq!(food_price(0x40, 0x40), 20);
-        assert_eq!(weapon_price(1, 0x40, 0x40), Some(8)); // dagger two steps down from 20
+    fn pricing_uses_packed_sum_bitlength_and_runtime_seed_not_old_tiers() {
+        let mut p = player();
+        p.set_byte(off::CHA, 0x11);
+        assert_eq!(rules().price(&p, ShopKind::Weapons, 1), 91);
+        p.set_byte(off::CHA, 0x99);
+        p.set_byte(off::INT, 0x99);
+        let capped = rules().price(&p, ShopKind::Armour, 6);
+        p.set_byte(off::CHA, 0x50);
+        p.set_byte(off::INT, 0x49);
+        assert_eq!(rules().price(&p, ShopKind::Armour, 6), capped);
+        assert_ne!(rules().price(&p, ShopKind::Armour, 3), rules().price(&p, ShopKind::Weapons, 3));
     }
-
     #[test]
-    fn upgrade_sum_does_not_wrap() {
-        // 200+200 = 400, still the cheap tier (the unpatched wrap would be 144)
-        assert_eq!(discount_steps(200, 200), 2);
+    fn exact_payment_succeeds_and_unaffordable_preserves_all_bytes() {
+        for kind in [ShopKind::Weapons, ShopKind::Armour, ShopKind::Food, ShopKind::Transport, ShopKind::Cleric, ShopKind::Wizard] {
+            let mut p = player();
+            p.set_byte(off::CLASS, if kind == ShopKind::Cleric { 1 } else { 2 });
+            let mut s = ShopSession::new(kind, &p, rules()).unwrap();
+            if s.quote.is_none() {
+                s.input(&mut p, b'1');
+            }
+            let price = s.quote.unwrap().cost;
+            assert!(price > 0);
+            p.set_gold(price - 1);
+            let before = p.clone();
+            assert_eq!(s.input(&mut p, b'Y'), Some(Outcome::Unaffordable));
+            assert_eq!(p, before);
+            p.set_gold(price);
+            assert!(matches!(purchase(kind, &mut p, 1), Outcome::Bought(_)));
+            assert_eq!(p.gold(), 0);
+        }
     }
-
     #[test]
-    fn shop_kind_from_nearby_words() {
-        use crate::map::{WorldMap, MAP_CORE_SIZE};
-        let mut cells = vec![29 * 4; MAP_CORE_SIZE]; // empty ground
-                                                     // spell "PUB" at (10, 10) using letters P,U,B = tiles 47, 52, 33?
-                                                     // P=47? tiles: 32=A ... 41=J, so P = 41+(15-9)=47? A=32, B=33, ... I=40, J=41, K=42, L=43, M=44, N=45, O=46, P=47.
-                                                     // U = 49+(20-17)= 49+3=52? R=49, S=50, T=51, U=52. Yes.
-        let put = |cells: &mut [u8], x: usize, y: usize, tile: u8| cells[y * 64 + x] = tile * 4;
-        put(&mut cells, 10, 10, 47); // P
-        put(&mut cells, 11, 10, 52); // U
-        put(&mut cells, 12, 10, 33); // B
-        put(&mut cells, 11, 12, 26); // shopkeep
-        let map = WorldMap::parse_named(&cells, None).unwrap();
-        assert_eq!(shop_kind_at(&map, 11, 12), Some(ShopKind::Pub));
-        assert_eq!(ShopKind::from_word("ARMOURY"), Some(ShopKind::Armour));
-        assert_eq!(ShopKind::from_word("WIZARDRY"), Some(ShopKind::Spells));
-        assert_eq!(ShopKind::from_word("ALFREDS"), None);
+    fn stock_bounds_and_all_non_digit_selection_input_are_original() {
+        for kind in [ShopKind::Weapons, ShopKind::Armour, ShopKind::Cleric, ShopKind::Wizard] {
+            for key in 0u8..=255 {
+                let mut p = player();
+                p.set_byte(off::CLASS, if kind == ShopKind::Cleric { 1 } else { 2 });
+                let before = p.clone();
+                let mut s = ShopSession::new(kind, &p, rules()).unwrap();
+                let result = s.input(&mut p, key);
+                if !key.is_ascii_digit() {
+                    assert_eq!(result, None);
+                    assert!(s.quote.is_none());
+                } else if key == b'0' || key > if kind == ShopKind::Weapons { b'8' } else { b'6' } {
+                    assert_eq!(result, Some(Outcome::InvalidChoice));
+                } else {
+                    assert_eq!(result, None);
+                    assert!(s.quote.is_some());
+                }
+                assert_eq!(p, before);
+            }
+        }
+    }
+    #[test]
+    fn only_yes_confirms_and_escape_declines_quote_not_selection() {
+        for key in [0, 27, b'N', b'0', b'9', b' '] {
+            let mut p = player();
+            let before = p.clone();
+            let mut s = ShopSession::new(ShopKind::Food, &p, rules()).unwrap();
+            assert_eq!(s.input(&mut p, key), Some(Outcome::Declined));
+            assert_eq!(p, before);
+        }
+    }
+    #[test]
+    fn deliveries_wrap_counts_food_and_keep_fraction_and_ready_equipment() {
+        let mut p = player();
+        p.set_weapon(0, 99);
+        p.set_armor(0, 99);
+        p.set_ready_weapon(8);
+        p.set_ready_armor(4);
+        p.set_ready_spell(9);
+        purchase(ShopKind::Weapons, &mut p, 1);
+        purchase(ShopKind::Armour, &mut p, 1);
+        assert_eq!((p.weapon(0), p.armor(0)), (0, 0));
+        p.set_byte(off::CLASS, 2);
+        p.set_spell(6, 99);
+        purchase(ShopKind::Wizard, &mut p, 4);
+        assert_eq!(p.spell(6), 4);
+        purchase(ShopKind::Food, &mut p, 0);
+        assert_eq!(p.food_hundredths(), 9999);
+        assert_eq!((p.ready_weapon(), p.ready_armor(), p.ready_spell()), (8, 4, 9));
+    }
+    #[test]
+    fn spell_classes_and_unsupported_services_do_not_guess_rewards() {
+        for class in 0..4 {
+            let mut p = player();
+            p.set_byte(off::CLASS, class);
+            assert_eq!(ShopSession::new(ShopKind::Cleric, &p, rules()).is_ok(), class == 1);
+            assert_eq!(ShopSession::new(ShopKind::Wizard, &p, rules()).is_ok(), class == 2);
+        }
+        for kind in [ShopKind::Pub, ShopKind::Oracle, ShopKind::Hotel] {
+            let p = player();
+            assert_eq!(ShopSession::new(kind, &p, rules()).unwrap_err(), Outcome::Unsupported(kind));
+        }
+    }
+    #[test]
+    fn runtime_reader_rejects_truncated_or_invalid_parameters() {
+        assert!(Exe::unchecked(vec![]).shop_rules().is_err());
+        assert!(Exe::unchecked(vec![0; crate::exe::ULTIMAII_EXE_SIZE]).shop_rules().is_err());
     }
 }

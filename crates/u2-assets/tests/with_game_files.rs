@@ -294,28 +294,33 @@ fn overworld_features_map_to_existing_files() {
 }
 
 #[test]
-fn town_letter_tiles_identify_shops() {
+fn owned_counters_identify_all_town_and_village_retail_quadrants() {
+    use u2_assets::shops::{target, ShopKind, ShopTarget};
     let Some(g) = game_dir() else { return };
-    let id = MapId::parse("MAPX22").unwrap();
-    if g.find(&id.file_name()).is_none() {
-        eprintln!("skipped: no MAPX22");
-        return;
-    }
-    let u2_assets::map::AnyMap::World(map) = g.load_map(id).unwrap() else { panic!("world") };
-    let words = u2_assets::shops::letter_words(&map);
-    let joined: String = words.iter().map(|(w, _, _)| w.as_str()).collect::<Vec<_>>().join(",");
-    assert!(joined.contains("WEAPON"), "expected a WEAPON sign, got {joined}");
-    assert!(joined.contains("ARMOUR") || joined.contains("ARMOURY"), "expected an armour sign, got {joined}");
-    // shopkeep next to THE ARMOURY / WEAPONS on the verification copy
-    let mut found = 0;
-    for y in 0..map.height {
-        for x in 0..map.width {
-            if map.terrain(x, y) == Terrain::Shopkeep && u2_assets::shops::shop_kind_at(&map, x, y).is_some() {
-                found += 1;
+    let mut found = Vec::new();
+    for name in ["MAPX21", "MAPX22"] {
+        let id = MapId::parse(name).unwrap();
+        let u2_assets::map::AnyMap::World(map) = g.load_map(id).unwrap() else { panic!("world") };
+        let mon = g.load_map_monsters(id).unwrap();
+        let mut p = g.load_player().unwrap();
+        for y in 2..62 {
+            for x in 2..62 {
+                p.set_pos(x, y);
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if let ShopTarget::Shop(kind) = target(&p, id, &map, &mon, dx, dy) {
+                        if !found.contains(&kind) {
+                            found.push(kind);
+                        }
+                    }
+                }
             }
         }
     }
-    assert!(found >= 2, "at least the weapon and armour shopkeepers ({found})");
+    for kind in [ShopKind::Weapons, ShopKind::Armour, ShopKind::Transport, ShopKind::Food, ShopKind::Cleric, ShopKind::Wizard] {
+        assert!(found.contains(&kind), "{kind:?}: {found:?}");
+    }
+    let rules = g.load_exe().unwrap().shop_rules().unwrap();
+    assert!(rules.seed > 0);
 }
 
 #[test]

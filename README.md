@@ -29,8 +29,10 @@ with SDL2, from a written specification. Linux first.
   Step into a door (not E); ships/rockets cannot pass. Overhead A + direction
   attacks, equipment-dependent accuracy/damage, rewards, monster turns,
   status attacks and runtime EXE spawns are now independently trace-verified.
-  Enemies act even when you pass. Shops, transports, talk and top-down dungeons
-  still include unverified stand-ins; see SPEC §§13–15. Dungeon combat, ship
+  Enemies act even when you pass. Retail weapons, armour, food, cleric/wizard
+  spells and horses now use independently verified T-direction, counter/quadrant
+  identification, quotes, BCD prices, payment and wrapping delivery (§17).
+  Transports, talk and top-down dungeons still include unverified stand-ins. Dungeon combat, ship
   cannons, spellcasting and Minax remain missing. R/W/M now select a weapon,
   armour or spell by digit, with verified ownership/attribute rules and saves. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.

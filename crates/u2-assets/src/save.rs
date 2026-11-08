@@ -21,8 +21,8 @@ pub const ITEM_COUNT: usize = 16;
 pub mod off {
     pub const NAME: usize = 0x00; // ASCIIZ, 16 bytes
     pub const SEX: usize = 0x10; // b'M' or b'F'
-    pub const RACE: usize = 0x11; // 1..=4
-    pub const CLASS: usize = 0x12; // 1..=4
+    pub const RACE: usize = 0x12; // zero-based
+    pub const CLASS: usize = 0x11; // zero-based
     /// Ready weapon index (0 = hands, 1..=9 = dagger..quicksword).
     pub const READY_WEAPON: usize = 0x2B;
     pub const SPAWN_COUNTER: usize = 0x2A; // binary, DS:0x60
@@ -91,19 +91,19 @@ impl Sex {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Race {
-    Human = 1,
-    Elf = 2,
-    Dwarf = 3,
-    Hobbit = 4,
+    Human = 0,
+    Elf = 1,
+    Dwarf = 2,
+    Hobbit = 3,
 }
 
 impl Race {
     pub fn from_u8(v: u8) -> Option<Race> {
         match v {
-            1 => Some(Race::Human),
-            2 => Some(Race::Elf),
-            3 => Some(Race::Dwarf),
-            4 => Some(Race::Hobbit),
+            0 => Some(Race::Human),
+            1 => Some(Race::Elf),
+            2 => Some(Race::Dwarf),
+            3 => Some(Race::Hobbit),
             _ => None,
         }
     }
@@ -111,26 +111,26 @@ impl Race {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
-    Fighter = 1,
-    Cleric = 2,
-    Wizard = 3,
-    Thief = 4,
+    Fighter = 0,
+    Cleric = 1,
+    Wizard = 2,
+    Thief = 3,
 }
 
 impl Class {
     pub fn from_u8(v: u8) -> Option<Class> {
         match v {
-            1 => Some(Class::Fighter),
-            2 => Some(Class::Cleric),
-            3 => Some(Class::Wizard),
-            4 => Some(Class::Thief),
+            0 => Some(Class::Fighter),
+            1 => Some(Class::Cleric),
+            2 => Some(Class::Wizard),
+            3 => Some(Class::Thief),
             _ => None,
         }
     }
 
     /// Overworld tile id used to draw this class (fighter = 60 .. thief = 63).
     pub fn tile_id(self) -> u8 {
-        59 + self as u8
+        60 + self as u8
     }
 }
 
@@ -531,7 +531,9 @@ mod tests {
 
     #[test]
     fn unknown_sex_race_class_are_none() {
-        let p = PlayerRecord::empty();
+        let mut p = PlayerRecord::empty();
+        p.set_byte(off::RACE, 255);
+        p.set_byte(off::CLASS, 255);
         assert_eq!(p.sex(), None);
         assert_eq!(p.race(), None);
         assert_eq!(p.class(), None);
@@ -607,5 +609,19 @@ mod tests {
         p.raw[off::MAP_GROUP] = 0;
         p.raw[off::MAP_ONES] = 9;
         assert_eq!(p.map_id(), None);
+    }
+    #[test]
+    fn creation_and_actor_layout_is_class_then_race_zero_based_not_swapped() {
+        let mut p = PlayerRecord::empty();
+        for (raw, class) in [(0, Class::Fighter), (1, Class::Cleric), (2, Class::Wizard), (3, Class::Thief)] {
+            p.set_byte(0x11, raw);
+            p.set_byte(0x12, 0);
+            assert_eq!(p.class(), Some(class));
+            assert_eq!(p.race(), Some(Race::Human));
+            assert_eq!(p.actor_tile(), 60 + raw);
+        }
+        p.set_race(Race::Hobbit);
+        p.set_class(Class::Wizard);
+        assert_eq!((p.byte(0x11), p.byte(0x12)), (2, 3));
     }
 }

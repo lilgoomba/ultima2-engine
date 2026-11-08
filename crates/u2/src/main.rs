@@ -16,7 +16,7 @@ use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
 use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_dungeon_level, render_world};
 use u2_assets::save::PlayerRecord;
-use u2_assets::shops::ShopKind;
+use u2_assets::shops::{Outcome as ShopOutcome, ShopRules, ShopSession};
 
 struct Args {
     game_dir: Option<PathBuf>,
@@ -41,7 +41,9 @@ is given. With a saved character this build walks outdoor and town maps,
 enters villages/towns/castles, talks (T), shops, boards transports (B/X),
 fights on overhead maps (A then direction), and crawls dungeons/towers (K/D, G).
 Q writes PLAYER.U2 (outdoors only). Resume uses the saved world and craft.
-Overhead combat is trace-verified; talk, shops and dungeons retain stand-ins.
+Overhead combat and retail shops are trace-verified; talk/dungeons retain stand-ins.
+T then direction transacts across a counter; digit selects stock, Y confirms.
+Pub/hotel/oracle/king transactions remain unsupported.
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 Dungeon combat, cannons, spellcasting and Minax are missing;
 see SPEC. Earth time doors support era travel; space, creation and the endgame
@@ -64,7 +66,7 @@ OPTIONS:
 KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
 R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignored).
     Space waits (0.10 food), P passes (no food overhead), E enter/leave,
-    B board, X X-it, T transact, A attack,
+    B board, X X-it, T then direction transact (stock digit, then Y), A attack,
     K climb, D descend, G get, Q save (outdoors), Esc quits.
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
@@ -365,7 +367,7 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
                 return;
             }
         }
-        TurnResult::NeedDirection => return,
+        TurnResult::NeedDirection | TurnResult::Shop { .. } => return,
         _ => {}
     }
     st.finish_turn();
@@ -402,12 +404,51 @@ fn complete_equipment(st: &mut PlayState, exe: &Exe, kind: EquipmentKind, key: u
     true
 }
 
+fn finish_shop(st: &mut PlayState, exe: &Exe, outcome: ShopOutcome) {
+    // Verified retail interactions are overhead commands; passing spends no food.
+    st.pass();
+    if let ShopOutcome::Bought(q) = outcome {
+        if q.kind == u2_assets::shops::ShopKind::Transport {
+            st.transport = u2_assets::rules::TransportKind::Horse;
+        }
+    }
+    st.message = outcome.message(exe);
+    st.finish_turn();
+}
+fn open_shop(st: &mut PlayState, exe: &Exe, rules: ShopRules, kind: u2_assets::shops::ShopKind) -> Option<ShopSession> {
+    match ShopSession::new(kind, &st.player, rules) {
+        Ok(session) => {
+            st.message = session.prompt(exe);
+            Some(session)
+        }
+        Err(outcome) => {
+            finish_shop(st, exe, outcome);
+            None
+        }
+    }
+}
+fn direction_key(k: Keycode, pending: bool) -> Option<(i32, i32)> {
+    match k {
+        Keycode::Left | Keycode::Num4 | Keycode::Kp4 => Some((-1, 0)),
+        Keycode::Right | Keycode::Num6 | Keycode::Kp6 => Some((1, 0)),
+        Keycode::Up | Keycode::Num8 | Keycode::Kp8 | Keycode::N => Some((0, -1)),
+        Keycode::Down | Keycode::Num2 | Keycode::Kp2 | Keycode::S => Some((0, 1)),
+        Keycode::W if pending => Some((-1, 0)),
+        Keycode::E if pending => Some((1, 0)),
+        _ => None,
+    }
+}
+fn shop_key(key: Keycode) -> u8 {
+    equipment_digit(key).unwrap_or(if key == Keycode::Y { b'Y' } else { 0 })
+}
+
 fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String> {
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let exe = g.load_exe().map_err(|e| e.to_string())?;
     let door_table = exe.time_doors().map_err(|e| e.to_string())?;
     let combat_rules = exe.overhead_combat().map_err(|e| e.to_string())?;
+    let shop_rules = exe.shop_rules().map_err(|e| e.to_string())?;
     let map_id = pick_planet(g, a.map.as_deref(), &player)?;
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
@@ -435,7 +476,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let tc = canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
     let mut events = sdl.event_pump()?;
-    let mut shop: Option<ShopKind> = None;
+    let mut shop: Option<ShopSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
 
     loop {
@@ -522,56 +563,31 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         }
                         continue;
                     }
-                    if k == Keycode::Escape {
-                        if shop.take().is_some() {
-                            st.message.clear();
+                    if let Some(session) = shop.as_mut() {
+                        if let Some(outcome) = session.input(&mut st.player, shop_key(k)) {
+                            shop = None;
+                            finish_shop(&mut st, &exe, outcome);
                         } else {
-                            return Ok(());
+                            st.message = session.prompt(&exe);
                         }
                         continue;
                     }
-                    if let Some(kind) = shop {
-                        let choice = match k {
-                            Keycode::Num1 | Keycode::Kp1 => Some(1),
-                            Keycode::Num2 | Keycode::Kp2 => Some(2),
-                            Keycode::Num3 | Keycode::Kp3 => Some(3),
-                            Keycode::Num4 | Keycode::Kp4 => Some(4),
-                            Keycode::Num5 | Keycode::Kp5 => Some(5),
-                            Keycode::Num6 | Keycode::Kp6 => Some(6),
-                            Keycode::Num7 | Keycode::Kp7 => Some(7),
-                            Keycode::Num8 | Keycode::Kp8 => Some(8),
-                            Keycode::Num9 | Keycode::Kp9 => Some(9),
-                            _ => None,
-                        };
-                        if let Some(c) = choice {
-                            let r = st.buy(kind, c);
-                            if !matches!(r, TurnResult::Bought { .. }) {
-                                // keep the menu open on a failed buy (not enough gold)
-                            } else {
-                                shop = None;
-                            }
-                        } else {
-                            shop = None;
-                            st.message.clear();
-                        }
+                    if st.pending == Some(u2_assets::overworld::PendingCmd::Transact) && direction_key(k, true).is_none() {
                         continue;
+                    }
+                    if k == Keycode::Escape {
+                        return Ok(());
                     }
                     let pending = st.pending.is_some();
-                    let dir = match k {
-                        Keycode::Left | Keycode::Num4 | Keycode::Kp4 => Some((-1, 0)),
-                        Keycode::Right | Keycode::Num6 | Keycode::Kp6 => Some((1, 0)),
-                        Keycode::Up | Keycode::Num8 | Keycode::Kp8 => Some((0, -1)),
-                        Keycode::Down | Keycode::Num2 | Keycode::Kp2 => Some((0, 1)),
-                        Keycode::N => Some((0, -1)),
-                        Keycode::S => Some((0, 1)),
-                        Keycode::W if pending => Some((-1, 0)),
-                        Keycode::E if pending => Some((1, 0)),
-                        _ => None,
-                    };
+                    let dir = direction_key(k, pending);
                     if let Some((dx, dy)) = dir {
                         {
                             let r = st.direction(dx, dy);
-                            apply_result(g, &mut st, r);
+                            if let TurnResult::Shop { kind } = r {
+                                shop = open_shop(&mut st, &exe, shop_rules, kind);
+                            } else {
+                                apply_result(g, &mut st, r);
+                            }
                         };
                         continue;
                     }
@@ -613,11 +629,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         }
                         Keycode::T => {
                             let r = st.transact();
-                            if let TurnResult::Shop { kind } = r {
-                                shop = Some(kind);
-                            } else {
-                                apply_result(g, &mut st, r);
-                            }
+                            apply_result(g, &mut st, r);
                         }
                         Keycode::A => {
                             {
@@ -1074,5 +1086,119 @@ mod tests {
             assert_eq!(st.monsters, control.monsters);
             assert_eq!(st.map, control.map);
         }
+    }
+    #[test]
+    fn shop_direction_prompts_and_quotes_do_not_tick_but_failure_and_payment_each_tick_once() {
+        use u2_assets::battle::{CombatRng, OverheadRules, SpawnRule};
+        use u2_assets::map::WorldMap;
+        use u2_assets::monsters::MonsterSlot;
+        use u2_assets::save::off;
+        use u2_assets::shops::{ShopKind, ShopRules};
+        let id = MapId::parse("MAPX22").unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_pos(10, 10);
+        p.set_hits(9999);
+        p.set_food_hundredths(123456);
+        p.set_gold(21);
+        p.set_byte(off::CHA, 0x99);
+        let mut st = PlayState::new(p, WorldMap::parse_named(&vec![112; 4096], Some(id)).unwrap(), id);
+        st.map.set_cell(11, 10, 128);
+        st.map.set_cell(12, 10, 104);
+        st.monsters.set_slot(31, MonsterSlot { x: 15, y: 10, hits: 16, cell: 48, terrain: 112 });
+        st.monsters.set_behavior(31, 1);
+        st.map.set_cell(15, 10, 48);
+        st.combat_rules = Some(OverheadRules { spawns: [SpawnRule { terrain: 0, cell: 48, hits: 16 }; 9] });
+        st.combat_rng = CombatRng::seeded(0);
+        let exe = Exe::unchecked(vec![]);
+        let rules = ShopRules { seed: 7, rank_offset: 9, food_rank: 2, horse_rank: 5 };
+        assert_eq!(st.transact(), TurnResult::NeedDirection);
+        assert_eq!(st.turns, 0);
+        assert_eq!(st.direction(1, 0), TurnResult::Shop { kind: ShopKind::Weapons });
+        let mut session = open_shop(&mut st, &exe, rules, ShopKind::Weapons).unwrap();
+        for key in [0, 27, b'W'] {
+            assert_eq!(session.input(&mut st.player, key), None);
+        }
+        assert_eq!(st.turns, 0);
+        assert_eq!(st.monsters.slot(31).x, 15);
+        let outcome = session.input(&mut st.player, b'9').unwrap();
+        finish_shop(&mut st, &exe, outcome);
+        assert_eq!(st.turns, 1);
+        assert_eq!(st.monsters.slot(31).x, 14);
+        assert_eq!(st.player.gold(), 21);
+        let mut session = open_shop(&mut st, &exe, rules, ShopKind::Weapons).unwrap();
+        assert_eq!(session.input(&mut st.player, b'1'), None);
+        assert_eq!(session.quote.unwrap().cost, 21);
+        assert_eq!(st.turns, 1);
+        let outcome = session.input(&mut st.player, b'Y').unwrap();
+        finish_shop(&mut st, &exe, outcome);
+        assert_eq!(st.turns, 2);
+        assert_eq!(st.monsters.slot(31).x, 13);
+        assert_eq!(st.player.gold(), 0);
+        assert_eq!(st.player.weapon(0), 1);
+        assert_eq!(st.player.food_hundredths(), 123456);
+    }
+    #[test]
+    fn owned_retail_delivery_equipment_exit_and_save_resume_use_only_temporary_files() {
+        use u2_assets::map::WorldMap;
+        use u2_assets::save::off;
+        use u2_assets::shops::ShopKind;
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(root).unwrap();
+        let exe = owned.load_exe().unwrap();
+        let rules = exe.shop_rules().unwrap();
+        let dir = std::env::temp_dir().join(format!("u2-retail-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let world = MapId::parse("MAPX20").unwrap();
+        let town = MapId::parse("MAPX22").unwrap();
+        let raw = vec![8; 4096];
+        std::fs::write(dir.join(world.file_name()), &raw).unwrap();
+        std::fs::write(dir.join(world.mon_name()), vec![0; 256]).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let mut p = owned.load_player().unwrap();
+        p.set_map_id(world).unwrap();
+        p.set_pos(10, 10);
+        p.set_transport(u2_assets::rules::TransportKind::Foot);
+        p.set_food_hundredths(123456);
+        p.set_gold(9999);
+        p.set_hits(9999);
+        p.set_weapon(0, 0);
+        p.set_armor(0, 0);
+        p.set_spell(6, 0);
+        p.set_byte(off::CHA, 0x99);
+        p.set_byte(off::INT, 0x99);
+        p.set_byte(off::STR, 0x99);
+        p.set_byte(off::AGI, 0x99);
+        let mut st = PlayState::new(p, WorldMap::parse_named(&raw, Some(world)).unwrap(), world);
+        st.map.set_cell(10, 10, 24);
+        assert_eq!(st.enter(), TurnResult::NeedPlace { dest: town });
+        st.arrive(town, WorldMap::parse_named(&raw, Some(town)).unwrap(), MapMonsters::empty(), None);
+        let mut paid = 0;
+        for (kind, choice) in [(ShopKind::Weapons, b'1'), (ShopKind::Armour, b'1'), (ShopKind::Wizard, b'4'), (ShopKind::Food, b'0'), (ShopKind::Transport, b'0')] {
+            st.player.set_byte(off::CLASS, 2);
+            let mut session = open_shop(&mut st, &exe, rules, kind).unwrap();
+            if session.quote.is_none() {
+                assert_eq!(session.input(&mut st.player, choice), None);
+            }
+            paid += session.quote.unwrap().cost;
+            let outcome = session.input(&mut st.player, b'Y').unwrap();
+            assert!(matches!(outcome, ShopOutcome::Bought(_)));
+            finish_shop(&mut st, &exe, outcome);
+        }
+        st.arrive(world, WorldMap::parse_named(&raw, Some(world)).unwrap(), MapMonsters::empty(), None);
+        for (kind, key) in [(EquipmentKind::Weapon, b'1'), (EquipmentKind::Armor, b'1'), (EquipmentKind::Spell, b'7')] {
+            assert!(complete_equipment(&mut st, &exe, kind, key));
+        }
+        save_game(&g, &mut st);
+        assert!(st.message.starts_with("Saved"));
+        let saved = g.load_player().unwrap();
+        assert_eq!(saved.gold(), 9999 - paid);
+        assert_eq!(saved.food_hundredths(), 133456);
+        assert_eq!((saved.weapon(0), saved.armor(0), saved.spell(6)), (1, 1, 5));
+        assert_eq!((saved.ready_weapon(), saved.ready_armor(), saved.ready_spell()), (1, 1, 7));
+        assert_eq!(saved.transport().unwrap(), u2_assets::rules::TransportKind::Horse);
+        assert_eq!(saved.class(), Some(u2_assets::save::Class::Wizard));
+        assert_eq!(std::fs::read(dir.join(world.file_name())).unwrap(), raw);
+        assert_eq!(std::fs::read(dir.join(world.mon_name())).unwrap(), vec![0; 256]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

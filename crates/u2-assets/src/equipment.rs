@@ -145,7 +145,7 @@ mod tests {
     }
     #[test]
     fn spells_need_no_ownership_class_or_attributes_and_are_not_cast() {
-        for class in 1..=4 {
+        for class in 0..4 {
             for digit in b'0'..=b'9' {
                 let mut p = player();
                 p.set_byte(off::CLASS, class);
