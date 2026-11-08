@@ -424,3 +424,22 @@ fn runtime_spawn_parameters_are_read_from_the_owned_executable() {
         assert!(!matches!(Terrain::from_tile_id(r.cell / 4), Terrain::Other(_)));
     }
 }
+
+#[test]
+fn equipment_prompts_use_the_owned_executable_names_for_every_choice() {
+    use u2_assets::equipment::EquipmentKind;
+    let Some(root) = std::env::var_os("U2_GAME_DIR") else {
+        return;
+    };
+    let g = u2_assets::gamedir::GameDir::new(root).unwrap();
+    let exe = g.load_exe().unwrap();
+    for kind in [EquipmentKind::Weapon, EquipmentKind::Armor, EquipmentKind::Spell] {
+        let prompt = kind.prompt(&exe);
+        let max = if kind == EquipmentKind::Armor { 6 } else { 9 };
+        for index in 0..=max {
+            let name = kind.name(&exe, index);
+            assert!(!name.is_empty());
+            assert!(prompt.contains(&format!("{index}={name}")));
+        }
+    }
+}

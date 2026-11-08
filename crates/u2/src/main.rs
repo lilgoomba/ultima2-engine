@@ -8,6 +8,8 @@ use sdl2::pixels::PixelFormatEnum;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
+use u2_assets::equipment::{EquipmentKind, Selection};
+use u2_assets::exe::Exe;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
 use u2_assets::map::{AnyMap, MapId, MapKind};
 use u2_assets::overworld::{PlayState, TurnResult};
@@ -40,7 +42,8 @@ enters villages/towns/castles, talks (T), shops, boards transports (B/X),
 fights on overhead maps (A then direction), and crawls dungeons/towers (K/D, G).
 Q writes PLAYER.U2 (outdoors only). Resume uses the saved world and craft.
 Overhead combat is trace-verified; talk, shops and dungeons retain stand-ins.
-Dungeon combat, cannons, spells, ready/wear controls and Minax are missing;
+R readies a weapon, W wears armour, M readies a spell; then choose a digit.
+Dungeon combat, cannons, spellcasting and Minax are missing;
 see SPEC. Earth time doors support era travel; space, creation and the endgame
 are not implemented. Step into a door; P waits without food cost.
 --preview opens the scrollable map viewer. For a demo without game files:
@@ -58,7 +61,8 @@ OPTIONS:
     --screenshot <file>   Render one frame to a PNG and exit
     -h, --help            Show this help
 
-KEYS (play): arrows or N/S/W and keypad move (E is Enter, not East).
+KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
+R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignored).
     Space waits (0.10 food), P passes (no food overhead), E enter/leave,
     B board, X X-it, T transact, A attack,
     K climb, D descend, G get, Q save (outdoors), Esc quits.
@@ -367,6 +371,37 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
     st.finish_turn();
 }
 
+/// The modal selector gets first refusal on keys, before movement/quit/shop
+/// dispatch. Escape is ignored here, as in the original numeric input loop.
+fn equipment_digit(key: Keycode) -> Option<u8> {
+    match key {
+        Keycode::Num0 | Keycode::Kp0 => Some(b'0'),
+        Keycode::Num1 | Keycode::Kp1 => Some(b'1'),
+        Keycode::Num2 | Keycode::Kp2 => Some(b'2'),
+        Keycode::Num3 | Keycode::Kp3 => Some(b'3'),
+        Keycode::Num4 | Keycode::Kp4 => Some(b'4'),
+        Keycode::Num5 | Keycode::Kp5 => Some(b'5'),
+        Keycode::Num6 | Keycode::Kp6 => Some(b'6'),
+        Keycode::Num7 | Keycode::Kp7 => Some(b'7'),
+        Keycode::Num8 | Keycode::Kp8 => Some(b'8'),
+        Keycode::Num9 | Keycode::Kp9 => Some(b'9'),
+        _ => None,
+    }
+}
+fn complete_equipment(st: &mut PlayState, exe: &Exe, kind: EquipmentKind, key: u8) -> bool {
+    let Some(selection) = st.select_equipment(kind, key) else {
+        return false;
+    };
+    let (index, result) = match selection {
+        Selection::Equipped(i) => (i, "Ready."),
+        Selection::NotOwned(i) => (i, "Not owned!"),
+        Selection::AttributeTooLow(i) => (i, if kind == EquipmentKind::Weapon { "Not agile enough to wield!" } else { "Not strong enough to wear!" }),
+    };
+    st.message = format!("{}: {} -- {result}", kind.label(), kind.name(exe, index));
+    st.finish_turn();
+    true
+}
+
 fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String> {
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
@@ -401,6 +436,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
     let mut events = sdl.event_pump()?;
     let mut shop: Option<ShopKind> = None;
+    let mut equipment: Option<EquipmentKind> = None;
 
     loop {
         let (fb_left, fb_top, fb) = if let Some(d) = st.dungeon.as_ref() {
@@ -476,14 +512,24 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
         }
         for ev in events.poll_iter() {
             match ev {
-                Event::Quit { .. } | Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
-                    if shop.take().is_some() {
-                        st.message.clear();
-                    } else {
-                        return Ok(());
-                    }
-                }
+                Event::Quit { .. } => return Ok(()),
                 Event::KeyDown { keycode: Some(k), .. } => {
+                    if let Some(kind) = equipment {
+                        if let Some(key) = equipment_digit(k) {
+                            if complete_equipment(&mut st, &exe, kind, key) {
+                                equipment = None;
+                            }
+                        }
+                        continue;
+                    }
+                    if k == Keycode::Escape {
+                        if shop.take().is_some() {
+                            st.message.clear();
+                        } else {
+                            return Ok(());
+                        }
+                        continue;
+                    }
                     if let Some(kind) = shop {
                         let choice = match k {
                             Keycode::Num1 | Keycode::Kp1 => Some(1),
@@ -518,7 +564,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         Keycode::Down | Keycode::Num2 | Keycode::Kp2 => Some((0, 1)),
                         Keycode::N => Some((0, -1)),
                         Keycode::S => Some((0, 1)),
-                        Keycode::W => Some((-1, 0)),
+                        Keycode::W if pending => Some((-1, 0)),
                         Keycode::E if pending => Some((1, 0)),
                         _ => None,
                     };
@@ -531,6 +577,18 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                     }
                     st.movement_phase = false;
                     match k {
+                        Keycode::R | Keycode::W | Keycode::M => {
+                            if st.alive() {
+                                let kind = match k {
+                                    Keycode::R => EquipmentKind::Weapon,
+                                    Keycode::W => EquipmentKind::Armor,
+                                    _ => EquipmentKind::Spell,
+                                };
+                                st.pending = None;
+                                st.message = kind.prompt(&exe);
+                                equipment = Some(kind);
+                            }
+                        }
                         Keycode::P => {
                             {
                                 let r = st.pass();
@@ -717,7 +775,11 @@ mod tests {
         p.set_food_hundredths(123456);
         p.set_byte(off::PLANET_STATE, 0);
         p.set_byte(off::DOOR_INDEX, 0);
-        p.set_byte(off::DOOR_COUNTDOWN, 5);
+        p.set_byte(off::DOOR_COUNTDOWN, 8);
+        p.set_byte(off::STR, 0x99);
+        p.set_byte(off::AGI, 0x99);
+        p.set_weapon(8, 1);
+        p.set_armor(5, 1);
         let (x, y) = table.position(id, 0).unwrap();
         let underlying = map.cell(x as usize, y as usize);
         p.set_byte(off::DOOR_TERRAIN, underlying);
@@ -728,6 +790,13 @@ mod tests {
         st.monsters = g.load_play_monsters(id).unwrap();
         st.monsters.set_slot(31, MonsterSlot { x: 1, y: 1, hits: 7, cell: 20, terrain: 8 });
         st.enable_time_doors(table.clone()).unwrap();
+        let exe = owned.map(|g| g.load_exe().unwrap()).unwrap_or_else(|| Exe::unchecked(vec![]));
+        for kind in [EquipmentKind::Weapon, EquipmentKind::Armor, EquipmentKind::Spell] {
+            let key = if kind == EquipmentKind::Armor { b'6' } else { b'9' };
+            assert!(complete_equipment(&mut st, &exe, kind, key));
+        }
+        assert_eq!(st.player.food_hundredths(), 123456);
+        assert_eq!(st.player.byte(off::DOOR_COUNTDOWN), 5);
         let (dest, landing) = table.destination(id, 0).unwrap();
         let r = st.try_move(1, 0);
         assert_eq!(r, TurnResult::NeedEra { dest, landing });
@@ -747,6 +816,7 @@ mod tests {
         resumed.monsters = g.load_play_monsters(dest).unwrap();
         resumed.enable_time_doors(table.clone()).unwrap();
         assert_eq!(resumed.transport, TransportKind::Horse);
+        assert_eq!((resumed.player.ready_weapon(), resumed.player.ready_armor(), resumed.player.ready_spell()), (9, 6, 9));
         for remaining in (1..=3).rev() {
             let r = resumed.pass();
             apply_result(&g, &mut resumed, r);
@@ -889,7 +959,8 @@ mod tests {
         p.set_experience(9999);
         p.set_byte(off::STR, 0x99);
         p.set_byte(off::AGI, 0x99);
-        p.set_ready_weapon(9);
+        p.set_weapon(8, 1);
+        assert_eq!(u2_assets::equipment::select(&mut p, EquipmentKind::Weapon, b'9'), Some(Selection::Equipped(9)));
         let mut st = PlayState::new(p, WorldMap::parse_named(&master, Some(id)).unwrap(), id);
         st.combat_rules = Some(rules);
         st.combat_rng = CombatRng::seeded(0);
@@ -921,5 +992,87 @@ mod tests {
         assert_eq!(st.message, "Cannot save after death.");
         assert_eq!(g.load_player().unwrap(), saved);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn equipment_keys_are_modal_digits_not_directions_or_escape() {
+        let row = [Keycode::Num0, Keycode::Num1, Keycode::Num2, Keycode::Num3, Keycode::Num4, Keycode::Num5, Keycode::Num6, Keycode::Num7, Keycode::Num8, Keycode::Num9];
+        let pad = [Keycode::Kp0, Keycode::Kp1, Keycode::Kp2, Keycode::Kp3, Keycode::Kp4, Keycode::Kp5, Keycode::Kp6, Keycode::Kp7, Keycode::Kp8, Keycode::Kp9];
+        for (i, (a, b)) in row.into_iter().zip(pad).enumerate() {
+            assert_eq!(equipment_digit(a), Some(b'0' + i as u8));
+            assert_eq!(equipment_digit(b), Some(b'0' + i as u8));
+        }
+        for key in [Keycode::Escape, Keycode::Left, Keycode::Right, Keycode::Q, Keycode::R, Keycode::W, Keycode::M, Keycode::Backspace] {
+            assert_eq!(equipment_digit(key), None);
+        }
+    }
+    #[test]
+    fn equipment_ignored_keys_free_but_every_completed_result_advances_ai_once_without_food() {
+        use u2_assets::battle::{CombatRng, OverheadRules, SpawnRule};
+        use u2_assets::map::WorldMap;
+        use u2_assets::monsters::MonsterSlot;
+        use u2_assets::save::off;
+        let id = MapId::parse("MAPX20").unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_pos(10, 10);
+        p.set_hits(9999);
+        p.set_food_hundredths(123456);
+        p.set_byte(off::STR, 0x99);
+        p.set_byte(off::AGI, 0x99);
+        p.set_weapon(8, 1);
+        let mut st = PlayState::new(p, WorldMap::parse_named(&vec![112; 4096], Some(id)).unwrap(), id);
+        st.combat_rules = Some(OverheadRules { spawns: [SpawnRule { terrain: 0, cell: 48, hits: 16 }; 9] });
+        st.combat_rng = CombatRng::seeded(0);
+        st.monsters.set_slot(31, MonsterSlot { x: 15, y: 10, hits: 16, cell: 48, terrain: 112 });
+        st.map.set_cell(15, 10, 48);
+        let exe = Exe::unchecked(vec![]);
+        let before = st.player.clone();
+        let rng = st.combat_rng.state;
+        for key in [27, b'Q', b'W', b'/'] {
+            assert!(!complete_equipment(&mut st, &exe, EquipmentKind::Weapon, key));
+        }
+        assert_eq!(st.player, before);
+        assert_eq!(st.turns, 0);
+        assert_eq!(st.combat_rng.state, rng);
+        for (key, expected_x) in [(b'9', 14), (b'8', 13), (b'0', 12)] {
+            if key == b'0' {
+                st.player.set_byte(off::AGI, 0);
+            }
+            st.movement_phase = true;
+            assert!(complete_equipment(&mut st, &exe, EquipmentKind::Weapon, key));
+            assert_eq!(st.monsters.slot(31).x, expected_x);
+            assert_eq!(st.player.food_hundredths(), 123456);
+            assert!(!st.movement_phase);
+            assert_eq!(st.player.ready_weapon(), 9);
+        }
+        assert_eq!(st.turns, 3);
+        assert!(st.message.contains("Not agile"));
+    }
+    #[test]
+    fn wear_selection_is_applied_before_same_turn_retaliation() {
+        use u2_assets::battle::{CombatRng, OverheadRules, SpawnRule};
+        use u2_assets::map::WorldMap;
+        use u2_assets::monsters::MonsterSlot;
+        use u2_assets::save::off;
+        for seed in 0..=255 {
+            let id = MapId::parse("MAPX20").unwrap();
+            let mut p = PlayerRecord::empty();
+            p.set_pos(10, 10);
+            p.set_hits(9999);
+            p.set_byte(off::STR, 0x99);
+            p.set_armor(5, 1);
+            let mut st = PlayState::new(p, WorldMap::parse_named(&vec![112; 4096], Some(id)).unwrap(), id);
+            st.combat_rules = Some(OverheadRules { spawns: [SpawnRule { terrain: 0, cell: 48, hits: 16 }; 9] });
+            st.combat_rng = CombatRng::seeded(seed);
+            st.monsters.set_slot(31, MonsterSlot { x: 11, y: 10, hits: 16, cell: 48, terrain: 112 });
+            st.map.set_cell(11, 10, 48);
+            let mut control = st.clone();
+            control.player.set_ready_armor(6);
+            control.finish_turn();
+            assert!(complete_equipment(&mut st, &Exe::unchecked(vec![]), EquipmentKind::Armor, b'6'));
+            assert_eq!(st.player.hits(), control.player.hits());
+            assert_eq!(st.combat_rng.state, control.combat_rng.state);
+            assert_eq!(st.monsters, control.monsters);
+            assert_eq!(st.map, control.map);
+        }
     }
 }

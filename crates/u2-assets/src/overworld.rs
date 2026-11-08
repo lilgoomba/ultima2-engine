@@ -228,6 +228,19 @@ impl PlayState {
         }
     }
 
+    /// Resolve one modal numeric equipment choice. Ignored input costs no turn;
+    /// the binary invokes finish_turn once after displaying a completed result.
+    pub fn select_equipment(&mut self, kind: crate::equipment::EquipmentKind, key: u8) -> Option<crate::equipment::Selection> {
+        if !self.alive() {
+            return None;
+        }
+        let selection = crate::equipment::select(&mut self.player, kind, key)?;
+        self.pending = None;
+        self.movement_phase = false;
+        self.consume_food(0);
+        Some(selection)
+    }
+
     /// P is a command that passes without food cost on an overhead map.
     pub fn pass(&mut self) -> TurnResult {
         if !self.alive() {

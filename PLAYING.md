@@ -16,8 +16,8 @@ Overhead combat now uses independently verified attack, armor, damage,
 reward and monster-turn rules, including behavior, status attacks and spawns
 read from your EXE. A then a direction attacks; walking into an enemy does
 not attack it. Enemies act on completed commands, including P, not just after
-you attack. Equipment comes from your existing save: ready/wear controls
-are not implemented. Combat results, inventory and monsters survive Q/resume;
+you attack. R readies a weapon, W wears armour, M readies a spell; then press one digit.
+Names are loaded from your EXE and selections persist across saves. Combat results, inventory and monsters survive Q/resume;
 transient random state and status counters do not (as in the original).
 
 The older settlement, conversation, transport, shop and top-down dungeon
@@ -88,7 +88,7 @@ never overwritten.
 With a named character in `PLAYER` or `PLAYER.U2/PLAYER`, the engine
 starts outdoor play on the saved map. Missing maps and unsupported interior
 records produce an error, not a fallback to Earth. `--map MAPX10` explicitly
-overrides the saved map for testing. Arrow keys, N/S/W and the keypad walk (E is Enter,
+overrides the saved map for testing. Arrow keys, N/S and the keypad walk (E is Enter,
 not East); Space waits (0.10 food), P passes without food on overhead maps; Esc quits. The window title shows
 hits, food, gold and position.
 
@@ -103,12 +103,15 @@ From a source checkout you can also run a demo that needs no game files
 
 | Key | What it does |
 |---|---|
-| Arrow keys, N/S/W, keypad | Walk one cell (play). E is Enter, not East. |
+| Arrow keys, N/S, keypad | Walk one cell (play). E is Enter, not East. |
 | Space / P | Wait (0.10 food) / pass (no food on overhead maps) |
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
 | B / X | Board / X-it a horse, ship, plane or rocket |
 | T | Transact (talk or shop). In a shop, keys 1–9 buy |
 | A then a direction | Attack |
+| R then 0–9 | Ready weapon (0 = hands) |
+| W then 0–9 | Wear armour (0 or 7–9 = skin); W no longer moves west |
+| M then 0–9 | Ready a spell, without casting it |
 | K / D | Climb / descend a dungeon or tower ladder |
 | G | Get a dungeon chest |
 | Q | Save to `PLAYER.U2/` (outdoors only) |
@@ -117,10 +120,25 @@ From a source checkout you can also run a demo that needs no game files
 | `--preview`: `[` / `]` | Previous / next map |
 | `--preview`: Home | Recentre |
 
+### Equipment selection
+
+Use R/W/M, then a digit from the number row or numeric keypad. Other keys,
+including Escape, are ignored at these prompts; the original has no cancel
+key. **0 selects hands/skin/no spell; it does not keep the old equipment.**
+Armour digits 7–9 also select skin. A successful or rejected digit takes one
+turn: enemies act and the Earth door clock advances, but no food is charged.
+Waiting at a prompt does not advance a turn.
+
+Weapons/armour must be owned (except hands/skin), and agility/strength must
+pass the original strict raw-byte threshold. A failure leaves the previous
+choice equipped. Inventory is not consumed. Magic-ready checks neither
+ownership nor class; it prepares a spell but does not cast one. Menus and
+results use the existing window-title interface, not the original text panel.
+
 ## 5. What is not here yet
 
 Space travel, character creation and the Minax endgame are missing. Dungeon
-combat, ship cannons, spellcasting and ready/wear controls are not implemented.
+combat, ship cannons and spellcasting are not implemented.
 Shops, conversations and boarding retain provisional mechanics; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
 crawler. The original death menu is absent; death blocks saving. Sleep phases

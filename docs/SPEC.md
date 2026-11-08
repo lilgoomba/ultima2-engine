@@ -566,7 +566,7 @@ introduced in the preceding milestone. Passing synthetic tests of a guessed
 rule does not verify it against the original. Current stand-ins include:
 
 * Overhead combat has been independently traced and replaced as described
-  in §15. Dungeon combat, ship cannons, spellcasting, ready/wear UI and Minax
+  in §15. Dungeon combat, ship cannons, spellcasting and Minax
   progression are not implemented. The new overhead rules do not validate
   the old top-down dungeon stand-ins or complete the game.
 * Conversations: NPC slot modulo dialogue count is a heuristic, not a
@@ -576,7 +576,8 @@ rule does not verify it against the original. Current stand-ins include:
 * Shops: nearest letter-word dispatch and stock/prices remain provisional
   (§11). Class restrictions are incomplete. King healing is fixed at 50
   gold / 150 hits without verified original gain rules. Pub/oracle/hotel,
-  offering, stealing, ready/wear controls and quest transactions are missing.
+  offering, stealing and quest transactions are missing; equipment commands are
+  now independently verified in §16.
 * Transports: adjacency auto-selection, boarding without item checks,
   unlimited plane flight, dismount placement and craft map removal are
   incomplete. Boarding can leave a duplicate craft on the map. Serialized
@@ -780,6 +781,84 @@ routines are not reproduced cycle-for-cycle; identical random outcomes
 across reloads or emulator sessions are not promised. The state is not put
 into unknown PLAYER bytes because the original does not save it there.
 
+**Execution cross-check.** An external Unicorn harness executes the owned
+original target/attack and overhead-monster routines on synthetic starting
+states, bypassing only audio/video/text output. Fresh Rust results match
+1,009 executions: 500 directed attacks, 500 monster turns, and all nine
+spawn-counter/table branches. Comparisons cover all 256 PLAYER bytes,
+4,096 MAP bytes, 256 MON bytes, six RNG bytes, four status bytes, and the
+death flag. No reference executable, disassembly, extracted parameters or
+comparison fixtures are committed. The optional `combat_reference` test
+reads the outside-repo comparison path from `U2_COMBAT_REFERENCE` alongside
+`U2_GAME_DIR`; ordinary synthetic tests need neither.
+
+**Boundaries.** This verifies the overhead rules above, not complete combat
+or a complete game. Minax's special path, dungeon combat, ship cannons,
+spellcasting remain missing. Equipment selection is now verified and integrated
+as described in §16. The original death menu,
+messages, sound and sleep presentation timing are not reproduced. DOS clock
+and input timing do not promise the same random sequence as a running DOS
+session; original transient random/status state is not serialized. Existing
+shop/TLK/transport/top-down dungeon stand-ins in §13 remain unverified.
+
+## 16. Ready, Wear and Magic-ready commands (2026-11-07)
+
+Independently studied the owned Upgrade command dispatch (0x0BF4–0x0C33),
+numeric selector (0x2228–0x2251), Ready weapon (0x4050–0x4122), Wear armour
+(0x45F3–0x46D1), and Magic-ready (0x3D92–0x3DCB). These are three direct
+commands: **R** weapon, **W** armour, **M** spell, not a Ready submenu.
+W is not a west-movement alias; arrows/keypad supply west in this engine.
+Names continue to come from the user's EXE string lists, not copied tables.
+
+The selector accepts a single digit 0–9. Other keys, including Escape,
+letters, backspace and direction keys, are ignored while the prompt remains
+open. There is **no cancel key** in this original selector. Zero is a real
+selection (hands/skin/no spell), not cancellation. Armour digits 7–9 are
+normalized to zero. Input after the first accepted digit belongs to the
+next command. Waiting at the prompt, or typing ignored keys, does not enter
+the monster/door phase or spend food. The DOS host timing/input polling is
+not reproduced cycle-for-cycle.
+
+Weapon indices 1–9 require a nonzero corresponding weapon count; zero is
+exempt from ownership. Then **8 × index must be strictly less than the raw
+packed-decimal agility byte** (not the decoded decimal attribute). Equality
+fails. Skin/armour uses the same strict comparison against raw strength,
+with owned armour counts for indices 1–6. Even zero needs a positive raw
+attribute. On any rejection, the old selection is unchanged. Counts, gold,
+food, XP and other inventory are neither spent nor moved by equipping.
+
+Magic-ready simply writes the digit to PLAYER's ready-spell byte: there is
+**no ownership, class, intelligence or wisdom check**. This is preparation,
+not spellcasting, and consumes no spell. Casting checks/effects remain
+outside this milestone.
+
+A completed digit selection, successful or not, takes one command turn.
+There is no direct food charge. The weapon-not-owned path goes through an
+extra display/delay call before joining the same monster phase; this does
+not make the command free. Equipment is changed before retaliation. The
+normal overhead monster phase, Earth door clock and status decrement apply
+once, and horse movement phase is reset. Dungeon commands reach the original
+dungeon phase, but that engine subsystem remains a documented stand-in;
+this milestone does not claim original dungeon simulation or timing.
+
+Stored choices remain PLAYER 0x2B/0x2C/0x2D and use existing save/resume.
+The already verified combat code reads weapon and armour choices directly.
+
+**Reference validation.** Executed 4,101 original routine cases outside the
+repository, covering all 100 valid packed-decimal agility/strength values,
+all ten digits, owned/unowned equipment, all four character classes for
+spell-ready, ignored keys/Escape, zero selection and first-digit completion.
+The fresh implementation matches all PLAYER bytes, completion and consumed
+input count. Audio/text display calls are bypassed; arithmetic, branching,
+selection loop and stores execute in the original. An optional test reads
+`U2_EQUIPMENT_REFERENCE`; no fixtures or original bytes are committed.
+Synthetic tests additionally check non-digit bytes, raw thresholds, phase
+ordering, unchanged food, and armour already applied during retaliation.
+Both synthetic and owned-file era/save round trips now select equipment
+through the new commands and verify it survives era travel and reload.
+The UI uses the existing window caption rather than the original text panel;
+original delays and keyboard scan-code timing are not reproduced.
+
 ## Sources
 
 * **[S1]** ModdingWiki, "Ultima II Map Format" (TheAlmightyGuru),
@@ -805,23 +884,3 @@ into unknown PLAYER bytes because the original does not save it there.
 * **[S10]** Gamer Corner Guides, "Game Systems – Ultima II" (decimal
   attributes and fractional food consumption),
   <https://guides.gamercorner.net/ultimaii/game-systems/>
-
-**Execution cross-check.** An external Unicorn harness executes the owned
-original target/attack and overhead-monster routines on synthetic starting
-states, bypassing only audio/video/text output. Fresh Rust results match
-1,009 executions: 500 directed attacks, 500 monster turns, and all nine
-spawn-counter/table branches. Comparisons cover all 256 PLAYER bytes,
-4,096 MAP bytes, 256 MON bytes, six RNG bytes, four status bytes, and the
-death flag. No reference executable, disassembly, extracted parameters or
-comparison fixtures are committed. The optional `combat_reference` test
-reads the outside-repo comparison path from `U2_COMBAT_REFERENCE` alongside
-`U2_GAME_DIR`; ordinary synthetic tests need neither.
-
-**Boundaries.** This verifies the overhead rules above, not complete combat
-or a complete game. Minax's special path, dungeon combat, ship cannons,
-spellcasting and ready/wear commands remain missing. Saved equipment affects
-combat, but cannot yet be changed through the UI. The original death menu,
-messages, sound and sleep presentation timing are not reproduced. DOS clock
-and input timing do not promise the same random sequence as a running DOS
-session; original transient random/status state is not serialized. Existing
-shop/TLK/transport/top-down dungeon stand-ins in §13 remain unverified.

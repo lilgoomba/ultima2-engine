@@ -20,7 +20,7 @@ with SDL2, from a written specification. Linux first.
   * a small software renderer
 * `u2view`: a scrollable map viewer, either for your own game files
   or for a fully synthetic `--demo` world.
-* `u2`: plays outdoor and town maps of your save (arrows or N/S/W, E to
+* `u2`: plays outdoor and town maps of your save (arrows or N/S, E to
   enter, Space/P to pass, T to talk or shop, B/X to board, A to attack,
   Q to save outdoors into `PLAYER.U2/`). Resume now uses the recorded world,
   transport and packed-decimal resources. Foot steps cost 0.19 food,
@@ -31,7 +31,8 @@ with SDL2, from a written specification. Linux first.
   status attacks and runtime EXE spawns are now independently trace-verified.
   Enemies act even when you pass. Shops, transports, talk and top-down dungeons
   still include unverified stand-ins; see SPEC §§13–15. Dungeon combat, ship
-  cannons, spellcasting, ready/wear controls and Minax remain missing. This is not a
+  cannons, spellcasting and Minax remain missing. R/W/M now select a weapon,
+  armour or spell by digit, with verified ownership/attribute rules and saves. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,

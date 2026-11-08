@@ -7,6 +7,7 @@
 //! tests use synthetic data built from the spec.
 
 pub mod demo;
+pub mod equipment;
 pub mod error;
 pub mod exe;
 pub mod gamedir;
