@@ -51,3 +51,7 @@ pub mod transport;
 
 /// Verified overhead combat; distinct from preserved local drafts.
 pub mod battle;
+
+pub mod flight;
+
+pub mod doors;

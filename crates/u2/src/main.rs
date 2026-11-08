@@ -318,6 +318,10 @@ fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
 }
 
 fn save_game(g: &GameDir, st: &mut PlayState) {
+    if st.flight.is_some() {
+        st.message = "Land before saving; flight state is transient, not a PLAYER byte.".into();
+        return;
+    }
     if !st.outdoors() {
         st.message = "Only outdoors!".into();
         return;
@@ -369,10 +373,10 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
             }
         }
         TurnResult::MissingTransportItem { index } => match g.load_exe() {
-            Ok(exe) => st.message = format!("Cannot board: {} required (not consumed).", exe.item_name(index)),
+            Ok(exe) => st.message = format!("{} required (not consumed).", exe.item_name(index)),
             Err(error) => st.message = format!("Missing item {index}; EXE name unavailable: {error}"),
         },
-        TurnResult::NeedDirection | TurnResult::Shop { .. } | TurnResult::Service { .. } => return,
+        TurnResult::NeedDirection | TurnResult::Shop { .. } | TurnResult::Service { .. } | TurnResult::FlightStarted | TurnResult::FlightContinuing | TurnResult::Unsupported => return,
         _ => {}
     }
     st.finish_turn();
@@ -465,6 +469,22 @@ fn shop_key(key: Keycode) -> u8 {
     equipment_digit(key).unwrap_or(if key == Keycode::Y { b'Y' } else { 0 })
 }
 
+/// Flight is modal; only headings and L affect it. All other keys become the
+/// original ignored-key poll, which still moves along the previous heading.
+fn flight_input(k: Keycode) -> u2_assets::flight::FlightInput {
+    use u2_assets::flight::{FlightInput, Heading};
+    if k == Keycode::L {
+        return FlightInput::Land;
+    }
+    match direction_key(k, false) {
+        Some((0, -1)) => FlightInput::Heading(Heading::North),
+        Some((0, 1)) => FlightInput::Heading(Heading::South),
+        Some((1, 0)) => FlightInput::Heading(Heading::East),
+        Some((-1, 0)) => FlightInput::Heading(Heading::West),
+        _ => FlightInput::Continue,
+    }
+}
+
 fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String> {
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
@@ -504,6 +524,11 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
 
+    let mut flight_keys = std::collections::VecDeque::new();
+    let mut next_flight_poll = std::time::Instant::now();
+    // Portable presentation/scheduling policy only, not an original rule or
+    // original calibrated CPU-delay duration. No game clock ticks in flight.
+    let flight_period = Duration::from_millis(100);
     loop {
         let (fb_left, fb_top, fb) = if let Some(d) = st.dungeon.as_ref() {
             let full = render_dungeon_level(d, st.dungeon_level as usize, tw, th);
@@ -569,7 +594,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
         );
         canvas.window_mut().set_title(&status).map_err(|e| e.to_string())?;
 
-        if st.alive() && st.combat_status.sleep != 0 {
+        if st.flight.is_none() && st.alive() && st.combat_status.sleep != 0 {
             st.pending = None;
             st.movement_phase = false;
             st.message = "Asleep".into();
@@ -580,6 +605,11 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
             match ev {
                 Event::Quit { .. } => return Ok(()),
                 Event::KeyDown { keycode: Some(k), .. } => {
+                    if st.flight.is_some() {
+                        flight_keys.push_back(flight_input(k));
+                        continue;
+                    }
+
                     if let Some(kind) = equipment {
                         if let Some(key) = equipment_digit(k) {
                             if complete_equipment(&mut st, &exe, kind, key) {
@@ -606,7 +636,9 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         }
                         continue;
                     }
-                    if matches!(st.pending, Some(u2_assets::overworld::PendingCmd::Transact | u2_assets::overworld::PendingCmd::Offer)) && direction_key(k, true).is_none() {
+                    if matches!(st.pending, Some(u2_assets::overworld::PendingCmd::Transact | u2_assets::overworld::PendingCmd::Offer | u2_assets::overworld::PendingCmd::Unlock))
+                        && direction_key(k, true).is_none()
+                    {
                         continue;
                     }
                     if k == Keycode::Escape {
@@ -659,6 +691,18 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                             let r = st.enter();
                             apply_result(g, &mut st, r);
                         }
+                        Keycode::U => {
+                            let r = st.start_unlock();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::L => {
+                            let r = st.launch();
+                            if r == TurnResult::FlightStarted {
+                                flight_keys.clear();
+                                next_flight_poll = std::time::Instant::now() + flight_period;
+                            }
+                            apply_result(g, &mut st, r);
+                        }
                         Keycode::B => {
                             let r = st.board();
                             apply_result(g, &mut st, r);
@@ -701,6 +745,15 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                     }
                 }
                 _ => {}
+            }
+        }
+        if st.flight.is_some() && std::time::Instant::now() >= next_flight_poll {
+            let input = flight_keys.pop_front().unwrap_or(u2_assets::flight::FlightInput::Continue);
+            let r = st.flight_poll(input);
+            apply_result(g, &mut st, r);
+            next_flight_poll = std::time::Instant::now() + flight_period;
+            if st.flight.is_none() {
+                flight_keys.clear();
             }
         }
         std::thread::sleep(Duration::from_millis(16));
@@ -1463,6 +1516,235 @@ mod tests {
             assert_eq!(st.player.food_hundredths(), 123456);
             assert_eq!((st.player.x(), st.player.y()), (10, 10));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn plane_modal_polls_freeze_ai_rng_status_and_food_until_one_landing_phase() {
+        use u2_assets::{
+            battle::{CombatRng, OverheadRules, SpawnRule},
+            flight::{FlightInput, Heading},
+            map::WorldMap,
+            monsters::MonsterSlot,
+            rules::TransportKind,
+        };
+        let id = MapId::parse("MAPX22").unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_map_id(id).unwrap();
+        p.set_pos(10, 10);
+        p.set_hits(9999);
+        p.set_food_hundredths(123456);
+        p.set_transport(TransportKind::Plane);
+        p.set_item(11, 1);
+        let mut st = PlayState::new(p, WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap(), id);
+        st.monsters.set_slot(31, MonsterSlot { x: 15, y: 10, hits: 16, cell: 48, terrain: 8 });
+        st.monsters.set_behavior(31, 1);
+        st.map.set_cell(15, 10, 48);
+        st.combat_rules = Some(OverheadRules { spawns: [SpawnRule { terrain: 0, cell: 48, hits: 16 }; 9] });
+        st.combat_rng = CombatRng::seeded(0);
+        st.combat_status.legs = 4;
+        let g = GameDir::new(std::env::temp_dir()).unwrap();
+        let r = st.launch();
+        assert_eq!(r, TurnResult::FlightStarted);
+        apply_result(&g, &mut st, r);
+        let rng = st.combat_rng.state;
+        let mon = st.monsters.clone();
+        for input in [FlightInput::Continue, flight_input(Keycode::Q), flight_input(Keycode::Escape), FlightInput::Heading(Heading::South)] {
+            let r = st.flight_poll(input);
+            assert_eq!(r, TurnResult::FlightContinuing);
+            apply_result(&g, &mut st, r);
+            assert_eq!(st.monsters, mon);
+            assert_eq!(st.combat_rng.state, rng);
+            assert_eq!(st.turns, 0);
+            assert_eq!(st.player.food_hundredths(), 123456);
+            assert_eq!(st.combat_status.legs, 4);
+        }
+        let r = st.flight_poll(FlightInput::Land);
+        assert_eq!(r, TurnResult::Passed);
+        apply_result(&g, &mut st, r);
+        assert!(st.flight.is_none());
+        assert_eq!(st.turns, 1);
+        assert_eq!(st.combat_status.legs, 3);
+        assert_eq!(st.monsters.slot(31).x, 14);
+        assert_eq!(st.player.food_hundredths(), 123456);
+        assert_eq!(st.transport, TransportKind::Plane);
+    }
+    #[test]
+    fn owned_plane_board_fly_land_save_resume_and_dismount_use_only_temporary_files() {
+        use u2_assets::{
+            flight::{FlightInput, Heading},
+            map::WorldMap,
+            rules::TransportKind,
+        };
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(root).unwrap();
+        let master = owned.read("PLAYER").unwrap();
+        let id = MapId::parse("MAPX40").unwrap();
+        let dir = std::env::temp_dir().join(format!("u2-flight-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(id.file_name()), vec![8; 4096]).unwrap();
+        std::fs::write(dir.join(id.mon_name()), vec![0; 256]).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let mut p = owned.load_player().unwrap();
+        p.set_map_id(id).unwrap();
+        p.set_pos(10, 10);
+        p.set_transport(TransportKind::Foot);
+        p.set_item(9, 1);
+        p.set_item(11, 1);
+        p.set_food_hundredths(123456);
+        let mut map = WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap();
+        map.set_cell(10, 10, 76);
+        map.set_cell(11, 10, 0);
+        let mut st = PlayState::new(p, map, id);
+        assert_eq!(st.board(), TurnResult::Boarded(TransportKind::Plane));
+        assert_eq!(st.launch(), TurnResult::FlightStarted);
+        assert_eq!(st.flight_poll(FlightInput::Heading(Heading::East)), TurnResult::FlightContinuing);
+        assert_eq!(st.flight_poll(FlightInput::Land), TurnResult::FlightContinuing);
+        assert_eq!((st.player.x(), st.player.y()), (12, 10));
+        save_game(&g, &mut st);
+        assert!(st.message.starts_with("Land before saving"));
+        assert!(!dir.join("PLAYER.U2").exists());
+        assert_eq!(st.flight_poll(FlightInput::Land), TurnResult::Passed);
+        save_game(&g, &mut st);
+        let p = g.load_player().unwrap();
+        assert_eq!(p.transport(), Some(TransportKind::Plane));
+        assert_eq!((p.x(), p.y()), (12, 10));
+        assert_eq!(p.food_hundredths(), 123456);
+        assert_eq!((p.item(9), p.item(11)), (1, 1));
+        let AnyMap::World(map) = g.load_play_map(id).unwrap() else { panic!("world") };
+        assert_eq!(map.cell(10, 10), 8);
+        let mut resumed = PlayState::new(p, map, id);
+        assert!(resumed.flight.is_none());
+        assert_eq!(resumed.exit_craft(), TurnResult::Dismounted);
+        assert_eq!(resumed.map.cell(12, 10), 76);
+        save_game(&g, &mut resumed);
+        assert_eq!(g.load_player().unwrap().transport(), Some(TransportKind::Foot));
+        assert_eq!(owned.read("PLAYER").unwrap(), master);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn owned_airport_plane_flight_exits_to_saved_planet_and_saves_grounded_craft() {
+        use u2_assets::{flight::FlightInput, rules::TransportKind};
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(root).unwrap();
+        let master = owned.read("PLAYER").unwrap();
+        let world = MapId::parse("MAPX40").unwrap();
+        let village = MapId::parse("MAPX41").unwrap();
+        let dir = std::env::temp_dir().join(format!("u2-airport-flight-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for id in [world, village] {
+            for name in [id.file_name(), id.mon_name()] {
+                std::fs::write(dir.join(&name), owned.read(&name).unwrap()).unwrap();
+            }
+        }
+        let g = GameDir::new(&dir).unwrap();
+        let mut p = owned.load_player().unwrap();
+        p.set_map_id(world).unwrap();
+        p.set_transport(TransportKind::Foot);
+        p.set_item(9, 1);
+        p.set_item(11, 1);
+        p.set_food_hundredths(123456);
+        let AnyMap::World(map) = g.load_play_map(world).unwrap() else { panic!("world") };
+        let pos = (0..4096).find(|i| map.cell(i % 64, i / 64) / 4 == 5).unwrap();
+        let home = ((pos % 64) as u8, (pos / 64) as u8);
+        p.set_pos(home.0, home.1);
+        let mut st = PlayState::new(p, map, world);
+        let r = st.enter();
+        assert_eq!(r, TurnResult::NeedPlace { dest: village });
+        apply_result(&g, &mut st, r);
+        assert_eq!(st.map_id, village);
+        // Staged prerequisites, but no interior position/map edits: walk the
+        // owned airport layout, defeat the blocking NPC and unlock its gate.
+        st.player.set_keys(1);
+        st.player.set_byte(u2_assets::save::off::STR, 0x99);
+        st.player.set_byte(u2_assets::save::off::AGI, 0x99);
+        st.player.set_ready_weapon(8);
+        let start = (st.player.x() as usize, st.player.y() as usize);
+        let mut queue = std::collections::VecDeque::from([start]);
+        let mut previous = std::collections::HashMap::from([(start, None)]);
+        let mut goal = None;
+        while let Some((x, y)) = queue.pop_front() {
+            if st.map.cell(x, y) == 76 {
+                goal = Some((x, y));
+                break;
+            }
+            for (dx, dy) in [(0i32, -1i32), (1, 0), (0, 1), (-1, 0)] {
+                let (a, b) = (x as i32 + dx, y as i32 + dy);
+                if !(1..63).contains(&a) || !(1..63).contains(&b) {
+                    continue;
+                }
+                let pos = (a as usize, b as usize);
+                let raw = st.map.cell(pos.0, pos.1);
+                let allowed = u2_assets::rules::can_step(st.map.terrain(pos.0, pos.1), TransportKind::Foot) || raw == 100 || raw == 160;
+                if allowed && !previous.contains_key(&pos) {
+                    previous.insert(pos, Some((x, y)));
+                    queue.push_back(pos);
+                }
+            }
+        }
+        let mut path = vec![];
+        let mut at = goal.expect("Airport approach requires its NPC/Unlock gate, not a fabricated opening");
+        while let Some(prev) = previous[&at] {
+            path.push(at);
+            at = prev;
+        }
+        path.reverse();
+        let before_walk = st.player.food_hundredths();
+        let step_count = path.len();
+        let mut opened = 0;
+        for (x, y) in path {
+            let (dx, dy) = (x as i32 - st.player.x() as i32, y as i32 - st.player.y() as i32);
+            if st.map.cell(x, y) == 100 {
+                for _ in 0..8 {
+                    assert_eq!(st.start_attack(), TurnResult::NeedDirection);
+                    let r = st.direction(dx, dy);
+                    assert!(matches!(r, TurnResult::Combat { .. }));
+                    apply_result(&g, &mut st, r);
+                    if st.map.cell(x, y) != 100 {
+                        break;
+                    }
+                }
+                assert_ne!(st.map.cell(x, y), 100);
+            }
+            if st.map.cell(x, y) == 160 {
+                assert_eq!(st.start_unlock(), TurnResult::NeedDirection);
+                let r = st.direction(dx, dy);
+                apply_result(&g, &mut st, r);
+                assert_eq!(st.message, "Door unlocked.");
+                opened += 1;
+            }
+            let r = st.try_move(dx, dy);
+            assert_eq!(r, TurnResult::Moved);
+            apply_result(&g, &mut st, r);
+        }
+        assert_eq!(opened, 1);
+        assert_eq!(st.player.keys(), 0);
+        assert_eq!(st.player.food_hundredths(), before_walk - step_count as u32 * 19);
+        let flight_food = st.player.food_hundredths();
+        assert_eq!(st.board(), TurnResult::Boarded(TransportKind::Plane));
+        assert_eq!(st.launch(), TurnResult::FlightStarted);
+        let mut exited = false;
+        for _ in 0..64 {
+            let r = st.flight_poll(FlightInput::Continue);
+            if r == (TurnResult::NeedPlace { dest: world }) {
+                apply_result(&g, &mut st, r);
+                exited = true;
+                break;
+            }
+            assert_eq!(r, TurnResult::FlightContinuing);
+        }
+        assert!(exited);
+        assert_eq!(st.map_id, world);
+        assert_eq!((st.player.x(), st.player.y()), home);
+        assert!(st.flight.is_none());
+        assert_eq!(st.transport, TransportKind::Plane);
+        assert_eq!(st.player.food_hundredths(), flight_food);
+        assert_eq!((st.player.item(9), st.player.item(11)), (1, 1));
+        save_game(&g, &mut st);
+        let resumed = g.load_player().unwrap();
+        assert_eq!(resumed.transport(), Some(TransportKind::Plane));
+        assert_eq!(resumed.map_id(), Some(world));
+        assert_eq!((resumed.x(), resumed.y()), home);
+        assert_eq!(owned.read("PLAYER").unwrap(), master);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

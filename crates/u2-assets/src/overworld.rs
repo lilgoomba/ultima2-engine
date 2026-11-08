@@ -22,6 +22,7 @@ pub enum TurnKind {
 pub enum PendingCmd {
     Attack,
     Transact,
+    Unlock,
     Offer,
 }
 
@@ -48,6 +49,9 @@ pub enum TurnResult {
     },
     Boarded(TransportKind),
     Dismounted,
+    FlightStarted,
+    FlightContinuing,
+    Unsupported,
     MissingTransportItem {
         index: usize,
     },
@@ -81,6 +85,7 @@ pub struct PlayState {
     pub monsters: MapMonsters,
     pub talk: Option<TalkFile>,
     pub transport: TransportKind,
+    pub flight: Option<crate::flight::PlaneFlight>,
     pub dungeon: Option<DungeonMap>,
     pub dungeon_level: u8,
     pub message: String,
@@ -115,6 +120,7 @@ impl PlayState {
             talk: None,
             transport: player.transport().unwrap_or(TransportKind::Foot),
             player,
+            flight: None,
             dungeon: None,
             dungeon_level: 0,
             message: String::new(),
@@ -141,7 +147,7 @@ impl PlayState {
     /// Caller invokes once after resolving a completed command, never for an
     /// intermediate prompt or failed world load. The binary owns this boundary.
     pub fn finish_turn(&mut self) {
-        if !self.alive() || self.in_dungeon() {
+        if !self.alive() || self.in_dungeon() || self.flight.is_some() {
             return;
         }
         if let Some(rules) = &self.combat_rules {
@@ -462,6 +468,91 @@ impl PlayState {
         self.message = format!("{}", dest);
     }
 
+    /// Original plane modal launch. Rocket space is deliberately not simulated
+    /// by ground movement or a guessed teleport/fuel transaction.
+    pub fn start_unlock(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        if self.in_dungeon() {
+            self.message = "Dungeon Unlock is not implemented.".into();
+            return TurnResult::Unsupported;
+        }
+        self.pending = Some(PendingCmd::Unlock);
+        self.movement_phase = false;
+        self.message = "Unlock direction?".into();
+        TurnResult::NeedDirection
+    }
+    fn unlock_direction(&mut self, dx: i32, dy: i32) -> TurnResult {
+        let result = crate::doors::unlock(&mut self.player, &mut self.map, dx, dy);
+        self.consume_food(0);
+        self.movement_phase = false;
+        self.message = match result {
+            crate::doors::Unlock::Opened => "Door unlocked.",
+            crate::doors::Unlock::NoDoor => "No door there! Unlock only works east/west.",
+            crate::doors::Unlock::NoKeys => "No keys that fit!",
+        }
+        .into();
+        TurnResult::Passed
+    }
+    pub fn launch(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        self.pending = None;
+        self.movement_phase = false;
+        if self.in_dungeon() {
+            self.message = "Plane flight in dungeons is unsupported.".into();
+            return TurnResult::Unsupported;
+        }
+        if self.transport == TransportKind::Rocket {
+            self.message = "Rocket launch/space navigation is not implemented; no fuel spent.".into();
+            return TurnResult::Unsupported;
+        }
+        match crate::flight::launch(&self.player, self.transport) {
+            crate::flight::Launch::Started(f) => {
+                self.flight = Some(f);
+                self.message = "Plane airborne: North; arrows change heading, L lands on grass. Host cadence100ms (not DOS timing).".into();
+                TurnResult::FlightStarted
+            }
+            crate::flight::Launch::MissingButton => {
+                self.consume_food(0);
+                TurnResult::MissingTransportItem { index: 11 }
+            }
+            crate::flight::Launch::NotPlane => {
+                self.consume_food(0);
+                self.message = "Launch what?".into();
+                TurnResult::Blocked
+            }
+        }
+    }
+    pub fn flight_poll(&mut self, input: crate::flight::FlightInput) -> TurnResult {
+        let interior = !self.outdoors();
+        let Some(f) = self.flight.as_mut() else { return TurnResult::Unsupported };
+        let poll = f.poll(&mut self.player, &self.map, interior, input);
+        match poll {
+            crate::flight::Poll::Landed => {
+                self.flight = None;
+                self.consume_food(0);
+                self.message = "Plane landed; still aboard. X deposits the plane.".into();
+                TurnResult::Passed
+            }
+            crate::flight::Poll::ExitInterior => {
+                self.flight = None;
+                self.consume_food(0);
+                TurnResult::NeedPlace { dest: self.map_id.planet() }
+            }
+            crate::flight::Poll::Flying { landing_rejected } => {
+                self.message = if landing_rejected {
+                    "Land rejected: exact grass required; flight continues.".into()
+                } else {
+                    format!("Plane airborne: {:?}; L lands on grass. Q/Escape do not save/quit this modal command.", self.flight.unwrap().heading)
+                };
+                TurnResult::FlightContinuing
+            }
+        }
+    }
+
     pub fn board(&mut self) -> TurnResult {
         if !self.alive() {
             return TurnResult::Dead;
@@ -472,7 +563,7 @@ impl PlayState {
         match transport::board(&mut self.player, &mut self.map, self.map_id, self.transport) {
             Boarding::Boarded(kind) => {
                 self.transport = kind;
-                self.message = format!("Boarded {kind:?} (ground craft; L launch is not implemented).");
+                self.message = format!("Boarded {kind:?} (ground craft; L launches planes, rocket space remains missing).");
                 TurnResult::Boarded(kind)
             }
             Boarding::MissingItem(index) => {
@@ -530,6 +621,7 @@ impl PlayState {
                 }
                 self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy)
             }
+            Some(PendingCmd::Unlock) => self.unlock_direction(dx, dy),
             Some(PendingCmd::Transact) => self.transact_direction(dx, dy),
             Some(PendingCmd::Offer) => {
                 if let Some(i) = shops::adjacent_npc(&self.player, &self.monsters, dx, dy) {

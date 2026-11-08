@@ -579,7 +579,7 @@ rule does not verify it against the original. Current stand-ins include:
 * Transports: former adjacency selection, missing item checks, craft duplication
   and unrestricted plane flight were removed. Ground B/X/gates/placement and
   movement are now verified (§19). Serialized type is correct; modal L flight,
-  fuel, launch and space travel remain unimplemented.
+  rocket fuel/launch and space travel remain unimplemented (§21).
 * Dungeon/tower display is a top-down diagnostic, not the original
   first-person game. Spawn location, ladder direction in towers, chests
   (fixed 20 gold), secrets, traps, spells, light and foes remain incomplete
@@ -1074,8 +1074,8 @@ rules of the owned Upgrade executable, not copied code or data tables.
   modal, continuously moving flight loop, accepting headings and L to land
   only on grass; ordinary B alone is a ground taxi. A rocket needs item15
   for launch, followed by a separate space/navigation/landing system.
-  These launch/space paths are NOT implemented by this bounded ground-craft
-  milestone. Existing unrestricted “plane flying” was a stand-in, not a rule.
+  These launch/space paths were NOT implemented by the ground-craft
+  milestone; §20 now implements plane polls, while rocket/space remain missing. Existing unrestricted “plane flying” was a stand-in, not a rule.
   Natural space/quest progression is still blocked; do not infer it from the
   correctly gated ability to board a rocket. No fake launch or landing added.
 
@@ -1103,3 +1103,135 @@ and integrated PlayState effective positions. `tools/playtest_transports.py`
 reproduces staged SDL keys, missing/present gates, resource spending, craft
 cell mutation and save/resume on temporary copies. Mounted save/resume/reboard
 is additionally tested for all four craft. This is NOT natural quest progression.
+
+## 20. Modal plane flight and legitimate transport-item acquisition (2026-11-08)
+
+Independently studied/executed owned Upgrade routines outside this repository;
+implementation is fresh Rust, not copied code. Item names remain runtime EXE
+strings. No original tables or fixtures are embedded or committed.
+
+* On a boarded plane, L checks item11 (Brass Button), without consuming it.
+  Missing-button L completes one ordinary overhead phase, without food. Other
+  non-rocket craft report a failed L with one phase. Rocket L is explicitly
+  unsupported in this engine, not a fake launch/teleport or fuel transaction.
+* Successful plane L initializes heading north and enters a distinct modal loop.
+  Each original delay/input poll moves one cell along the current heading.
+  A heading input changes direction and moves immediately. Idle/no key and
+  ignored keys (including Q, Escape and other commands) still move along the
+  old heading; they do not save, transact, dismount, equip or quit the command.
+  Window close remains an OS-level engine exit, not an original game command.
+* Flight bypasses ground passability, swamp/force-field damage, food, ordinary
+  AI, status countdowns, RNG and time-door rotation/routing. Coordinates wrap
+  with the planet mask. An interior flight step reaching x0 OR y0 requests the
+  saved outdoor map/return location and ends flight. Owned settlement maps DO
+  contain parked planes; the interior exit is tested against original polls
+  and with owned airport/planet files in a temporary-copy integration scenario.
+* Airborne L checks the CURRENT raw map cell: exactly grass8 lands without
+  moving. Road, water, craft, other terrain and even9/10/11 reject landing;
+  rejection immediately moves one cell along the old heading. Successful L
+  ends the modal command and runs one normal overhead phase without food.
+  The party remains aboard the plane; X deposits it using §19.
+* Flight heading/airborne state are transient, NOT new save bytes. Q is ignored
+  in the modal loop. A separate save entry point refuses flight saves. After
+  landing, normal Q records position, craft and cleared source cell. Resume
+  is grounded in the plane; no airborne state or guessed resume flag is added.
+
+**Explicit timing/presentation stand-in:** the portable SDL host currently polls
+one flight step per100ms, queues keys, and does not catch up missed polls. This
+is a scheduling policy, NOT an independently verified original duration. The
+DOS loop uses a CPU-calibrated busy delay (0x0911, calibrated at0x08AC–0910),
+not a turn or elapsed-food clock. Its wall-clock speed and keyboard repeat/input
+latency have not been matched. Per-poll rule equivalence does NOT establish DOS
+timing, text/pacing, sound, input buffering or visual parity. This limitation
+is deliberately visible in the launch message and release checklist; it must
+not be silently promoted to fully faithful flight. The existing safe seam
+normalization in §19 remains unchanged.
+
+**Airport access / overhead U:** owned settlement planes can sit behind a gate
+and NPC. U prompts for a direction; non-direction keys (including Escape/Q)
+are ignored. A completed direction costs no food and runs one overhead phase,
+success or failure. Only east/west can unlock: north/south always fail without
+spending a key. An exact raw160 door must be in the adjacent horizontal cell,
+then one packed-decimal key is consumed. Replacement terrain is the current
+underfoot raw tile with its low two bits cleared, NOT unconditional grass.
+No position movement, NPC clearing or inventory substitute is invented.
+Out-of-map U fails closed; unchecked DOS linear-memory reads beyond the map
+are not reproduced (explicit safety difference). Dungeon U is unsupported.
+The original direction-prompt idle timeout is not reproduced, consistent with
+the engine's existing T/O prompts; indefinite idle wait remains a timing gap.
+
+15,560 original U cases compare full PLAYER, outcome and cell replacement:
+all256 source raw bytes, canonical/variant/non-door targets, four directions,
+zero/nonzero keys and all100 packed-decimal key balances. Code evidence is
+0x44F1–457E and shared direction helper0x2562–25E6. The owned-airport integration
+now walks from the normal entry, attacks the blocking NPC, unlocks the actual
+gate, walks onto a plane, boards/launches and restores the outdoor return
+position after flight exit. Prerequisite equipment/items/keys and combat stats
+are staged and enemy AI is absent in that integration fixture: this is not a
+natural survival or fresh-character route. No position/map edits are used to
+bypass the interior approach. Guard-kill keys are also exercised as a legitimate
+existing reward source, separately from these staged prerequisites.
+
+**Legitimate item source audited:** the existing overhead thief-kill reward path
+can award each transport/launch prerequisite (items7,9,11,12,15), including
+Tri-lithium, rather than requiring a new invented Get command or inventory
+injection. Original path0x2EE5–2F1F makes an independent tool roll, then masks
+the next random byte to an item index; zero awards nothing,1–15 increment that
+packed-decimal count modulo100. Items are not automatically equipped. New
+regressions start with zero item counts, earn all five through actual battle
+reward calls, then board the corresponding craft and launch the plane without
+consuming the earned items. These use staged foes/stats, NOT an uncheated
+fresh-character route or verified natural spawn/economy progression. Overhead
+G and the original dungeon chest path still require their own milestone.
+
+Evidence: plane0x3AB0–3ABD,0x3BFA–3D92; map lookup0x52B3–D7; thief reward
+0x2EE5–2F1F.16,437 original plane launch/poll executions cover every keyboard
+byte, all256 raw landing bytes, four headings, seams/interiors and gate counts.
+Optional external `U2_FLIGHT_REFERENCE` fixtures compare heading, full PLAYER
+(with original live positions mapped to the engine record), completion and
+interior-exit outcome.256 additional original thief kills compare full PLAYER,
+map, MON, RNG and statuses through the existing combat comparison suite.
+Owned-file integration and `tools/playtest_flight.py` cover U prompt/gates/key/
+replacement and normal movement into the plane, missing button,
+continuous flight, heading changes, failed/successful landing, modal Q/Escape,
+unchanged food/frozen door clock, landed save/resume and X on temporary copies.
+These are functional SDL tests under Xvfb, NOT normal-desktop readability proof.
+
+## 21. Rocket/space study — not an implemented system (2026-11-08)
+
+The following bounded original control-path findings are recorded to avoid
+inventing space travel. Do not infer implementation or full verification from
+this section. The original tables remain outside the repo and must be loaded
+from owned EXE files at runtime when the system is implemented.
+
+* Rocket L requires nonzero Tri-lithium (item15). Entering space subtracts one
+  packed-decimal fuel. H checks fuel before prompting, subtracts one, then
+  accepts three single decimal digits (Xeno/Yako/Zabo), ignoring non-digits.
+* The initial/hyperwarp sequence includes a separate starfield generator and
+  off-course path. Its low-bit test uses the packed fuel byte, not an invented
+  decimal modulo formula. Original scene callbacks/timing/RNG interaction and
+  the entire navigation sequence are NOT yet independently compared.
+* Before ordinary space commands, equipped armour index<5 triggers explosion.
+  This is a ready-armour gate, NOT ownership of a guessed protective item.
+* Orbit lookup compares the three coordinates against ten runtime EXE entries
+  (three parallel arrays at file0x7212,0x721C,0x7226), descending index9 to0.
+  Coordinates4/4/4 are handled as a fatal sun path first; a non-match is deep
+  space, planet-state10. Space L denies landing in deep space. Earth selects
+  MAPX40 (2112), not an invented return-to-departure-era route. Other planets
+  select MAPG plus their planet index with ones0; Upgrade hooks record X/G.
+* After the space scene, a separate landing scan starts from0/0, steps y by2,
+  increments x when the new y is divisible by8, wraps coordinates, and accepts
+  a key to choose the landing point. Raw landing terrain masked with0x7F must
+  equal8; otherwise the original enters death. The full scan/world/MON load,
+  rocket-presence/return-field bookkeeping and later transitions have NOT been
+  executed end-to-end here. No guessed grass search/safe landing is implemented.
+
+Evidence:0x3AD2–3BFA,0x6B99–6BD9,0x6C54–77,0x7086–70C4,
+0x70C5–71A2,0x7230–7441, Upgrade hooks0x7D10–67. Bounded study executes
+2,299 original control paths:1,000 orbit lookups,1,000 landing requests,
+100 rocket-launch fuel gates,99 initial fuel deductions,100 H fuel gates/
+deductions. Graphics, starfield, busy delay and sound callbacks are bypassed;
+this is NOT a comparison of a Rust space implementation or a full space trip.
+Next milestone must verify the remaining sequencing and runtime loads before
+making rocket launch available. The four preexisting untracked drafts were
+preserved; none was silently integrated as authoritative space rules.

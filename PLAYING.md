@@ -107,6 +107,8 @@ From a source checkout you can also run a demo that needs no game files
 | Space / P | Wait (0.10 food) / pass (no food on overhead maps) |
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
 | B / X | Board the craft underfoot / deposit current craft here (no direction prompt) |
+| U then direction | Unlock an adjacent east/west door with one key; north/south fail |
+| L | Launch a boarded plane / land airborne plane on exact grass (rocket space missing) |
 | T then a direction | Transact across a counter; select stock, then Y confirms |
 | O then a direction, then a digit | Offer 0–900 gold to an adjacent NPC; hotel may ask attribute |
 | A then a direction | Attack |
@@ -133,8 +135,9 @@ phase with no food charge; prompts are not involved.
 
 Horse ground movement rejects swamp; grounded planes reject swamp and forest.
 Ships move only on water; rockets cannot move by arrow keys. **B is not launch:**
-L plane flight and rocket/space travel are not implemented. Grounded planes do
-not fly over water, mountains or walls. Movement attempts spend food even when
+L plane flight is available with the Brass Button (checked, not consumed);
+rocket/space travel remains missing. Grounded planes do not fly over water,
+mountains or walls until launched. Movement attempts spend food even when
 blocked (unless paralyzed); swamp/force-field hazards apply before paralysis,
 food and passability, including rejected attempts. Swamp costs5HP; force fields
 cost1000HP unless the ring is owned. Exact0HP survives until a later borrow.
@@ -144,6 +147,32 @@ duplicated when saving/resuming. Original transient out-of-range seam
 coordinates are bounded to their equivalent planet cell (see SPEC §19).
 Required-item acquisition still needs auditing; no natural space progression
 is claimed by staged boarding tests.
+
+### Airport gates
+
+Use U, then east/west toward an adjacent door. One key is spent only if the
+exact door exists; north/south fail without spending it. The opening takes the
+terrain you stand on. Direction prompts ignore Escape/non-directions; a completed
+attempt advances enemies once without food. Keys can be earned by defeating
+guards. This enables the airport gate approach; other item/steal commands and
+dungeon Unlock remain missing. Border memory quirks fail closed safely.
+
+### Airborne plane controls
+
+After B on a plane, L with a Brass Button launches heading north. It moves
+continuously; arrows/keypad change heading and move a cell. While airborne,
+other keys, including Q and Escape, do **not** save or quit: flight continues.
+L lands on your CURRENT cell only if it is exact grass. A rejected L moves
+another cell along the current heading. Landing keeps you aboard; X deposits
+the plane. Land, then Q to save. Resume is grounded, not airborne.
+
+Airborne polls spend no food, ignore ground obstacles/hazards and freeze
+ordinary enemies/statuses/time-door rotation. Landing runs one normal overhead
+phase. The **100ms portable host cadence is provisional, not DOS timing**;
+input latency/repeat, original presentation/sound and normal-desktop readability
+remain unverified. The simulated per-poll rules are independently checked.
+Transport/launch items can already be earned as thief-kill drops; this is tested
+with staged combat, not a full natural progression route.
 
 ### Equipment selection
 
@@ -212,7 +241,7 @@ intermediate prompts run none. Walk outside and Q to persist the results.
 
 Space travel, character creation and the Minax endgame are missing. Dungeon
 combat, ship cannons and spellcasting are not implemented.
-Launch/airborne/space are missing; dungeon/tower
+Rocket launch/space are missing; plane flight uses provisional host timing; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
 crawler. The original death menu is absent; death blocks saving. Sleep phases
 advance automatically without original presentation timing. See SPEC §§13–15

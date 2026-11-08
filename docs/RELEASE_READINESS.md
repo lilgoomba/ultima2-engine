@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete**, ground-transport milestone (2026-11-08).
+Status: **NO-GO / incomplete**, plane-flight milestone (2026-11-08).
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -33,12 +33,13 @@ playable progression. Never publish a release or change visibility without appro
 | NPC TLK binding/fixed responses | REFERENCE + TESTED on owned NPCs | Missing/invalid selectors fail closed, not unchecked original reads; visual wrapping/pacing not parity tested |
 | Ring flag, ring/quest-sword/weapon-gift reward transactions | REFERENCE + TESTED, staged persistence | Legitimately reach/earn prerequisites and obtain rewards without state edits |
 | Ground B/X and horse/ship/plane/rocket movement | REFERENCE + TESTED; STAGED GUI | Natural required-item acquisition; original invalid seam coordinates normalized to equivalent bounded tile |
-| L launch / plane continuous-heading flight | **MISSING** | Brass Button gate, modal controls/cadence, landing; no guessed free flight |
+| L plane launch / modal flight / landing | REFERENCE + TESTED per poll; STAGED GUI; **HOST CADENCE STAND-IN** | Match original calibrated speed/input buffering and review normal-desktop presentation; natural route |
 | Ship cannons | **MISSING** | Original targeting/range/damage/costs/integration |
-| Space, launch, coordinates/planet arrivals and return | **MISSING** | Original vehicle/fuel/planet rules, authentic world loading and saves |
+| Rocket/space, coordinates/planet arrivals and return | **MISSING**;2,299 bounded original control paths studied | Full navigation/off-course/starfield sequencing, runtime planet tables, landing scan, world/MON loads and saves |
 | Dungeons/towers | **STAND-IN** top-down diagnostic | Original first-person orientation, entrances/ladders, light, traps, chests/rewards, secrets, foes/turns |
 | Casting/spells | **MISSING** | Original class/location/ownership/target/consumption/effects/invalid cases |
-| Other commands/items (unlock, steal, use/jimmy/view etc.) | **MISSING / UNTESTED** | Audit original command dispatch and implement progression-critical commands, no guessed substitutions |
+| Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout unimplemented |
+| Other commands/items (steal, use/jimmy/view etc.) | **MISSING / UNTESTED** | Audit original dispatch and progression-critical commands, including dungeon U; no guessed substitutions |
 | Character creation/name/sex/race/class/stats/start | **MISSING**, untracked draft not integrated | Independently verify and expose creation; full initialized record and chosen equipment |
 | Death/restart menu and recovery | **MISSING / STAND-IN** | Original death flow; current death blocks saving |
 | Minax fight, counters/teleports, ending and win state | **MISSING** | Original prerequisites and encounter/ending behavior |
@@ -67,6 +68,18 @@ playable progression. Never publish a release or change visibility without appro
 - [x] Packaged SDL ground regression: underfoot vs adjacency, three missing item
   gates, horse/grounded-plane paid/rejected movement, ship water/no-land movement,
   immobile rocket, X stays put, deposited cells, exact food and Q/resume.
+- [x] Plane:16,437 original launch/poll executions compare every key/raw landing
+  byte, headings, PLAYER/live positions, outcomes and interior seam behavior.
+- [x]256 additional original thief kills compare item rewards and full battle state;
+  zero-item staged battle sequence earns all five board/launch requirements.
+- [x]15,560 original U cases compare horizontal exact-door/key/replacement rules.
+- [x] Plane owned-file mounted/landed save/resume/X, blocked flight saves and
+  actual airport walk/combat/U/board/launch/exit restoring planet/grounded craft
+  (prerequisites/stats staged, no enemy AI in this integration scenario).
+- [x] Packaged SDL plane gate, auto movement, headings, failed/valid L, modal
+  Q/Escape, frozen food/door clock, landed save/resume/X on temporary copies.
+- [ ] Original calibrated flight cadence/input buffering and presentation parity
+  (current100ms host period is an explicit stand-in, not a verified DOS speed).
 - [ ] Natural resource starvation/death/restart and save recovery exercised in GUI.
 - [ ] Original interior/space/dungeon save restrictions audited across all commands.
 - [ ] Readability of long NPC/quest text in normal desktop UI (caption-only currently).
@@ -107,6 +120,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --workspace --locked
 U2_GAME_DIR=/path/to/owned/ULTIMA2 cargo test --workspace --locked
 APPIMAGE_EXTRACT_AND_RUN=1 packaging/build-appimage.sh
+xvfb-run -a python3 tools/playtest_flight.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 xvfb-run -a python3 tools/playtest_transports.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 xvfb-run -a python3 tools/playtest_services.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 ```
@@ -114,9 +128,10 @@ xvfb-run -a python3 tools/playtest_services.py build/ultima2-engine-COMMIT-x86_6
 Optional external original-execution fixtures (never commit them) are enabled
 by `U2_COMBAT_REFERENCE`, `U2_EQUIPMENT_REFERENCE`, `U2_SHOP_REFERENCE`,
 `U2_SHOP_DISPATCH`, `U2_SERVICE_REFERENCE`, `U2_NPC_REFERENCE`,
-`U2_TRANSPORT_REFERENCE`, with `U2_GAME_DIR`.
+`U2_TRANSPORT_REFERENCE`, `U2_FLIGHT_REFERENCE`, `U2_UNLOCK_REFERENCE`,
+with `U2_GAME_DIR`.
 Local reference artifacts for this milestone live outside the repo in
-`/tmp/u2-reference-transport-nov8/`; temporary paths are not archival evidence.
+`/tmp/u2-reference-flight-nov8/`; temporary paths are not archival evidence.
 Record exact comparison counts and CI/artifact URLs/hashes in milestone reports.
 CI must be observed green for the pushed commit; Linux/Windows green does not
 mean owned-data/reference tests ran there. Compare owned-file and draft hashes
@@ -125,8 +140,11 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-Independently verify L plane flight and rocket launch/space/navigation/landing,
-including natural transport-item acquisition (overhead G/item rewards remain
-unaudited). B/X ground rules alone do not unblock the ring quest. Character
+Implement a verified coherent rocket/space trip, including runtime coordinate
+tables, initial/H fuel, armour/off-course gates, navigation, landing scan, world
+loading/return bookkeeping and persistence. Required items have a verified thief
+reward source, but the natural route is untested; overhead G remains unaudited.
+Resolve the plane host-cadence stand-in; plane functionality alone does not
+unblock the ring quest. Character
 creation, dungeon/spell/item command audit and Minax must follow before the
 mandatory full progression run. Keep every step evidence-backed and bounded.
