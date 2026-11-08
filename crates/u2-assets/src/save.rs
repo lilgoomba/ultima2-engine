@@ -49,6 +49,7 @@ pub mod off {
     pub const KEYS: usize = 0x2F;
     pub const TOOLS: usize = 0x30;
     /// Binary Earth/planet state and time-door phase (DS:6D..70 minus 36).
+    pub const RING_QUEST: usize = 0x36; // earned by the planet9 castle conversation
     pub const PLANET_STATE: usize = 0x37;
     pub const DOOR_INDEX: usize = 0x38; // doubled: 0, 2, 4, 6
     pub const DOOR_COUNTDOWN: usize = 0x39; // binary, decrement wraps

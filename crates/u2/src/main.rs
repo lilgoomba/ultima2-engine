@@ -16,6 +16,7 @@ use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
 use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_dungeon_level, render_world};
 use u2_assets::save::PlayerRecord;
+use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
 use u2_assets::shops::{Outcome as ShopOutcome, ShopRules, ShopSession};
 
 struct Args {
@@ -41,9 +42,9 @@ is given. With a saved character this build walks outdoor and town maps,
 enters villages/towns/castles, talks (T), shops, boards transports (B/X),
 fights on overhead maps (A then direction), and crawls dungeons/towers (K/D, G).
 Q writes PLAYER.U2 (outdoors only). Resume uses the saved world and craft.
-Overhead combat and retail shops are trace-verified; talk/dungeons retain stand-ins.
+Overhead combat, shops and NPC/services are trace-verified; dungeons retain stand-ins.
 T then direction transacts across a counter; digit selects stock, Y confirms.
-Pub/hotel/oracle/king transactions remain unsupported.
+Pub/oracle/king services work. O + direction offers gold; hotel may ask attribute.
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 Dungeon combat, cannons, spellcasting and Minax are missing;
 see SPEC. Earth time doors support era travel; space, creation and the endgame
@@ -367,7 +368,7 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
                 return;
             }
         }
-        TurnResult::NeedDirection | TurnResult::Shop { .. } => return,
+        TurnResult::NeedDirection | TurnResult::Shop { .. } | TurnResult::Service { .. } => return,
         _ => {}
     }
     st.finish_turn();
@@ -427,6 +428,24 @@ fn open_shop(st: &mut PlayState, exe: &Exe, rules: ShopRules, kind: u2_assets::s
         }
     }
 }
+fn finish_service(st: &mut PlayState, exe: &Exe, outcome: ServiceOutcome) {
+    st.pass();
+    st.message = outcome.message(exe);
+    st.finish_turn();
+}
+fn open_service(st: &mut PlayState, exe: &Exe, rules: ServiceRules, kind: ServiceKind) -> Option<ServiceSession> {
+    match ServiceSession::new(kind, &mut st.player, st.map_id, rules, st.talk.as_ref()) {
+        Ok(session) => {
+            st.message = session.prompt();
+            Some(session)
+        }
+        Err(outcome) => {
+            finish_service(st, exe, outcome);
+            None
+        }
+    }
+}
+
 fn direction_key(k: Keycode, pending: bool) -> Option<(i32, i32)> {
     match k {
         Keycode::Left | Keycode::Num4 | Keycode::Kp4 => Some((-1, 0)),
@@ -449,6 +468,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let door_table = exe.time_doors().map_err(|e| e.to_string())?;
     let combat_rules = exe.overhead_combat().map_err(|e| e.to_string())?;
     let shop_rules = exe.shop_rules().map_err(|e| e.to_string())?;
+    let service_rules = exe.service_rules(g.hotel_selection().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let map_id = pick_planet(g, a.map.as_deref(), &player)?;
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
@@ -477,6 +497,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
     let mut events = sdl.event_pump()?;
     let mut shop: Option<ShopSession> = None;
+    let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
 
     loop {
@@ -563,6 +584,15 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         }
                         continue;
                     }
+                    if let Some(session) = service.as_mut() {
+                        if let Some(outcome) = session.input(&mut st.player, equipment_digit(k).unwrap_or(0), &mut st.combat_rng) {
+                            service = None;
+                            finish_service(&mut st, &exe, outcome);
+                        } else {
+                            st.message = session.prompt();
+                        }
+                        continue;
+                    }
                     if let Some(session) = shop.as_mut() {
                         if let Some(outcome) = session.input(&mut st.player, shop_key(k)) {
                             shop = None;
@@ -572,7 +602,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         }
                         continue;
                     }
-                    if st.pending == Some(u2_assets::overworld::PendingCmd::Transact) && direction_key(k, true).is_none() {
+                    if matches!(st.pending, Some(u2_assets::overworld::PendingCmd::Transact | u2_assets::overworld::PendingCmd::Offer)) && direction_key(k, true).is_none() {
                         continue;
                     }
                     if k == Keycode::Escape {
@@ -584,7 +614,13 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         {
                             let r = st.direction(dx, dy);
                             if let TurnResult::Shop { kind } = r {
-                                shop = open_shop(&mut st, &exe, shop_rules, kind);
+                                match kind {
+                                    u2_assets::shops::ShopKind::Pub => service = open_service(&mut st, &exe, service_rules, ServiceKind::Pub),
+                                    u2_assets::shops::ShopKind::Oracle => service = open_service(&mut st, &exe, service_rules, ServiceKind::Oracle),
+                                    _ => shop = open_shop(&mut st, &exe, shop_rules, kind),
+                                }
+                            } else if let TurnResult::Service { kind } = r {
+                                service = open_service(&mut st, &exe, service_rules, kind);
                             } else {
                                 apply_result(g, &mut st, r);
                             }
@@ -625,6 +661,10 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         }
                         Keycode::X => {
                             let r = st.exit_craft();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::O => {
+                            let r = st.offer();
                             apply_result(g, &mut st, r);
                         }
                         Keycode::T => {
@@ -1199,6 +1239,140 @@ mod tests {
         assert_eq!(saved.class(), Some(u2_assets::save::Class::Wizard));
         assert_eq!(std::fs::read(dir.join(world.file_name())).unwrap(), raw);
         assert_eq!(std::fs::read(dir.join(world.mon_name())).unwrap(), vec![0; 256]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn services_are_modal_and_only_completion_runs_one_ai_phase_without_food() {
+        use u2_assets::battle::{CombatRng, OverheadRules, SpawnRule};
+        use u2_assets::map::WorldMap;
+        use u2_assets::monsters::MonsterSlot;
+        let id = MapId::parse("MAPX32").unwrap();
+        let mut p = PlayerRecord::empty();
+        p.set_map_id(id).unwrap();
+        p.set_pos(10, 10);
+        p.set_hits(9999);
+        p.set_food_hundredths(123456);
+        p.set_gold(100);
+        let mut st = PlayState::new(p, WorldMap::parse_named(&vec![112; 4096], Some(id)).unwrap(), id);
+        st.monsters.set_slot(31, MonsterSlot { x: 15, y: 10, hits: 16, cell: 48, terrain: 112 });
+        st.monsters.set_behavior(31, 1);
+        st.map.set_cell(15, 10, 48);
+        st.combat_rules = Some(OverheadRules { spawns: [SpawnRule { terrain: 0, cell: 48, hits: 16 }; 9] });
+        st.combat_rng = CombatRng::seeded(0);
+        let exe = Exe::unchecked(vec![]);
+        let rules = ServiceRules { drink_cost: 5, tribute_cost: 50, hotel_select: true };
+        assert_eq!(st.offer(), TurnResult::NeedDirection);
+        assert_eq!(st.turns, 0);
+        assert_eq!(st.direction(1, 0), TurnResult::Blocked);
+        apply_result(&GameDir::new(std::env::temp_dir()).unwrap(), &mut st, TurnResult::Blocked);
+        assert_eq!(st.turns, 1);
+        let mut session = open_service(&mut st, &exe, rules, ServiceKind::Offer { behavior: 0x84 }).unwrap();
+        for key in [0, 27, b'Q'] {
+            assert_eq!(session.input(&mut st.player, key, &mut st.combat_rng), None);
+        }
+        assert_eq!(st.turns, 1);
+        assert_eq!(st.monsters.slot(31).x, 14);
+        assert_eq!(session.input(&mut st.player, b'1', &mut st.combat_rng), None);
+        assert_eq!(st.player.gold(), 0);
+        assert_eq!(st.turns, 1);
+        let outcome = session.input(&mut st.player, b'6', &mut st.combat_rng).unwrap();
+        finish_service(&mut st, &exe, outcome);
+        assert_eq!(st.turns, 2);
+        assert_eq!(st.monsters.slot(31).x, 13);
+        let mut session = open_service(&mut st, &exe, rules, ServiceKind::Oracle).unwrap();
+        let outcome = session.input(&mut st.player, b'1', &mut st.combat_rng).unwrap();
+        assert_eq!(outcome, ServiceOutcome::Unaffordable);
+        finish_service(&mut st, &exe, outcome);
+        assert_eq!(st.turns, 3);
+        assert_eq!(st.monsters.slot(31).x, 12);
+        assert_eq!(st.player.food_hundredths(), 123456);
+    }
+    #[test]
+    fn owned_services_quest_equipment_and_temporary_save_resume_preserve_effects() {
+        use u2_assets::map::WorldMap;
+        use u2_assets::monsters::MonsterSlot;
+        use u2_assets::save::off;
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(root).unwrap();
+        let master = owned.read("PLAYER").unwrap();
+        let exe = owned.load_exe().unwrap();
+        let rules = exe.service_rules(owned.hotel_selection().unwrap()).unwrap();
+        let world = MapId::parse("MAPX30").unwrap();
+        let castle = MapId::parse("MAPX33").unwrap();
+        let town = MapId::parse("MAPX32").unwrap();
+        let raw = vec![8; 4096];
+        let dir = std::env::temp_dir().join(format!("u2-service-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(world.file_name()), &raw).unwrap();
+        std::fs::write(dir.join(world.mon_name()), vec![0; 256]).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let mut p = owned.load_player().unwrap();
+        p.set_map_id(world).unwrap();
+        p.set_pos(10, 10);
+        p.set_transport(u2_assets::rules::TransportKind::Foot);
+        p.set_gold(9999);
+        p.set_hits(4999);
+        p.set_food_hundredths(123456);
+        p.set_byte(off::PLANET_STATE, 9);
+        p.set_byte(off::RING_QUEST, 0);
+        p.set_item(0, 0);
+        p.set_weapon(8, 0);
+        p.set_byte(off::AGI, 0x99);
+        let mut st = PlayState::new(p, WorldMap::parse_named(&raw, Some(world)).unwrap(), world);
+        // Deliberately staged castle/planet state: tests the transaction, NOT
+        // normal space progression, which remains a release blocker.
+        st.map.set_cell(10, 10, 32);
+        assert_eq!(st.enter(), TurnResult::NeedPlace { dest: castle });
+        st.arrive(castle, WorldMap::parse_named(&raw, Some(castle)).unwrap(), MapMonsters::empty(), Some(owned.load_talk(castle).unwrap()));
+        st.player.set_pos(31, 31);
+        st.monsters.set_slot(31, MonsterSlot { x: 32, y: 31, hits: 99, cell: 108, terrain: 8 });
+        st.monsters.set_behavior(31, 0x81);
+        st.transact();
+        let TurnResult::Service { kind } = st.direction(1, 0) else { panic!("NPC dispatch") };
+        assert!(open_service(&mut st, &exe, rules, kind).is_none());
+        assert_eq!(st.player.byte(off::RING_QUEST), 1);
+        assert_eq!(st.player.gold(), 9999);
+        st.player.set_pos(0, 0);
+        let result = st.try_move(-1, 0);
+        apply_result(&g, &mut st, result);
+        st.map.set_cell(10, 10, 24);
+        assert_eq!(st.enter(), TurnResult::NeedPlace { dest: town });
+        st.arrive(town, WorldMap::parse_named(&raw, Some(town)).unwrap(), MapMonsters::empty(), Some(owned.load_talk(town).unwrap()));
+        for (kind, keys) in [
+            (ServiceKind::Npc { cell: 108, behavior: 0 }, &b""[..]),
+            (ServiceKind::Pub, &b"1"[..]),
+            (ServiceKind::Oracle, &b"1"[..]),
+            (ServiceKind::Offer { behavior: 0x81 }, &b"5"[..]),
+            (ServiceKind::Offer { behavior: 0x82 }, &b"5"[..]),
+            (ServiceKind::Offer { behavior: 0x84 }, &b"16"[..]),
+        ] {
+            if let Some(mut session) = open_service(&mut st, &exe, rules, kind) {
+                for &key in keys {
+                    if let Some(outcome) = session.input(&mut st.player, key, &mut st.combat_rng) {
+                        finish_service(&mut st, &exe, outcome);
+                        break;
+                    }
+                }
+            }
+        }
+        assert_eq!(st.player.weapon(8), 1);
+        assert_eq!(st.player.item(0), 1);
+        assert_eq!(st.player.hits(), 5299);
+        assert_eq!(st.player.gold(), 9999 - rules.tribute_cost - rules.drink_cost - 1200);
+        assert_eq!(st.player.food_hundredths(), 123456);
+        st.player.set_pos(0, 0);
+        let result = st.try_move(-1, 0);
+        apply_result(&g, &mut st, result);
+        assert!(complete_equipment(&mut st, &exe, EquipmentKind::Weapon, b'9'));
+        save_game(&g, &mut st);
+        assert!(st.message.starts_with("Saved"));
+        let saved = g.load_player().unwrap();
+        assert_eq!(saved.raw, st.player.raw);
+        assert_eq!(saved.byte(off::RING_QUEST), 1);
+        assert_eq!(saved.item(0), 1);
+        assert_eq!(saved.weapon(8), 1);
+        assert_eq!(saved.ready_weapon(), 9);
+        assert_eq!(owned.read("PLAYER").unwrap(), master);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

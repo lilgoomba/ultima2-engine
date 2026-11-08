@@ -19,6 +19,7 @@ pub mod pictures;
 pub mod render;
 pub mod rules;
 pub mod save;
+pub mod services;
 pub mod shops;
 pub mod talk;
 pub mod tiles;

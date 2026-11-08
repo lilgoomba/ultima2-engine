@@ -86,6 +86,18 @@ impl Exe {
         Ok(crate::shops::ShopRules { seed: (seed >> 4) as u16 * 10 + (seed & 15) as u16, rank_offset, food_rank, horse_rank })
     }
 
+    /// Service price operands from SPEC §18; not an embedded original table.
+    pub fn service_rules(&self, hotel_select: bool) -> Result<crate::services::ServiceRules> {
+        let read = |i: usize| {
+            let raw = *self.data.get(i).ok_or_else(|| AssetError::Invalid("truncated EXE service parameters".into()))?;
+            if raw >> 4 > 9 || raw & 15 > 9 {
+                return Err(AssetError::Invalid("invalid EXE service BCD price".into()));
+            }
+            Ok((raw >> 4) as u16 * 10 + (raw & 15) as u16)
+        };
+        Ok(crate::services::ServiceRules { drink_cost: read(0x181E)?, tribute_cost: read(0x4482)?, hotel_select })
+    }
+
     /// Spawn constants are read from the verified Upgrade instruction operands,
     /// not embedded as a copied creature table. No damage table is needed.
     pub fn overhead_combat(&self) -> Result<crate::battle::OverheadRules> {

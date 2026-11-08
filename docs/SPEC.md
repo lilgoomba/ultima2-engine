@@ -513,7 +513,7 @@ data) by locating the NUL-terminated strings in the owned copy.
 **Retail rules now verified:** §17 replaces the provisional public-price
 formula and sign heuristic with original counter/quadrant dispatch, BCD
 pricing, stock, class gates, confirmation, delivery and payment behavior.
-Pub, hotel, oracle and king transactions remain explicitly unsupported.
+Services and behavior-indexed NPC/quest transactions are now verified in §18.
 
 **Overworld entry.** Walking onto a settlement tile does not look up
 coordinates in the executable (those pairs are not stored as `x,y`
@@ -566,15 +566,15 @@ rule does not verify it against the original. Current stand-ins include:
   in §15. Dungeon combat, ship cannons, spellcasting and Minax
   progression are not implemented. The new overhead rules do not validate
   the old top-down dungeon stand-ins or complete the game.
-* Conversations: NPC slot modulo dialogue count is a heuristic, not a
-  verified TLK binding. Excess strings may be buffer residue; do not treat
-  them as authentic conversation choices. T chooses a nearby actor instead
-  of reproducing the full original direction prompt.
-* Retail purchases are now independently verified in §17. The former sign
+* Conversations and services: §18 replaces the former slot-modulo dialogue,
+  generic conversation and missing pub/oracle/king/offer paths. Named NPCs use
+  their actual behavior selector, not their slot number. Hotel training and
+  specific quest reward transactions are verified, but normal quest/space
+  progression is not. Original text pacing/sound and unchecked invalid TLK
+  pointer traversal are not reproduced.
+* Retail purchases are independently verified in §17. The former sign
   heuristic, price guesses, saturating delivery, fixed king healing and
-  instant-buy menu were removed. Pub, hotel, oracle, king, offering, stealing
-  and quest transactions remain unsupported. NPC/TLK conversation binding
-  still uses an explicitly labelled unverified stand-in.
+  instant-buy menu were removed. Stealing is still unsupported.
 
 * Transports: adjacency auto-selection, boarding without item checks,
   unlimited plane flight, dismount placement and craft map removal are
@@ -873,8 +873,8 @@ there is no shop response. Signs, nearby words and merchant identity do not
 select stock: the **party's** X/Y halves and map ones digit do. In a town
 (ones digit 2), NW/NE/SW/SE mean weapons/armour/pub/horse. In the other
 verified overhead interiors they mean oracle/food/wizard spells/cleric
-spells. NPC/TLK, king, pub, hotel and oracle transactions remain outside
-this milestone; their unsupported paths must not invent payments/rewards.
+spells. NPC/TLK, king, pub, hotel and oracle transactions are covered in §18,
+not this retail API. Uncovered paths must not invent payments/rewards.
 
 Weapon stock is 1–8, one each (9 is not sold); armour 1–6, one each.
 Clerics buy spell indices 1–6; wizards choose 1–6 which map to 1–3,7–9.
@@ -931,6 +931,65 @@ preconditions; pricing, payment, branch and delivery instructions run in the
 owned executable. DOS direction timeout/input timing and text panels are not
 reproduced. Dungeon/space commerce is not supported by this milestone.
 
+## 18. Service and quest transactions (owned Upgrade study, 2026-11-08)
+
+VERIFIED by independent tracing/execution of the owned executable. Reference
+artifacts stay outside this repository. Fresh Rust is implemented from these
+plain-language findings, not copied code. Scope: overhead T/O transactions;
+space travel and Minax progression are still not established end-to-end.
+
+* T uses the existing directional target priority. An NPC's **behavior** byte
+  (sixth MON array) >=128 takes priority over its sprite: subtract128, use the
+  result as the one-based TLK string selector. Invalid selectors fail closed
+  rather than reproducing unchecked original memory traversal; no modulo or
+  first-line fallback. Ordinary guards, jesters, merchants and the four
+  classes use runtime EXE responses. King sprite raw0x6C charges tribute without
+  a confirmation prompt; it is not a generic healer menu.
+* King tribute deducts the runtime BCD operand (file0x4482). Only the high
+  two digits of HP are changed: below50 add3, below75 add2, below99 add1,
+  otherwise add0. Thus HP gains are300/200/100/0, retaining low digits; payment
+  still occurs at the cap. Thresholds/gains are mechanics, not a copied table.
+* Pub menu accepts one digit.1 immediately buys a drink at the runtime operand
+  file0x181E, consumes one random byte, and always selects hint1 (an apparent
+  original overwritten-random-result quirk).2 asks for a one-digit tip, pays
+  that many gold, then adds the sign of one random byte (0/positive/negative),
+  wrapping the byte; any resulting index>=10 selects0. Other menu digits end.
+  Hint strings are a runtime EXE NUL list beginning at file0x18BC.
+* Oracle accepts a digit, pays digit*100, and selects that index in the runtime
+  EXE NUL list at file0x1D6A. Zero is a real free clue, not cancellation.
+* O asks direction, chooses an active NPC slot31..1, then asks one digit and
+  pays digit*100. Outdoors is not categorically excluded by O. No NPC means no
+  payment. A normal NPC only thanks the player. Special rewards require map
+  digits3/2 and an NPC behavior with its high bit set.0x81 requires>=500 and
+  sets weapon9 count to1;0x82 requires>=500 and the quest flag, then sets ring
+  count1 (the payment is retained even if the quest is not yet earned).0x83
+  consumes a random byte and increments weapon1..8 modulo100, including for
+  a zero-gold offer. Other high-bit behaviors invoke hotel attribute training.
+* Hotel training is an **O offer to an NPC**, not a counter, night stay, HP
+  heal or price menu. Original random mode draws a byte &7:6/7 waste the offer;
+  a selected capped attribute searches backward cyclically for one below99,
+  or wastes it if all six are capped. The owned Upgrade's selectable-attribute
+  option instead asks1..6;0/7..9 waste the paid offer. Add four times the offer
+  digit in decimal BCD, saturating99. Upgrade loader INT65/AH7 supplies CFG
+  byte5; bit0 chooses selectable mode. Read U2.CFG at runtime; absent means
+  explicitly base/random mode, not inferred from the NPC or player class.
+* Speaking to behavior0x81 in a castle (ones3) with planet-state9 sets the
+  quest flag PLAYER0x36 to1; it is persistent. This milestone verifies that
+  transaction, not the unimplemented journey needed to reach it normally.
+* Numeric prompts ignore non-digits including Escape. Payment is immediate,
+  equality succeeds, unaffordable ends without changing gold. Hotel selection
+  occurs **after** payment. Completed T/O commands run one normal overhead
+  phase without food; intermediate prompts and ignored keys run none. The active
+  interior map, NOT the saved outdoor PLAYER map, determines these routes. Original
+  DOS timeout, text pacing and sound are not emulated.
+
+Evidence offsets (file offsets, not copied code): pub0x17E4–18BB;
+oracle0x1CE0–1D69; NPC T0x42C0–44EE; O0x3E2E–3FC0;
+hotel Upgrade0x8153–81AF; saturated addition/search0x4BEB–4C22;
+loader config dispatch COM addresses0x5F9–680 and EXE0x7F3D–43.
+PLAYER0x36 is DS0x6C minus buffer base0x36; NPC behavior is DS0x1D7+slot.
+
+
 ## Sources
 
 * **[S1]** ModdingWiki, "Ultima II Map Format" (TheAlmightyGuru),
@@ -956,3 +1015,20 @@ reproduced. Dungeon/space commerce is not supported by this milestone.
 * **[S10]** Gamer Corner Guides, "Game Systems – Ultima II" (decimal
   attributes and fractional food consumption),
   <https://guides.gamercorner.net/ultimaii/game-systems/>
+
+### §18 verification and release tracking
+
+Local original-execution comparisons cover11,056 service cases (full PLAYER,
+all six random-state bytes, input consumption, completion and reply selector),
+including every random byte for pub tips, all high-HP tribute tiers, and both
+hotel modes/attribute-cap paths.576 further original executions cover actual
+owned NPC records/text plus explicit quest-flag gates. Their text comparison
+ignores whitespace/pacing; PLAYER comparison is exact. UI/delays are bypassed
+without bypassing payment/reward/attribute logic. T's saved-target precondition
+and pricing's SI precondition are restored in the reference harness. All
+reference fixtures, tooling and disassembly remain outside the repository.
+`service_reference.rs` consumes those optional external fixtures; synthetic
+edge cases run without game data. The committed `tools/playtest_services.py`
+reproduces staged SDL key dispatch, services, save/resume, exact food/payment,
+owned-file preservation and configured hotel selection using temporary copies.
+It is **not** an uncheated playthrough. See `RELEASE_READINESS.md` for release gates.

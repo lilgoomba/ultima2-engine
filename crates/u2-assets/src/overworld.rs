@@ -21,6 +21,7 @@ pub enum TurnKind {
 pub enum PendingCmd {
     Attack,
     Transact,
+    Offer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +52,9 @@ pub enum TurnResult {
     },
     Shop {
         kind: ShopKind,
+    },
+    Service {
+        kind: crate::services::ServiceKind,
     },
     Healed {
         gained: u16,
@@ -563,6 +567,15 @@ impl PlayState {
                 self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy)
             }
             Some(PendingCmd::Transact) => self.transact_direction(dx, dy),
+            Some(PendingCmd::Offer) => {
+                if let Some(i) = shops::adjacent_npc(&self.player, &self.monsters, dx, dy) {
+                    TurnResult::Service { kind: crate::services::ServiceKind::Offer { behavior: self.monsters.behavior(i) } }
+                } else {
+                    self.consume_food(0);
+                    self.message = "Offer to whom?".into();
+                    TurnResult::Blocked
+                }
+            }
             None => self.try_move(dx, dy),
         }
     }
@@ -599,13 +612,7 @@ impl PlayState {
             shops::ShopTarget::Shop(kind) => TurnResult::Shop { kind },
             shops::ShopTarget::Npc(i) => {
                 let npc = self.monsters.slot(i);
-                if npc.cell == 0x6c {
-                    self.message = "King transactions are not verified/implemented.".into();
-                    return TurnResult::Blocked;
-                }
-                let text = format!("Unverified conversation: {}", self.dialogue_for(npc.x, npc.y));
-                self.message = text.clone();
-                TurnResult::Talk { text }
+                TurnResult::Service { kind: crate::services::ServiceKind::Npc { cell: npc.cell, behavior: self.monsters.behavior(i) } }
             }
             shops::ShopTarget::None => {
                 self.message = "No response (dungeon/space transactions remain unsupported).".into();
@@ -614,23 +621,20 @@ impl PlayState {
         }
     }
 
-    fn dialogue_for(&self, x: u8, y: u8) -> String {
-        let slot = (0..32).find(|&i| {
-            let s = self.monsters.slot(i);
-            s.is_occupied() && s.x == x && s.y == y
-        });
-        if let (Some(talk), Some(i)) = (self.talk.as_ref(), slot) {
-            if !talk.dialogues.is_empty() {
-                let d = &talk.dialogues[i % talk.dialogues.len()];
-                return d.rows().join(" ");
-            }
+    /// O pays an adjacent active NPC, not a counter. Dungeon/space command
+    /// routing is not covered by the overhead reference study.
+    pub fn offer(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
         }
-        if let Some(talk) = self.talk.as_ref() {
-            if let Some(d) = talk.dialogues.first() {
-                return d.rows().join(" ");
-            }
+        self.movement_phase = false;
+        if self.in_dungeon() {
+            self.message = "Dungeon offering is not implemented.".into();
+            return TurnResult::Blocked;
         }
-        "They have nothing to say.".into()
+        self.pending = Some(PendingCmd::Offer);
+        self.message = "Offer gold-direction?".into();
+        TurnResult::NeedDirection
     }
 
     fn move_dungeon(&mut self, dx: i32, dy: i32) -> TurnResult {

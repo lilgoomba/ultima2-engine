@@ -121,6 +121,12 @@ impl GameDir {
         AnyMap::parse(&self.read_play(&id.file_name())?, Some(id))
     }
 
+    /// Owned Upgrade's optional attribute-selection flag, SPEC §18.
+    pub fn hotel_selection(&self) -> Result<bool> {
+        let bytes = self.find("U2.CFG").map(std::fs::read).transpose()?;
+        crate::services::hotel_selection_config(bytes.as_deref())
+    }
+
     pub fn load_exe(&self) -> Result<Exe> {
         Exe::new(self.read(REQUIRED_EXE)?)
     }

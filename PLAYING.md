@@ -108,6 +108,7 @@ From a source checkout you can also run a demo that needs no game files
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
 | B / X | Board / X-it a horse, ship, plane or rocket |
 | T then a direction | Transact across a counter; select stock, then Y confirms |
+| O then a direction, then a digit | Offer 0–900 gold to an adjacent NPC; hotel may ask attribute |
 | A then a direction | Attack |
 | R then 0–9 | Ready weapon (0 = hands) |
 | W then 0–9 | Wear armour (0 or 7–9 = skin); W no longer moves west |
@@ -140,9 +141,9 @@ results use the existing window-title interface, not the original text panel.
 Stand next to a counter with the merchant one cell beyond it. Press T, then
 an arrow direction. Signs are not used for identification: town quadrants
 NW/NE/SE contain weapons/armour/horses; village NE/SW/SE contain food/wizard
-spells/cleric spells. Pub/oracle/king/hotel transactions are not implemented.
-Directly adjacent NPCs are not retail counters; their conversations remain
-explicitly unverified.
+spells/cleric spells. Town SW is the pub; village NW is the oracle.
+Directly adjacent NPCs use their verified behavior-indexed TLK or EXE response,
+not a retail counter. A king immediately takes tribute if affordable.
 
 Weapons offer 1–8, armour 1–6; spell shops offer 1–6 and require the matching
 class. Choose a digit to see the exact quote, then Y to buy; any other key
@@ -159,15 +160,41 @@ return outdoors and save with Q.
 Class/race decoding is corrected to their original zero-based fields; save
 bytes are preserved, not migrated. Shops still use the window-title UI.
 
+### Services and offers
+
+T + direction at the pub:1 buys a drink immediately,2 asks a one-digit tip
+(0–9 gold); other digits end the transaction. No Y/N confirmation. At an
+oracle, choose0–9 to pay that many hundreds of gold for the corresponding clue;
+0 gives a free clue. The king takes50 gold immediately and raises HP by
+300/200/100/0 depending on the current HP range; payment still occurs at the cap.
+Prices are read from your EXE rather than embedded in the engine.
+
+O + direction targets an adjacent active NPC, then a digit offers0–900 gold.
+Most recipients only thank you. The appropriate2112 town NPCs can deliver
+quest weapons, the ring (if earned), weapon gifts or Hotel California training.
+Training adds4 times the offer digit to an attribute, capped99. Your U2.CFG
+byte5 bit0 selects the Upgrade's1–6 attribute menu; without it, the verified
+random-selection path applies and can waste the offer. Payment happens before
+attribute selection: invalid digits do **not** refund it. This is not a night
+stay or HP-healing hotel. Quest transactions are tested in staged scenarios;
+normal space travel to earn the ring is still missing.
+
+Numeric service prompts and T/O direction prompts ignore Escape/non-digits.
+0 is often a real free transaction, not a universal cancel key. Each finished
+service, failed payment or invalid choice runs one overhead phase with no food;
+intermediate prompts run none. Walk outside and Q to persist the results.
+
 ## 5. What is not here yet
 
 Space travel, character creation and the Minax endgame are missing. Dungeon
 combat, ship cannons and spellcasting are not implemented.
-Pub/hotel/oracle/king transactions remain unsupported; NPC conversations and
-boarding retain provisional mechanics; dungeon/tower
+Boarding retains provisional mechanics; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
 crawler. The original death menu is absent; death blocks saving. Sleep phases
 advance automatically without original presentation timing. See SPEC §§13–15
 for the specific stand-ins and verified overhead combat scope. Time-door travel
 and overhead combat are checked against the owned Upgrade executable, but the
 whole game is not yet faithful.
+
+See [release readiness](docs/RELEASE_READINESS.md) for the maintained gameplay
+gaps, regression coverage and mandatory uncheated completion test.

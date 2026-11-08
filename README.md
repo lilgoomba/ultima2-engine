@@ -32,13 +32,17 @@ with SDL2, from a written specification. Linux first.
   Enemies act even when you pass. Retail weapons, armour, food, cleric/wizard
   spells and horses now use independently verified T-direction, counter/quadrant
   identification, quotes, BCD prices, payment and wrapping delivery (§17).
-  Transports, talk and top-down dungeons still include unverified stand-ins. Dungeon combat, ship
+  Pub/oracle, king tribute, behavior-indexed NPC dialogue and O offers
+  (hotel training and quest rewards) are independently verified in §18.
+  Transports and top-down dungeons still include unverified stand-ins. Dungeon combat, ship
   cannons, spellcasting and Minax remain missing. R/W/M now select a weapon,
   armour or spell by digit, with verified ownership/attribute rules and saves. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,
   in conflict, or unknown.
+* [`docs/RELEASE_READINESS.md`](docs/RELEASE_READINESS.md): release gates,
+  tested/untested/stand-in inventory and the required uncheated full playthrough.
 
 ![demo screenshot (procedural placeholder art, not Origin's)](docs/demo.png)
 

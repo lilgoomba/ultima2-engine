@@ -56,16 +56,24 @@ pub enum ShopTarget {
     Npc(usize),
     Shop(ShopKind),
 }
+/// Original active NPC priority; O uses this even outdoors.
+pub fn adjacent_npc(p: &PlayerRecord, mon: &MapMonsters, dx: i32, dy: i32) -> Option<usize> {
+    if !matches!((dx, dy), (1, 0) | (-1, 0) | (0, 1) | (0, -1)) {
+        return None;
+    }
+    let (x, y) = (p.x() as i32 + dx, p.y() as i32 + dy);
+    (1..32).rev().find(|&i| {
+        let s = mon.slot(i);
+        s.cell != 0 && s.x as i32 == x && s.y as i32 == y
+    })
+}
 /// Original target priority and counter/quadrant dispatch. No sign scanning.
 pub fn target(p: &PlayerRecord, id: MapId, map: &WorldMap, mon: &MapMonsters, dx: i32, dy: i32) -> ShopTarget {
     if !matches!((dx, dy), (1, 0) | (-1, 0) | (0, 1) | (0, -1)) {
         return ShopTarget::None;
     }
     let (x, y) = (p.x() as i32 + dx, p.y() as i32 + dy);
-    if let Some(i) = (1..32).rev().find(|&i| {
-        let s = mon.slot(i);
-        s.cell != 0 && s.x as i32 == x && s.y as i32 == y
-    }) {
+    if let Some(i) = adjacent_npc(p, mon, dx, dy) {
         return if id.ones() != 0 { ShopTarget::Npc(i) } else { ShopTarget::None };
     }
     if id.ones() == 0 || id.ones() > 3 {
