@@ -10,7 +10,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
 use u2_assets::map::{AnyMap, MapId, MapKind};
-use u2_assets::monsters::MapMonsters;
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
 use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_dungeon_level, render_world};
@@ -38,9 +37,10 @@ USAGE:
 The game files are located automatically (see PLAYING.md) unless --game-dir
 is given. With a saved character this build walks outdoor and town maps,
 enters villages/towns/castles, talks (T), shops, boards transports (B/X),
-fights (A or walk into a creature), and crawls dungeons/towers (K/D, G).
+fights on overhead maps (A then direction), and crawls dungeons/towers (K/D, G).
 Q writes PLAYER.U2 (outdoors only). Resume uses the saved world and craft.
-Combat, talk, shops and dungeon rules still include unverified stand-ins;
+Overhead combat is trace-verified; talk, shops and dungeons retain stand-ins.
+Dungeon combat, cannons, spells, ready/wear controls and Minax are missing;
 see SPEC. Earth time doors support era travel; space, creation and the endgame
 are not implemented. Step into a door; P waits without food cost.
 --preview opens the scrollable map viewer. For a demo without game files:
@@ -294,7 +294,13 @@ fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
         },
         _ => match g.load_play_map(dest) {
             Ok(AnyMap::World(w)) => {
-                let mon = g.load_play_monsters(dest).unwrap_or_else(|_| MapMonsters::empty());
+                let mon = match g.load_play_monsters(dest) {
+                    Ok(mon) => mon,
+                    Err(e) => {
+                        st.message = format!("{dest}: {e}");
+                        return;
+                    }
+                };
                 let talk = g.load_play_talk(dest).ok();
                 st.arrive(dest, w, mon, talk);
             }
@@ -307,6 +313,10 @@ fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
 fn save_game(g: &GameDir, st: &mut PlayState) {
     if !st.outdoors() {
         st.message = "Only outdoors!".into();
+        return;
+    }
+    if !st.alive() {
+        st.message = "Cannot save after death.".into();
         return;
     }
     let mut maps: Vec<_> = st.visited_worlds.iter().map(|(id, map, _)| (*id, map)).collect();
@@ -362,14 +372,16 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let exe = g.load_exe().map_err(|e| e.to_string())?;
     let door_table = exe.time_doors().map_err(|e| e.to_string())?;
+    let combat_rules = exe.overhead_combat().map_err(|e| e.to_string())?;
     let map_id = pick_planet(g, a.map.as_deref(), &player)?;
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
     };
-    let mon = g.load_play_monsters(map_id).unwrap_or_else(|_| MapMonsters::empty());
+    let mon = g.load_play_monsters(map_id).map_err(|e| e.to_string())?;
     let mut st = PlayState::new(player, world, map_id);
     st.monsters = mon;
     st.enable_time_doors(door_table).map_err(|e| e.to_string())?;
+    st.combat_rules = Some(combat_rules);
     if let Some((x, y)) = a.start {
         st.player.set_pos(x.clamp(0, 63) as u8, y.clamp(0, 63) as u8);
     }
@@ -455,6 +467,13 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
         );
         canvas.window_mut().set_title(&status).map_err(|e| e.to_string())?;
 
+        if st.alive() && st.combat_status.sleep != 0 {
+            st.pending = None;
+            st.movement_phase = false;
+            st.message = "Asleep".into();
+            st.finish_turn();
+            continue;
+        }
         for ev in events.poll_iter() {
             match ev {
                 Event::Quit { .. } | Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
@@ -510,6 +529,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         };
                         continue;
                     }
+                    st.movement_phase = false;
                     match k {
                         Keycode::P => {
                             {
@@ -593,6 +613,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use u2_assets::monsters::MapMonsters;
     #[test]
     fn startup_uses_saved_map_and_errors_instead_of_substituting_earth() {
         let dir = std::env::temp_dir().join(format!("u2-resume-{}", std::process::id()));
@@ -841,6 +862,64 @@ mod tests {
         assert_eq!(st.visited_worlds.len(), 1);
         assert_eq!(st.visited_worlds[0].0, id);
         assert_eq!(st.visited_worlds[0].1.cell(x as usize, y as usize), 8);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn owned_combat_command_rewards_and_monsters_round_trip_in_temporary_save() {
+        use u2_assets::battle::CombatRng;
+        use u2_assets::map::{AnyMap, WorldMap};
+        use u2_assets::monsters::MonsterSlot;
+        use u2_assets::save::off;
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(root).unwrap();
+        let rules = owned.load_exe().unwrap().overhead_combat().unwrap();
+        let dir = std::env::temp_dir().join(format!("u2-combat-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = MapId::parse("MAPX20").unwrap();
+        let master = vec![8; 4096];
+        std::fs::write(dir.join("MAPX20"), &master).unwrap();
+        std::fs::write(dir.join("MONX20"), vec![0; 256]).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let mut p = owned.load_player().unwrap();
+        p.set_map_id(id).unwrap();
+        p.set_pos(10, 10);
+        p.set_hits(4000);
+        p.set_food(100);
+        p.set_gold(9999);
+        p.set_experience(9999);
+        p.set_byte(off::STR, 0x99);
+        p.set_byte(off::AGI, 0x99);
+        p.set_ready_weapon(9);
+        let mut st = PlayState::new(p, WorldMap::parse_named(&master, Some(id)).unwrap(), id);
+        st.combat_rules = Some(rules);
+        st.combat_rng = CombatRng::seeded(0);
+        st.monsters.set_slot(31, MonsterSlot { x: 11, y: 10, hits: 3, cell: 48, terrain: 8 });
+        st.map.set_cell(11, 10, 48);
+        assert_eq!(st.try_move(1, 0), TurnResult::Blocked);
+        assert_eq!(st.start_attack(), TurnResult::NeedDirection);
+        let r = st.direction(1, 0);
+        assert_eq!(r, TurnResult::Combat { dealt: 56, killed: true });
+        assert_eq!(st.map.cell(11, 10), 8);
+        assert_eq!(st.monsters.slot(31).cell, 0);
+        apply_result(&g, &mut st, r);
+        assert_eq!(st.player.hits(), 4000);
+        assert_eq!(st.player.food(), 100);
+        assert!(st.player.gold() < 17);
+        assert!(st.player.experience() < 4);
+        save_game(&g, &mut st);
+        assert!(st.message.starts_with("Saved"), "{}", st.message);
+        let saved = g.load_player().unwrap();
+        assert_eq!(saved.gold(), st.player.gold());
+        assert_eq!(saved.experience(), st.player.experience());
+        assert_eq!(g.load_play_monsters(id).unwrap(), st.monsters);
+        let AnyMap::World(map) = g.load_play_map(id).unwrap() else { panic!("world") };
+        assert_eq!(map, st.map);
+        assert_eq!(std::fs::read(dir.join("MAPX20")).unwrap(), master);
+        assert_eq!(std::fs::read(dir.join("MONX20")).unwrap(), vec![0; 256]);
+        st.game_over = true;
+        save_game(&g, &mut st);
+        assert_eq!(st.message, "Cannot save after death.");
+        assert_eq!(g.load_player().unwrap(), saved);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

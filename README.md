@@ -12,7 +12,7 @@ with SDL2, from a written specification. Linux first.
   * `EGATILES` and `CGATILES` (16×16, 65 tiles)
   * `MAPXnn` / `MAPGnn` planet, town, dungeon and tower maps
   * `TLKXnn` / `TLKGnn` talk files (bit-7 "encryption")
-  * `MONxnn` / `MONgnn` (32 slots: x, y, hits, cell, terrain) and `MONSTERS` (size; global layout still unknown)
+  * `MONxnn` / `MONgnn` (32 parallel slots: position, HP, cell, terrain, behavior, wander deltas) and `MONSTERS` (legacy first-person drawing streams, not combat stats)
   * `PLAYER` / `PLAYER.U2/PLAYER` saves (name, sex/race/class, stats, hits, food, gold, position, inventory)
   * runtime strings, era labels and the Earth time-door table from the user's `ULTIMAII.EXE`
   * `PIC*` CGA screens and the Upgrade's `PIC*.EGA` pictures
@@ -24,12 +24,14 @@ with SDL2, from a written specification. Linux first.
   enter, Space/P to pass, T to talk or shop, B/X to board, A to attack,
   Q to save outdoors into `PLAYER.U2/`). Resume now uses the recorded world,
   transport and packed-decimal resources. Foot steps cost 0.19 food,
-  Space waits for 0.10 and P passes for free on overhead maps. The older
-  Earth time doors now rotate every eight outdoor turns, support foot/horse/plane
+  Space waits for 0.10 and P passes for free on overhead maps. Earth time doors now rotate every eight outdoor turns, support foot/horse/plane
   travel, and preserve visited map/MON mutations and door phase across Q/resume.
-  Step into a door (not E); ships/rockets cannot pass. The older
-  combat, shops, transports, talk and top-down dungeon rules include
-  unverified stand-ins; see the fidelity audit in SPEC. This is not a
+  Step into a door (not E); ships/rockets cannot pass. Overhead A + direction
+  attacks, equipment-dependent accuracy/damage, rewards, monster turns,
+  status attacks and runtime EXE spawns are now independently trace-verified.
+  Enemies act even when you pass. Shops, transports, talk and top-down dungeons
+  still include unverified stand-ins; see SPEC §§13–15. Dungeon combat, ship
+  cannons, spellcasting, ready/wear controls and Minax remain missing. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,

@@ -1,8 +1,9 @@
 //! One turn of play: outdoor and town movement, boarding, combat, talking,
 //! shops, and dungeon/tower crawling. Written from docs/SPEC.md.
 
+use crate::battle::{self, AttackOutcome, CombatRng, CombatStatus, OverheadRules};
 use crate::map::{DungeonCell, DungeonMap, MapId, MapKind, Terrain, WorldMap, DUNGEON_SIDE, MAP_HEIGHT, MAP_WIDTH};
-use crate::monsters::{MapMonsters, MonsterSlot};
+use crate::monsters::MapMonsters;
 use crate::rules::{can_step, enter_destination, wrap, TileEffect, TransportKind, FOOT_MOVE_HUNDREDTHS, HORSE_MOVE_HUNDREDTHS, WAIT_HUNDREDTHS};
 use crate::save::PlayerRecord;
 use crate::shops::{self, ShopKind};
@@ -26,7 +27,7 @@ pub enum TurnResult {
     Moved,
     Passed,
     Blocked,
-    /// A creature was struck. `killed` is set when its hits reached 0.
+    /// A creature was struck. `killed` requires damage strictly greater than HP.
     Combat {
         dealt: u8,
         killed: bool,
@@ -85,6 +86,12 @@ pub struct PlayState {
     pub time_doors: Option<TimeDoorTable>,
     /// Departed outdoor worlds, with their mutations; current world is separate.
     pub visited_worlds: Vec<(MapId, WorldMap, MapMonsters)>,
+    pub combat_rules: Option<OverheadRules>,
+    pub combat_rng: CombatRng,
+    pub combat_status: CombatStatus,
+    pub movement_phase: bool,
+    /// Death is a subtraction borrow, not simply a zero hit-point balance.
+    pub game_over: bool,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -108,6 +115,11 @@ impl PlayState {
             return_position: None,
             time_doors: None,
             visited_worlds: Vec::new(),
+            combat_rules: None,
+            combat_rng: CombatRng::from_clock(),
+            combat_status: CombatStatus::default(),
+            movement_phase: false,
+            game_over: false,
         }
     }
 
@@ -120,11 +132,36 @@ impl PlayState {
     /// Caller invokes once after resolving a completed command, never for an
     /// intermediate prompt or failed world load. The binary owns this boundary.
     pub fn finish_turn(&mut self) {
-        if self.alive() && self.outdoors() {
-            if let Some(table) = &self.time_doors {
-                table.advance(&mut self.player, self.map_id, &mut self.map, &self.monsters);
+        if !self.alive() || self.in_dungeon() {
+            return;
+        }
+        if let Some(rules) = &self.combat_rules {
+            let report = battle::monsters_turn(
+                &mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id },
+                self.transport,
+                self.movement_phase,
+                &mut self.combat_status,
+                rules,
+                &mut self.combat_rng,
+            );
+            if report.died {
+                self.game_over = true;
+                self.message = "You have died!".into();
+                return;
+            }
+            if report.damage != 0 {
+                self.message.push_str(&format!("  Enemy damage: {}", report.damage));
+            }
+            for event in report.events {
+                self.message.push_str(&format!("  {event}"));
             }
         }
+        if self.outdoors() {
+            if let Some(table) = &self.time_doors {
+                table.advance(&mut self.player, self.map_id, &mut self.map);
+            }
+        }
+        self.combat_status.tick();
     }
 
     /// Food on the verified walking/horse/taxi door-entry path.
@@ -160,7 +197,7 @@ impl PlayState {
     }
 
     pub fn alive(&self) -> bool {
-        self.player.hits() > 0
+        !self.game_over
     }
 
     pub fn actor_tile(&self) -> u8 {
@@ -180,6 +217,9 @@ impl PlayState {
         if food < hundredths {
             self.player.set_food_hundredths(0);
             self.player.set_hits(0);
+            self.player.set_gold(0);
+            self.player.set_experience(0);
+            self.game_over = true;
             self.message = "You have starved!".into();
             TurnResult::Starved
         } else {
@@ -190,21 +230,29 @@ impl PlayState {
 
     /// P is a command that passes without food cost on an overhead map.
     pub fn pass(&mut self) -> TurnResult {
-        if self.player.hits() == 0 {
+        if !self.alive() {
             return TurnResult::Dead;
         }
         self.message.clear();
         self.pending = None;
+        self.movement_phase = false;
+        if self.combat_status.sleep != 0 {
+            return TurnResult::Passed;
+        }
         self.consume_food(if self.in_dungeon() { WAIT_HUNDREDTHS } else { 0 })
     }
 
     /// Space (and idle timeout in the original) subtracts ten hundredths.
     pub fn wait(&mut self) -> TurnResult {
-        if self.player.hits() == 0 {
+        if !self.alive() {
             return TurnResult::Dead;
         }
         self.message.clear();
         self.pending = None;
+        self.movement_phase = false;
+        if self.combat_status.sleep != 0 {
+            return TurnResult::Passed;
+        }
         self.consume_food(WAIT_HUNDREDTHS)
     }
 
@@ -225,6 +273,14 @@ impl PlayState {
             return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
         }
         self.pending = None;
+        if self.combat_status.sleep != 0 {
+            self.message = "Asleep".into();
+            return TurnResult::Passed;
+        }
+        if self.combat_status.legs != 0 {
+            self.message = "Legs paralyzed!".into();
+            return TurnResult::Blocked;
+        }
         if self.in_dungeon() {
             return self.move_dungeon(dx, dy);
         }
@@ -269,8 +325,9 @@ impl PlayState {
             return TurnResult::Blocked;
         }
         let effect = TileEffect::of(terrain);
-        if matches!(effect, TileEffect::Combat) {
-            return self.attack_at(nx, ny);
+        if matches!(effect, TileEffect::Combat | TileEffect::Npc) && !matches!(self.transport, TransportKind::Plane | TransportKind::Ship) {
+            self.message = "Invalid move! Use A then a direction to attack.".into();
+            return TurnResult::Blocked;
         }
         if !can_step(terrain, self.transport) {
             self.message = "Invalid move!".into();
@@ -281,6 +338,7 @@ impl PlayState {
         if r == TurnResult::Starved {
             r
         } else {
+            self.movement_phase = !self.movement_phase;
             self.message.clear();
             TurnResult::Moved
         }
@@ -464,6 +522,18 @@ impl PlayState {
     }
 
     pub fn start_attack(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        self.movement_phase = false;
+        if self.combat_status.arms != 0 {
+            self.message = "Arms paralyzed!".into();
+            return TurnResult::Blocked;
+        }
+        if self.combat_status.sleep != 0 {
+            self.message = "Asleep".into();
+            return TurnResult::Passed;
+        }
         self.pending = Some(PendingCmd::Attack);
         self.message = "Attack--".into();
         TurnResult::NeedDirection
@@ -476,65 +546,27 @@ impl PlayState {
                     self.message = "No foe there.".into();
                     return TurnResult::Blocked;
                 }
-                let nx = if self.outdoors() { wrap(self.player.x() as i32 + dx, MAP_WIDTH) } else { (self.player.x() as i32 + dx).clamp(0, 63) as u8 };
-                let ny = if self.outdoors() { wrap(self.player.y() as i32 + dy, MAP_HEIGHT) } else { (self.player.y() as i32 + dy).clamp(0, 63) as u8 };
-                self.attack_at(nx, ny)
+                self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy)
             }
             None => self.try_move(dx, dy),
         }
     }
 
-    fn attack_at(&mut self, x: u8, y: u8) -> TurnResult {
-        let terrain = self.terrain_at(x, y);
-        if TileEffect::of(terrain) != TileEffect::Combat && !matches!(terrain, Terrain::SeaMonster) {
-            self.message = "No foe there.".into();
-            return TurnResult::Blocked;
-        }
-        let Some(idx) = (0..32).find(|&i| {
-            let s = self.monsters.slot(i);
-            s.is_occupied() && s.x == x && s.y == y
-        }) else {
-            // Creature drawn on the map without a slot (or sea monster): still resolvable.
-            return self.finish_kill(x, y, None, 16);
-        };
-        let slot = self.monsters.slot(idx);
-        let dealt = strike_damage(&self.player);
-        let hits = slot.hits.saturating_sub(dealt);
-        if hits == 0 {
-            let raw_terrain = slot.terrain;
-            self.monsters.set_slot(idx, MonsterSlot::empty());
-            self.finish_kill(x, y, Some(raw_terrain), dealt)
-        } else {
-            let mut s = slot;
-            s.hits = hits;
-            self.monsters.set_slot(idx, s);
-            // A token counter-blow so combat is not free.
-            let counter = (slot.tile_id() / 4).max(1);
-            let hp = self.player.hits().saturating_sub(counter as u16);
-            self.player.set_hits(hp);
-            self.message = format!("Hit! ({dealt})");
-            if hp == 0 {
-                self.message = "You have died!".into();
-                return TurnResult::Dead;
+    fn attack_at(&mut self, x: i32, y: i32) -> TurnResult {
+        match battle::attack(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng) {
+            AttackOutcome::Miss => {
+                self.message = "Attack--Miss".into();
+                TurnResult::Combat { dealt: 0, killed: false }
             }
-            TurnResult::Combat { dealt, killed: false }
+            AttackOutcome::UnsupportedMinax => {
+                self.message = "Minax encounter is not implemented.".into();
+                TurnResult::Blocked
+            }
+            AttackOutcome::Hit { damage, killed, gold, experience } => {
+                self.message = if killed { format!("Killed--Gold+{gold} Exp.+{experience}") } else { format!("Hit! ({damage})") };
+                TurnResult::Combat { dealt: damage, killed }
+            }
         }
-    }
-
-    fn finish_kill(&mut self, x: u8, y: u8, restore: Option<u8>, dealt: u8) -> TurnResult {
-        if let Some(t) = restore {
-            self.map.set_cell(x as usize, y as usize, t);
-        } else {
-            // Unknown underneath: default to grass (planet) or empty (town).
-            let fill = if self.outdoors() { 2 * 4 } else { 29 * 4 };
-            self.map.set_cell(x as usize, y as usize, fill);
-        }
-        let gold = (dealt as u16).max(1) * 2;
-        let exp = (dealt as u16).max(1);
-        self.player.set_gold(self.player.gold().saturating_add(gold));
-        self.player.set_experience(self.player.experience().saturating_add(exp));
-        self.message = format!("Killed--Gold+{gold}  Exp.+{exp}");
-        TurnResult::Combat { dealt, killed: true }
     }
 
     /// T)ransact with an adjacent (or current) NPC or shopkeeper.
@@ -788,15 +820,6 @@ impl PlayState {
     }
 }
 
-/// Damage of one blow: ready-weapon index plus a fraction of Strength.
-/// The exact original formula is not yet restated from the executable;
-/// this is a conservative stand-in that scales with both fields.
-fn strike_damage(p: &PlayerRecord) -> u8 {
-    let w = p.ready_weapon().max(1);
-    let s = (p.strength() / 8).max(1);
-    w.saturating_add(s)
-}
-
 /// Original E)nter village/town/castle routines all set DS:0/1 to (31,62).
 fn entry_square(_map: &WorldMap) -> (u8, u8) {
     (31, 62)
@@ -806,6 +829,7 @@ fn entry_square(_map: &WorldMap) -> (u8, u8) {
 mod tests {
     use super::*;
     use crate::map::{MapGroup, MAP_CORE_SIZE};
+    use crate::monsters::MonsterSlot;
     use crate::save::off;
 
     fn grass_world() -> (PlayerRecord, WorldMap) {
@@ -861,18 +885,21 @@ mod tests {
 
     #[test]
     fn combat_kills_and_restores_terrain() {
-        let (p, map) = grass_world();
+        let (mut p, map) = grass_world();
+        p.set_byte(off::AGI, 0x99);
         let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
         let mut mon = MapMonsters::empty();
-        mon.set_slot(0, MonsterSlot { x: 6, y: 5, hits: 4, cell: 12 * 4, terrain: 2 * 4 });
+        mon.set_slot(1, MonsterSlot { x: 6, y: 5, hits: 4, cell: 12 * 4, terrain: 2 * 4 });
         st.monsters = mon;
-        let r = st.try_move(1, 0); // into the orc at (6,5)
+        assert_eq!(st.try_move(1, 0), TurnResult::Blocked); // no automatic bump attack
+        assert_eq!(st.start_attack(), TurnResult::NeedDirection);
+        let r = st.direction(1, 0);
         match r {
             TurnResult::Combat { killed, .. } => assert!(killed, "{r:?}"),
             other => panic!("{other:?}"),
         }
         assert_eq!(st.terrain_at(6, 5), Terrain::Grass);
-        assert!(!st.monsters.slot(0).is_occupied());
+        assert!(!st.monsters.slot(1).is_occupied());
         assert!(st.player.gold() > 200);
         assert!(st.player.experience() > 0);
     }
@@ -994,5 +1021,75 @@ mod tests {
         assert_eq!((st.player.x(), st.player.y()), (7, 5));
         assert_eq!(st.player.raw[0x5A], 0xAB);
         assert!(st.return_position.is_none());
+    }
+    fn enable_synthetic_combat(st: &mut PlayState) {
+        st.combat_rules = Some(OverheadRules { spawns: [battle::SpawnRule { terrain: 255, cell: 48, hits: 16 }; 9] });
+        st.combat_rng = CombatRng { state: [0, 0, 0, 55, 0, 199] };
+    }
+    #[test]
+    fn overhead_turns_advance_ai_on_pass_and_statuses_block_only_verified_actions() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        enable_synthetic_combat(&mut st);
+        st.monsters.set_slot(31, MonsterSlot { x: 8, y: 4, hits: 64, cell: 48, terrain: 8 });
+        st.map.set_cell(8, 4, 48);
+        st.pass();
+        st.finish_turn();
+        assert_eq!((st.monsters.slot(31).x, st.monsters.slot(31).y), (7, 4)); // town and ship block the diagonal/Y attempts
+        st.combat_status.legs = 2;
+        let before = st.player.food_hundredths();
+        assert_eq!(st.try_move(0, -1), TurnResult::Blocked);
+        st.finish_turn();
+        assert_eq!(st.combat_status.legs, 1);
+        assert_eq!(st.player.food_hundredths(), before);
+        st.combat_status.arms = 2;
+        assert_eq!(st.start_attack(), TurnResult::Blocked);
+        st.finish_turn();
+        assert_eq!(st.combat_status.arms, 1);
+        assert!(st.pending.is_none());
+    }
+    #[test]
+    fn exact_zero_hits_survives_until_borrow_and_combat_death_clears_resources() {
+        let (mut p, mut map) = grass_world();
+        p.set_pos(10, 10);
+        p.set_hits(9999);
+        map.set_cell(11, 10, 48);
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        enable_synthetic_combat(&mut st);
+        st.monsters.set_slot(31, MonsterSlot { x: 11, y: 10, hits: 16, cell: 48, terrain: 8 });
+        let mut trial = st.clone();
+        trial.finish_turn();
+        let damage = 9999 - trial.player.hits();
+        assert!(damage > 0);
+        st.player.set_hits(damage);
+        st.finish_turn();
+        assert_eq!(st.player.hits(), 0);
+        assert!(st.alive());
+        st.combat_rng = CombatRng { state: [0, 0, 0, 55, 0, 199] };
+        st.finish_turn();
+        assert!(!st.alive());
+        assert_eq!(st.message, "You have died!");
+        assert_eq!((st.player.food(), st.player.gold(), st.player.experience()), (0, 0, 0));
+    }
+    #[test]
+    fn monster_moves_before_door_rotation_and_suppresses_opening() {
+        let (mut p, mut map) = grass_world();
+        let id = MapId { group: MapGroup::X, number: 20 };
+        let data: Vec<_> = (0..5).flat_map(|e| (0..4).flat_map(move |s| [10 + s * 3, 10 + e * 3])).collect();
+        let table = TimeDoorTable::parse(&data).unwrap();
+        let (x, y) = table.position(id, 1).unwrap();
+        p.set_pos(x + 1, y);
+        p.set_byte(off::DOOR_COUNTDOWN, 1);
+        p.set_byte(off::DOOR_TERRAIN, 8);
+        map.set_cell((x - 1) as usize, y as usize, 48);
+        let mut st = PlayState::new(p, map, id);
+        enable_synthetic_combat(&mut st);
+        st.enable_time_doors(table).unwrap();
+        st.monsters.set_slot(31, MonsterSlot { x: x - 1, y, hits: 64, cell: 48, terrain: 8 });
+        st.pass();
+        st.finish_turn();
+        assert_eq!((st.monsters.slot(31).x, st.monsters.slot(31).y), (x, y));
+        assert_eq!(st.player.byte(off::DOOR_INDEX), 2);
+        assert_eq!(st.map.cell(x as usize, y as usize), 48);
     }
 }

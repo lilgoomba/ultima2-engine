@@ -2,10 +2,10 @@
 //! file). See docs/SPEC.md §7.
 //!
 //! Each per-map file is a 256-byte core (optional 128-byte DOS trailer)
-//! holding five parallel arrays of 32 slots: X, Y, hits, the map cell
-//! currently occupied (tile id × 4), and the terrain byte that was
-//! underneath the creature. `MONSTERS` is a 2048-byte core plus the same
-//! optional trailer; its inner layout is not fully established yet and is
+//! holding eight parallel arrays of 32 slots: X, Y, hits, the map cell
+//! currently occupied (tile id × 4), underlying terrain, town behavior,
+//! and two signed wander deltas. `MONSTERS` is a 2048-byte core plus the same
+//! optional trailer; it contains legacy first-person drawing point streams and is
 //! preserved verbatim.
 
 use crate::error::Result;
@@ -83,6 +83,28 @@ impl MapMonsters {
         self.raw[MAP_MONSTER_SLOTS * 4 + i] = s.terrain;
     }
 
+    /// Town behavior and signed wander deltas occupy the final three arrays.
+    pub fn behavior(&self, i: usize) -> u8 {
+        self.raw.get(160 + i).copied().unwrap_or(0)
+    }
+
+    pub fn set_behavior(&mut self, i: usize, mode: u8) {
+        if i < 32 && self.raw.len() == 256 {
+            self.raw[160 + i] = mode;
+        }
+    }
+
+    pub fn wander(&self, i: usize) -> (i8, i8) {
+        (self.raw.get(192 + i).copied().unwrap_or(0) as i8, self.raw.get(224 + i).copied().unwrap_or(0) as i8)
+    }
+
+    pub fn set_wander(&mut self, i: usize, x: i8, y: i8) {
+        if i < 32 && self.raw.len() == 256 {
+            self.raw[192 + i] = x as u8;
+            self.raw[224 + i] = y as u8;
+        }
+    }
+
     pub fn slots(&self) -> impl Iterator<Item = MonsterSlot> + '_ {
         (0..MAP_MONSTER_SLOTS).map(|i| self.slot(i))
     }
@@ -98,10 +120,34 @@ pub struct GlobalMonsters {
     pub raw: Vec<u8>,
 }
 
+/// One point in a legacy MONSTERS drawing stream; not a combat statistic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonsterDrawingPoint {
+    pub x: u8,
+    pub y: u8,
+    pub color: u8,
+}
+
 impl GlobalMonsters {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let (core, _) = split_core_trailer(data, GLOBAL_MONSTER_CORE)?;
         Ok(GlobalMonsters { raw: core.to_vec() })
+    }
+
+    /// Decode a terminated point stream at a runtime-selected offset. Eight
+    /// 256-byte pages are addressable; page zero also has substream offsets.
+    pub fn drawing_at(&self, offset: usize) -> Result<Vec<MonsterDrawingPoint>> {
+        let mut i = offset;
+        let mut points = Vec::new();
+        while let Some(&x) = self.raw.get(i) {
+            if x == 0 {
+                return Ok(points);
+            }
+            let packed = *self.raw.get(i + 1).ok_or_else(|| crate::error::AssetError::Invalid("truncated MONSTERS point".into()))?;
+            points.push(MonsterDrawingPoint { x, y: packed & 31, color: packed >> 5 });
+            i += 2;
+        }
+        Err(crate::error::AssetError::Invalid("unterminated MONSTERS drawing".into()))
     }
 }
 
@@ -147,5 +193,29 @@ mod tests {
         tail.extend(vec![0u8; 128]);
         assert_eq!(GlobalMonsters::parse(&tail).unwrap().raw.len(), 2048);
         assert!(GlobalMonsters::parse(&[0u8; 2175]).is_err());
+    }
+    #[test]
+    fn final_mon_arrays_are_behavior_and_signed_wander_not_unused() {
+        let mut m = MapMonsters::empty();
+        m.set_behavior(31, 0x81);
+        m.set_wander(31, -1, 1);
+        let loaded = MapMonsters::parse(&m.raw).unwrap();
+        assert_eq!(loaded.raw[0xbf], 0x81);
+        assert_eq!(loaded.raw[0xdf], 255);
+        assert_eq!(loaded.raw[0xff], 1);
+        assert_eq!(loaded.behavior(31), 0x81);
+        assert_eq!(loaded.wander(31), (-1, 1));
+    }
+    #[test]
+    fn global_monsters_points_are_bounded_and_color_is_not_an_hp_field() {
+        let mut data = vec![0; GLOBAL_MONSTER_CORE];
+        data[256..261].copy_from_slice(&[10, (3 << 5) | 20, 11, (7 << 5) | 1, 0]);
+        let m = GlobalMonsters::parse(&data).unwrap();
+        assert_eq!(m.drawing_at(256).unwrap(), vec![MonsterDrawingPoint { x: 10, y: 20, color: 3 }, MonsterDrawingPoint { x: 11, y: 1, color: 7 }]);
+        assert!(m.drawing_at(0).unwrap().is_empty());
+        assert!(m.drawing_at(2048).is_err());
+        let m = GlobalMonsters::parse(&vec![1; GLOBAL_MONSTER_CORE]).unwrap();
+        assert!(m.drawing_at(0).is_err());
+        assert!(m.drawing_at(2047).is_err());
     }
 }

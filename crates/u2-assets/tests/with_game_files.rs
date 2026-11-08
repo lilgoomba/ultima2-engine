@@ -398,3 +398,29 @@ fn runtime_time_doors_match_world_terrain_and_saved_active_phase() {
         }
     }
 }
+
+#[test]
+fn owned_global_monsters_decodes_as_bounded_drawing_pages_not_combat_stats() {
+    let Some(g) = game_dir() else { return };
+    let m = g.load_global_monsters().unwrap();
+    let mut points = 0;
+    for page in 0..8 {
+        for p in m.drawing_at(page * 256).unwrap() {
+            assert!(p.y < 32);
+            assert!(p.color < 8);
+            points += 1;
+        }
+    }
+    assert!(points > 0);
+}
+#[test]
+fn runtime_spawn_parameters_are_read_from_the_owned_executable() {
+    let Some(g) = game_dir() else { return };
+    let rules = g.load_exe().unwrap().overhead_combat().unwrap();
+    for r in rules.spawns {
+        assert!(r.terrain < 20);
+        assert!(r.hits > 0);
+        assert_eq!(r.cell % 4, 0);
+        assert!(!matches!(Terrain::from_tile_id(r.cell / 4), Terrain::Other(_)));
+    }
+}

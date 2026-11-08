@@ -25,6 +25,7 @@ pub mod off {
     pub const CLASS: usize = 0x12; // 1..=4
     /// Ready weapon index (0 = hands, 1..=9 = dagger..quicksword).
     pub const READY_WEAPON: usize = 0x2B;
+    pub const SPAWN_COUNTER: usize = 0x2A; // binary, DS:0x60
     pub const MAP_TENS: usize = 0x13;
     pub const MAP_ONES: usize = 0x14;
     pub const STR: usize = 0x15;

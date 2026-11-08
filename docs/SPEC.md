@@ -80,7 +80,7 @@ case-insensitively.
 | `MAPXnn` / `MAPGnn` | 4,096 or 4,224 | Planet, town, dungeon and tower maps (§4, §5) | VERIFIED (original data) |
 | `MONXnn` / `MONGnn` | 256 or 384 | Per-map monster table (§7) | parallel arrays VERIFIED |
 | `TLKXnn` / `TLKGnn` | 256 or 384 | Per-map NPC dialogue (§6) | VERIFIED (original data) [M-talk] |
-| `MONSTERS` | 2,176 | Global monster table (§7) | size VERIFIED (2,048 + 128); layout UNKNOWN |
+| `MONSTERS` | 2,176 | Global drawing data (§7) | size and bounded point encoding VERIFIED; named-stream mapping incomplete |
 | `PLAYER` | 384 | Save template / last save (§8) | size VERIFIED; name field VERIFIED |
 | `PLAYER.U2/PLAYER` | 256 | In-progress save (§8) | size VERIFIED; name field VERIFIED |
 | `PLAYER.U2/MAP*` | 4,096 | Snapshots of maps the save has visited | VERIFIED (original data) [M-size]: always the 64×64 core, no trailer |
@@ -316,15 +316,23 @@ map byte (tile id × 4), and `terrain` equals the original map byte.
 | 0x40 | 32 | Hits |
 | 0x60 | 32 | Current map cell (tile id × 4) |
 | 0x80 | 32 | Original terrain byte (restored when the creature leaves) |
-| 0xA0 | 96 | unused (zeros on the files we checked) |
+| 0xA0 | 32 | Behavior mode (towns); see §15 |
+| 0xC0 | 32 | Wander X delta (signed byte) |
+| 0xE0 | 32 | Wander Y delta (signed byte) |
 
 An empty slot has `cell == 0` and `hits == 0` (coordinates may be stale).
 Town files use the same layout for NPCs (guards, shopkeepers, and so on).
 
-**`MONSTERS` (global).** Size VERIFIED (2,048 + optional 128). The bytes
-look like packed coordinate pairs, but the record grouping is not yet
-established. Layout: **UNKNOWN**. The engine keeps the 2,048-byte core
-verbatim.
+**`MONSTERS` (global).** The 2,048-byte core is legacy first-person
+**drawing data, not monster combat stats**. Its eight 256-byte addressable
+pages contain variable-length point streams. A point has an X byte and a
+second byte containing Y in its low five bits and colour in its top three;
+an X byte of zero terminates a stream. First-page substreams can be selected
+by an EXE offset. The original consumers at file 0x6B0F–0x6B79 pass these
+points, scaled by four, to a drawing routine. This establishes grouping and
+encoding, not the mapping of every stream to a named creature or the Upgrade
+renderer. The decoder preserves the whole core, exposes bounded point reads,
+and does not use this file as a source of guessed combat statistics.
 
 ---
 
@@ -557,11 +565,10 @@ This is **not a complete faithful game**, despite the breadth of controls
 introduced in the preceding milestone. Passing synthetic tests of a guessed
 rule does not verify it against the original. Current stand-ins include:
 
-* Combat: deterministic `weapon + strength/8`, token counter-blows and
-  damage-based gold/experience are **not original formulas**. Walking into
-  an NPC auto-attacks; original attack targeting, hit chance, AI, spawning,
-  drops, armour and special effects need verification. `MON*` parallel
-  arrays are established; the global `MONSTERS` grouping is still UNKNOWN.
+* Overhead combat has been independently traced and replaced as described
+  in §15. Dungeon combat, ship cannons, spellcasting, ready/wear UI and Minax
+  progression are not implemented. The new overhead rules do not validate
+  the old top-down dungeon stand-ins or complete the game.
 * Conversations: NPC slot modulo dialogue count is a heuristic, not a
   verified TLK binding. Excess strings may be buffer residue; do not treat
   them as authentic conversation choices. T chooses a nearby actor instead
@@ -602,7 +609,7 @@ Evidence: an independent local trace of the owned 37,344-byte Upgrade EXE,
 not the untracked draft. No coordinate data, original instructions or
 reference disassembly belongs in this repository. Offsets below identify
 observations, not redistributed game content. [S10] independently corroborates
-four doors, eight-turn changes, occupation suppression and allowed craft.
+four doors, eight-turn changes, map-object suppression and allowed craft.
 The reference study additionally executed the original scheduler in an isolated
 16-bit CPU emulator for 500 reproducible state cases, all 20 routing/arrival
 lookups, and all five transport branches (including decimal entry costs).
@@ -636,8 +643,13 @@ it became zero. On expiry it restores the previous location **only if its
 map byte is still 0xC0**, resets the counter to 8, advances the doubled index
 by 2 modulo 8, and attempts that next location. It opens only if the map byte
 is <0x14 (base terrain tiles 0–4); objects/actors suppress it for that entire
-eight-turn phase. The engine keeps the party separate from terrain, so it
-also explicitly checks party occupation. It does not retry another door or
+eight-turn phase. A deeper combat-era trace establishes that the party is
+composited into a view cache, not into MAP. The scheduler does **not** check
+party coordinates or a MON record independently: a bare terrain byte can
+open even under the party. The preceding milestone's extra party/MON
+occupation guards followed [S10], not the original routine, and have now
+been removed. This correction was verified by executing the original
+scheduler with the party and a separate MON record on the candidate cell. It does not retry another door or
 spawn all four permanently. A countdown of zero wraps to 255 on the next
 turn; it is not silently initialized to 8. At most one Earth door is open.
 
@@ -663,8 +675,110 @@ and revisiting an era retains map and monster mutations. Q writes all visited
 outdoor worlds as well as the current world, not just the last era. Files
 not visited in this process stay untouched. Existing per-file atomic writes
 are not a multi-file transaction (§8). Arrival does not spawn a door under
-the party: later phase occupation checks apply normally. No additional
+the party at arrival: later phases inspect the actual map byte normally. No additional
 invented grace-period or reciprocal-return gate is added.
+
+## 15. Overhead combat and monster turns (2026-11-07)
+
+Reference: local independent study of the owned Upgrade EXE, with findings
+restated here and no original code/data copied into the repository. [S10]
+corroborates broad formulas, but its threshold/bonus descriptions are not
+always exact. Runtime numerical creature parameters come from the owned EXE;
+`MONSTERS` is drawing data (§7), not an HP/reward table.
+
+**A + cardinal direction, no bump attack.** Original target lookup at
+0x25E6 searches occupied MON slots 31 down to 1, matching the adjacent
+coordinate without a 64-cell wrap. Slot 0 cannot be targeted by this path;
+a map icon without a matching record is not a free kill. A misses if no
+record exists or `(random_byte >> 1) >= raw_agility` (0x2DD7). Raw attributes
+are BCD-encoded bytes used as binary values. Hit damage at 0x2DFB is
+`(raw_strength + 8 * ready_weapon) / 4` for valid weapon indices 0–9.
+The equipped weapon is PLAYER 0x2B; no guessed weapon-damage table is needed.
+A hit always triggers town hostility (0x133A): modes for slots 0–7 and the
+struck slot become 1. Misses do not. A strict subtraction borrow kills:
+**damage > current HP**, not >= (0x2E19–0x2E26). Exact damage leaves an active
+zero-HP creature until a subsequent turn changes it. Corpses restore the
+MON underlying terrain and clear the five position/HP/cell/terrain arrays;
+behavior/direction bytes remain as in the original. No terrain guessing.
+Minax's teleport/winning path is explicitly excluded, not awarded a fake kill.
+
+**Rewards and inventory.** The common overhead kill path at 0x2FB4 gives
+BCD gold `(random & 0x17) | 1` (decimal 1/3/5/7/11/13/15/17), then binary
+experience `(random & 3) + 1`. Each is added in decimal with modulo-10,000
+wrap, not based on damage. Counts wrap modulo 100 on these drop paths:
+guards give two keys; thieves have a 1/4 chance of a tool and independently
+select item 1–15 with a random low nibble (zero gives nothing); fighters
+have a 1/4 chance of inventory item 5 plus 1–4 torches; wizards give item 1
+or 2. These decisions and their random-call order are established at
+0x2ED4–0x2F8C; no original item-name/table data is embedded.
+
+**Normal monster turn and armor.** Every completed overhead command runs
+the monster phase before the time-door clock, not just attacks. Outdoor
+slots are processed 31 down to 1; towns process 31 down to 0. Empty cells
+are inactive even if stale HP remains. Mode 0 and modes >=128 are stationary;
+1 pursues/attacks, 2 follows without normal attacks, and 3–127 wanders.
+On outdoor maps mode is ignored. Horse movement alternates a skipped turn
+for most outdoor monsters, except sea monsters, frigates and balrons
+(0x0C7C); non-movement commands reset that phase. A completed move toggles
+it; a blocked step does not. This is transient, not a guessed PLAYER field.
+
+The direction helper at 0x5111 takes the signed sign of an eight-bit
+`(party_coord - monster_coord) * 4`; preserve its wrap quirks rather than
+substituting a shortest-path planner. HP <15 reverses that direction (not
+<=15). If the proposed position is the party, a normal attack is attempted;
+otherwise HP <16 regenerates one point even on a blocked movement attempt.
+Movement tries diagonal, then Y alone, then X alone. Coordinates wrap at 64.
+Sea monsters/frigates require water. Other creatures avoid water, swamp and
+mountains; base terrain below 0x14 and brick 0x70 are allowed, and cell 0x5C
+is additionally allowed for creature cells below 0x78. The transient movement-freeze
+counter at DS:0x26A blocks this movement path (not ordinary melee). Town movement additionally rejects zero
+coordinates. Wandering uses the stored signed deltas, replacing them with
+random signs with probability 1/4, stays within 4..59 on grass/brick and
+rejects a candidate sharing either coordinate with the party (0x1286).
+
+A normal blow connects only when the random byte's high bit is clear and
+its low three bits are >= ready_armor (PLAYER 0x2C). Stamina does not enter
+this code. Connected blows contribute `(current_monster_HP >> 2) + 1` to
+an eight-bit **shared** accumulator; if the party is on forest, the whole
+accumulator is doubled after that contribution (0x0D7D–0x0D9D). After all
+monsters, one random byte is ANDed with the accumulator and 0x77, then one
+is added; interpret that result as BCD damage. Town-map damage additionally
+subtracts `map_ones * 100` (village 100, town 200, castle 300), not a universal
+200 as [S10] suggests. A subtraction borrow causes death; exact balance zero
+is not a borrow. The original combat death path clears hits, food, gold and
+experience (0x0E62). The UI still lacks the original death/menu presentation.
+
+**Special attacks.** Before ordinary movement/attack, creatures within two
+cells on both axes get a 1/8 special-attack roll (0x0CB0). Daemons paralyze
+legs, devils paralyze arms, balrons induce sleep, each for `random & 15`
+turns. Inventory indices 3/4/14 respectively prevent the effect on a further
+roll >=64. Wizards add 64 to the shared damage accumulator regardless of
+armor. A thief reaching the normal-attack branch can steal one random item
+with probability 1/4, even if armor later avoids its normal blow. Status
+counters decrement at the end of the overhead phase; legs block moves,
+arms block A, sleep prevents commands and passes monster turns instead.
+Minax's attack/teleport/endgame, spells and ship cannons remain excluded.
+
+**Runtime spawn parameters.** The outdoor spawn path 0x0E9C–0x106D tries
+one highest free slot 31..1 after existing monsters act. X roll must be <63;
+Y roll must have its high bit clear and is masked to 0..63. The saved binary
+counter DS:0x60 = PLAYER 0x2A increments, chooses a creature by its lowest
+set bit (all-zero is the final case), and rolls back if required terrain is
+absent. Tentative X/Y/underlying-terrain writes to an empty slot persist even
+when a later spawn check fails. The nine required-terrain/cell/initial-HP parameters are immediates
+in the owned EXE, read at runtime from verified file offsets, not copied
+into the engine as a creature table. Newly spawned creatures do not act
+until the next turn. Dungeon spawn tables differ and are not integrated.
+
+**Randomness.** The original byte generator at 0x5417 has six transient
+bytes. Its recurrence adds state[1] + state[4] + 1, then state[5] with the
+first addition's carry, and shifts the result into the front twice. Initial
+state is derived from a clock byte, with the first two bytes incremented
+(0x4B0C). The engine implements this recurrence with deterministic test
+seeding and a host-clock seed in play. DOS input/timer timing and display
+routines are not reproduced cycle-for-cycle; identical random outcomes
+across reloads or emulator sessions are not promised. The state is not put
+into unknown PLAYER bytes because the original does not save it there.
 
 ## Sources
 
@@ -691,3 +805,23 @@ invented grace-period or reciprocal-return gate is added.
 * **[S10]** Gamer Corner Guides, "Game Systems – Ultima II" (decimal
   attributes and fractional food consumption),
   <https://guides.gamercorner.net/ultimaii/game-systems/>
+
+**Execution cross-check.** An external Unicorn harness executes the owned
+original target/attack and overhead-monster routines on synthetic starting
+states, bypassing only audio/video/text output. Fresh Rust results match
+1,009 executions: 500 directed attacks, 500 monster turns, and all nine
+spawn-counter/table branches. Comparisons cover all 256 PLAYER bytes,
+4,096 MAP bytes, 256 MON bytes, six RNG bytes, four status bytes, and the
+death flag. No reference executable, disassembly, extracted parameters or
+comparison fixtures are committed. The optional `combat_reference` test
+reads the outside-repo comparison path from `U2_COMBAT_REFERENCE` alongside
+`U2_GAME_DIR`; ordinary synthetic tests need neither.
+
+**Boundaries.** This verifies the overhead rules above, not complete combat
+or a complete game. Minax's special path, dungeon combat, ship cannons,
+spellcasting and ready/wear commands remain missing. Saved equipment affects
+combat, but cannot yet be changed through the UI. The original death menu,
+messages, sound and sleep presentation timing are not reproduced. DOS clock
+and input timing do not promise the same random sequence as a running DOS
+session; original transient random/status state is not serialized. Existing
+shop/TLK/transport/top-down dungeon stand-ins in §13 remain unverified.

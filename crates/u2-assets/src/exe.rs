@@ -73,6 +73,31 @@ impl Exe {
         Exe { data }
     }
 
+    /// Spawn constants are read from the verified Upgrade instruction operands,
+    /// not embedded as a copied creature table. No damage table is needed.
+    pub fn overhead_combat(&self) -> Result<crate::battle::OverheadRules> {
+        let offsets = [
+            (0xF49, 0xF50, 0xF5C),
+            (0xF69, 0xF70, 0xF7C),
+            (0xF89, 0xF90, 0xF9C),
+            (0xFA9, 0xFB0, 0xFBC),
+            (0xFD9, 0xFDF, 0xFEB),
+            (0xFF8, 0xFFE, 0x100A),
+            (0x1017, 0x101D, 0x1029),
+            (0x1036, 0x103C, 0x1048),
+            (0x1055, 0x105C, 0x1068),
+        ];
+        let mut spawns = [crate::battle::SpawnRule { terrain: 0, cell: 0, hits: 0 }; 9];
+        for (rule, (terrain, cell, hits)) in spawns.iter_mut().zip(offsets) {
+            let read = |i: usize| self.data.get(i).copied().ok_or_else(|| AssetError::Invalid("truncated EXE spawn parameters".into()));
+            *rule = crate::battle::SpawnRule { terrain: read(terrain)?, cell: read(cell)?, hits: read(hits)? };
+            if rule.terrain >= 20 || rule.cell == 0 || rule.cell % 4 != 0 || rule.hits == 0 {
+                return Err(AssetError::Invalid("invalid EXE spawn parameters".into()));
+            }
+        }
+        Ok(crate::battle::OverheadRules { spawns })
+    }
+
     /// Known Upgrade layout only; never scan for plausible coordinates.
     pub fn time_doors(&self) -> Result<crate::time_doors::TimeDoorTable> {
         let start = crate::time_doors::TABLE_OFFSET;

@@ -3,7 +3,6 @@
 
 use crate::error::{AssetError, Result};
 use crate::map::{MapGroup, MapId, WorldMap};
-use crate::monsters::MapMonsters;
 use crate::save::{off, PlayerRecord};
 
 pub const TABLE_OFFSET: usize = 0x2998;
@@ -74,7 +73,7 @@ impl TimeDoorTable {
 
     /// One completed outdoor command, after movement/travel and occupation.
     /// Interiors must not call this. Zero countdown intentionally wraps to 255.
-    pub fn advance(&self, player: &mut PlayerRecord, id: MapId, map: &mut WorldMap, monsters: &MapMonsters) {
+    pub fn advance(&self, player: &mut PlayerRecord, id: MapId, map: &mut WorldMap) {
         if self.position(id, 0).is_none() || player.byte(off::PLANET_STATE) != 0 {
             return;
         }
@@ -89,10 +88,9 @@ impl TimeDoorTable {
         player.set_byte(off::DOOR_COUNTDOWN, 8);
         let (x, y) = self.position(id, index / 2).expect("validated Earth era and door index");
         let cell = map.cell(x as usize, y as usize);
-        // Original actors are written into the map. This engine overlays its
-        // party; also honor MON occupation if a caller keeps it separate.
-        let occupied = (player.x(), player.y()) == (x, y) || monsters.occupied().any(|m| (m.x, m.y) == (x, y));
-        if cell < 0x14 && !occupied {
+        // The original checks the MAP byte, not party coordinates or the MON
+        // record independently. The party is a view overlay in both engines.
+        if cell < 0x14 {
             player.set_byte(off::DOOR_TERRAIN, cell);
             map.set_cell(x as usize, y as usize, DOOR_CELL);
         }
@@ -200,14 +198,15 @@ mod tests {
     fn suppressed_phase_is_not_retried_and_replaced_old_door_is_not_erased() {
         let mut st = state();
         let (x, y) = table().position(st.map_id, 1).unwrap();
+        st.map.set_cell(x as usize, y as usize, 68); // physical craft suppresses this phase
         st.player.set_pos(x, y);
         st.player.set_byte(off::DOOR_COUNTDOWN, 1);
         st.finish_turn();
-        assert_eq!(door_cell(&st, 1), 8);
+        assert_eq!(door_cell(&st, 1), 68);
         st.player.set_pos(0, 0);
         for _ in 0..7 {
             st.finish_turn();
-            assert_eq!(door_cell(&st, 1), 8);
+            assert_eq!(door_cell(&st, 1), 68);
         }
         st.finish_turn();
         assert_eq!(door_cell(&st, 2), DOOR_CELL);
@@ -223,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn raw_threshold_and_separate_monster_occupation_match_original_map_check() {
+    fn raw_map_byte_not_separate_party_or_mon_record_is_authoritative() {
         for cell in 0..=255 {
             let mut st = state();
             st.player.set_byte(off::DOOR_COUNTDOWN, 1);
@@ -239,8 +238,9 @@ mod tests {
         st.player.set_byte(off::DOOR_COUNTDOWN, 1);
         let (x, y) = table().position(st.map_id, 1).unwrap();
         st.monsters.set_slot(0, crate::monsters::MonsterSlot { x, y, hits: 10, cell: 240, terrain: 8 });
+        st.player.set_pos(x, y);
         st.finish_turn();
-        assert_eq!(door_cell(&st, 1), 8);
+        assert_eq!(door_cell(&st, 1), DOOR_CELL);
     }
 
     #[test]

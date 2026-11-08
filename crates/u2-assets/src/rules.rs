@@ -13,7 +13,7 @@ pub enum TileEffect {
     Walk,
     /// Impassable (mountain, wall, water without a ship, …).
     Blocked,
-    /// A creature occupies the cell; combat is not implemented yet.
+    /// A creature occupies the cell; use A + direction, not a bump attack.
     Combat,
     /// A horse, ship, plane or rocket the party could board.
     Board,

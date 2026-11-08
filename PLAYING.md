@@ -12,13 +12,21 @@ saves). Resource values and counts use the original packed-decimal encoding,
 and fractional food survives saving. Foot movement costs 0.19 food; horse
 movement 0.38; Space costs 0.10; P costs none on overhead maps.
 
-The older settlement, conversation, transport, combat, shop and top-down
-dungeon controls still exist, but many are stand-ins, not verified original
-rules. See the [fidelity audit](docs/SPEC.md#13-fidelity-audit-and-remaining-work-2026-11-07)
+Overhead combat now uses independently verified attack, armor, damage,
+reward and monster-turn rules, including behavior, status attacks and spawns
+read from your EXE. A then a direction attacks; walking into an enemy does
+not attack it. Enemies act on completed commands, including P, not just after
+you attack. Equipment comes from your existing save: ready/wear controls
+are not implemented. Combat results, inventory and monsters survive Q/resume;
+transient random state and status counters do not (as in the original).
+
+The older settlement, conversation, transport, shop and top-down dungeon
+controls still exist, but many are stand-ins, not verified original rules. See the [fidelity audit](docs/SPEC.md#13-fidelity-audit-and-remaining-work-2026-11-07)
 before relying on them. Earth time doors now rotate every eight outdoor
 commands; step onto the active door on foot, horse or plane to travel between
-the five eras. Ships and rockets cannot pass. Occupied door locations suppress
-opening for that phase; P lets you wait without food. Q preserves visited
+the five eras. Ships and rockets cannot pass. Objects physically occupying
+the map cell suppress opening for that phase; the party alone does not.
+P lets you wait without food. Q preserves visited
 worlds, their monsters, craft and the remaining door clock across resume.
 Space travel, character creation and the Minax endgame are not integrated.
 No complete playthrough has been tested.
@@ -111,8 +119,12 @@ From a source checkout you can also run a demo that needs no game files
 
 ## 5. What is not here yet
 
-Space travel, character creation and the Minax endgame are missing. Combat,
-shops, conversations and boarding retain provisional mechanics; dungeon/tower
+Space travel, character creation and the Minax endgame are missing. Dungeon
+combat, ship cannons, spellcasting and ready/wear controls are not implemented.
+Shops, conversations and boarding retain provisional mechanics; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
-crawler. See SPEC §13 for the specific stand-ins. Time-door travel is verified
-against the owned Upgrade executable, but the whole game is not yet faithful.
+crawler. The original death menu is absent; death blocks saving. Sleep phases
+advance automatically without original presentation timing. See SPEC §§13–15
+for the specific stand-ins and verified overhead combat scope. Time-door travel
+and overhead combat are checked against the owned Upgrade executable, but the
+whole game is not yet faithful.
