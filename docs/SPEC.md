@@ -549,12 +549,12 @@ The engine now retains that fraction across save/load, distinguishes P
 from Space, and consumes 0.19/0.38 for implemented foot/horse steps.
 Dungeon movement and ladder actions use 0.10. Automatic idle waiting is
 not implemented. This does **not** verify every action or blocked-step cost:
-blocked moves currently cost nothing, and chest/combat/transport commands
+blocked overhead moves now pay their original ground costs (§19), while chest commands
 remain incomplete as itemized below.
 
 Planet coordinates wrap via a 0x3F mask (file 0x2864–0x286F). Town edges
-return outdoors rather than wrap. Current passability and directional
-command handling are only partly traced; see §13.
+return outdoors rather than wrap. Ground passability is now traced/tested (§19); other directional
+command systems remain incomplete (§13).
 
 ## 13. Fidelity audit and remaining work (2026-11-07)
 
@@ -576,11 +576,10 @@ rule does not verify it against the original. Current stand-ins include:
   heuristic, price guesses, saturating delivery, fixed king healing and
   instant-buy menu were removed. Stealing is still unsupported.
 
-* Transports: adjacency auto-selection, boarding without item checks,
-  unlimited plane flight, dismount placement and craft map removal are
-  incomplete. Boarding can leave a duplicate craft on the map. Serialized
-  type is now correct, but taxi/flight state, fuel, launch and space travel
-  are not implemented.
+* Transports: former adjacency selection, missing item checks, craft duplication
+  and unrestricted plane flight were removed. Ground B/X/gates/placement and
+  movement are now verified (§19). Serialized type is correct; modal L flight,
+  fuel, launch and space travel remain unimplemented.
 * Dungeon/tower display is a top-down diagnostic, not the original
   first-person game. Spawn location, ladder direction in towers, chests
   (fixed 20 gold), secrets, traps, spells, light and foes remain incomplete
@@ -797,7 +796,8 @@ as described in §16. The original death menu,
 messages, sound and sleep presentation timing are not reproduced. DOS clock
 and input timing do not promise the same random sequence as a running DOS
 session; original transient random/status state is not serialized. Existing
-TLK/transport/top-down dungeon stand-ins in §13 remain unverified.
+Ground transport and TLK bindings are now verified (§§18–19); top-down
+dungeon stand-ins in §13 remain unverified.
 
 ## 16. Ready, Wear and Magic-ready commands (2026-11-07)
 
@@ -1032,3 +1032,74 @@ edge cases run without game data. The committed `tools/playtest_services.py`
 reproduces staged SDL key dispatch, services, save/resume, exact food/payment,
 owned-file preservation and configured hotel selection using temporary copies.
 It is **not** an uncheated playthrough. See `RELEASE_READINESS.md` for release gates.
+
+## 19. Ground transports and movement (owned Upgrade study, 2026-11-08)
+
+Reference study remains outside this repo. These are independently restated
+rules of the owned Upgrade executable, not copied code or data tables.
+
+* B boards only the craft **under the party**, not an adjacent one, only when
+  the active map ones digit<4 and not already riding. Horse needs no item;
+  ship requires item12, plane item9, rocket item7 (names read from the EXE).
+  Gates check nonzero, never consume the item. Successful boarding replaces
+  the current map cell with grass8 for horse/plane/rocket, water0 for ship;
+  no party movement or MON-record deletion. Upgrade hook0x7D92 immediately
+  records the craft in PLAYER0xFE. Base game lacks that persistence hook.
+* X does not move to adjacent land. It deposits the current craft **on the
+  current cell**, then returns on foot. Every craft can exit on grass raw8;
+  a ship can additionally exit on water. Road112 and settlements are not grass.
+  No other terrain permits X. The same coordinate is retained and Upgrade
+  hook0x7D9B clears PLAYER0xFE. No guessed replacement terrain/adjacent search.
+* Completed B/X, failures included, run one normal overhead phase with no
+  food. The existing Earth door phase/AI follows; no direction prompt.
+* Ground movement is NOT launched flight. Foot attempts cost0.19 food, horse
+  attempts0.38, **grounded plane attempts0.38**, ship/rocket0. These costs also
+  occur on blocked ground attempts. Foot can enter swamp/grass/forest,
+  settlement/tower/dungeon icons, signs, parked craft, armour/weapons, field,
+  road and active doors. Horse additionally rejects swamp; grounded plane
+  additionally rejects forest. Ship moves only on water, not another ship or
+  sea creature. Rocket rejects all directional ground movement.
+* Before transport/passability/paralysis, a swamp target subtracts5HP; a
+  force-field target subtracts1000HP unless a ring is owned. No ring consumed.
+  Exact0HP survives; subtraction borrow enters original death normalization
+  (hits/food/fraction/experience/gold cleared). Thus even an ultimately blocked
+  or paralyzed attempt can hurt on a hazard. Paralysis blocks before food;
+  rocket cannot evade hazard damage merely because it cannot move.
+* Normal blocked attempts retain effective location and do not toggle the successful
+  movement/horse-AI phase. Successful planet movement wraps; interior edge
+  exit restores the outdoor map before movement costs, as already verified.
+  Time-door travel retains its existing routing/load-before-mutation behavior;
+  its entry food is the craft's ground attempt cost, including plane0.38.
+* L is a distinct original command: a plane needs item11 to launch into a
+  modal, continuously moving flight loop, accepting headings and L to land
+  only on grass; ordinary B alone is a ground taxi. A rocket needs item15
+  for launch, followed by a separate space/navigation/landing system.
+  These launch/space paths are NOT implemented by this bounded ground-craft
+  milestone. Existing unrestricted “plane flying” was a stand-in, not a rule.
+  Natural space/quest progression is still blocked; do not infer it from the
+  correctly gated ability to board a rocket. No fake launch or landing added.
+
+Evidence: B0x316F–3308; X0x46D4–473F; Upgrade craft hooks0x7D80–7DA0;
+movement dispatch0x0B55–BF1 and0x2623–2864; death0x0E62–7E;
+render-derived tile classification0x5CB1–5E6D (half raw cell, low bit cleared;
+bit7 is display-cache metadata, not a new map terrain). Plane/rocket launch
+study0x3AB0–3D86 and0x6B99 onward is not full space verification. Original
+modal timing/display callbacks are not silently replaced with a made-up timer.
+
+The original can transiently leave a live coordinate255 after a blocked horse
+or grounded-plane seam attempt: the nested foot routine wraps before the
+additional swamp/forest rejection, then the caller decrements it. The engine
+retains the equivalent bounded coordinate63 instead. Reference live positions
+are compared modulo64; full PLAYER/resource and map-cell comparisons are exact.
+Raw invalid live-coordinate propagation into later original B/X lookups is not
+claimed reproduced. This explicit bounded-coordinate safety difference is not
+presented as original byte-for-byte behavior. Death-only live coordinates are
+not persisted/compared; dead characters cannot save in this engine.
+
+Verification for this milestone:13,312 original executions (8,192 B/X and5,120
+movement), with hazards, paralysis, food edges, gates, contexts and seams.
+The optional external fixture suite compares full PLAYER, actor/cell outcomes
+and integrated PlayState effective positions. `tools/playtest_transports.py`
+reproduces staged SDL keys, missing/present gates, resource spending, craft
+cell mutation and save/resume on temporary copies. Mounted save/resume/reboard
+is additionally tested for all four craft. This is NOT natural quest progression.

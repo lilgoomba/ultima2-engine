@@ -9,8 +9,8 @@ files**.
 With a named original character, outdoor exploration now resumes the map,
 position and transport recorded in PLAYER (including Upgrade galactic
 saves). Resource values and counts use the original packed-decimal encoding,
-and fractional food survives saving. Foot movement costs 0.19 food; horse
-movement 0.38; Space costs 0.10; P costs none on overhead maps.
+and fractional food survives saving. Foot attempts cost0.19 food; horse and grounded-plane
+attempts0.38 (including blocked moves); ship/rocket directions cost none; Space costs 0.10; P costs none on overhead maps.
 
 Overhead combat now uses independently verified attack, armor, damage,
 reward and monster-turn rules, including behavior, status attacks and spawns
@@ -20,8 +20,8 @@ you attack. R readies a weapon, W wears armour, M readies a spell; then press on
 Names are loaded from your EXE and selections persist across saves. Combat results, inventory and monsters survive Q/resume;
 transient random state and status counters do not (as in the original).
 
-The older settlement, conversation, transport and top-down dungeon
-controls still exist, but many are stand-ins, not verified original rules. See the [fidelity audit](docs/SPEC.md#13-fidelity-audit-and-remaining-work-2026-11-07)
+Settlement/services and ground transports now have reference-tested rules;
+top-down dungeons and other remaining systems are still stand-ins. See the [fidelity audit](docs/SPEC.md#13-fidelity-audit-and-remaining-work-2026-11-07)
 before relying on them. Earth time doors now rotate every eight outdoor
 commands; step onto the active door on foot, horse or plane to travel between
 the five eras. Ships and rockets cannot pass. Objects physically occupying
@@ -106,7 +106,7 @@ From a source checkout you can also run a demo that needs no game files
 | Arrow keys, N/S, keypad | Walk one cell (play). E is Enter, not East. |
 | Space / P | Wait (0.10 food) / pass (no food on overhead maps) |
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
-| B / X | Board / X-it a horse, ship, plane or rocket |
+| B / X | Board the craft underfoot / deposit current craft here (no direction prompt) |
 | T then a direction | Transact across a counter; select stock, then Y confirms |
 | O then a direction, then a digit | Offer 0–900 gold to an adjacent NPC; hotel may ask attribute |
 | A then a direction | Attack |
@@ -120,6 +120,30 @@ From a source checkout you can also run a demo that needs no game files
 | `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
 | `--preview`: `[` / `]` | Previous / next map |
 | `--preview`: Home | Recentre |
+
+### Ground transports
+
+Walk onto the parked craft, then B (adjacency is insufficient). Horses need no
+item; ships require the Blue Tassle, planes the Skull Key and rockets the Ankh.
+These items are checked, not consumed; names come from your EXE. Boarding clears
+the parked craft from the map. X leaves it on your current cell, without a shore
+search or moving you. All craft can exit on grass; ships can also exit on water.
+Road is not grass. Successful and rejected B/X each run one normal overhead
+phase with no food charge; prompts are not involved.
+
+Horse ground movement rejects swamp; grounded planes reject swamp and forest.
+Ships move only on water; rockets cannot move by arrow keys. **B is not launch:**
+L plane flight and rocket/space travel are not implemented. Grounded planes do
+not fly over water, mountains or walls. Movement attempts spend food even when
+blocked (unless paralyzed); swamp/force-field hazards apply before paralysis,
+food and passability, including rejected attempts. Swamp costs5HP; force fields
+cost1000HP unless the ring is owned. Exact0HP survives until a later borrow.
+
+Q outdoors persists the mounted craft and cleared/deposited cells; no craft is
+duplicated when saving/resuming. Original transient out-of-range seam
+coordinates are bounded to their equivalent planet cell (see SPEC §19).
+Required-item acquisition still needs auditing; no natural space progression
+is claimed by staged boarding tests.
 
 ### Equipment selection
 
@@ -188,7 +212,7 @@ intermediate prompts run none. Walk outside and Q to persist the results.
 
 Space travel, character creation and the Minax endgame are missing. Dungeon
 combat, ship cannons and spellcasting are not implemented.
-Boarding retains provisional mechanics; dungeon/tower
+Launch/airborne/space are missing; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
 crawler. The original death menu is absent; death blocks saving. Sleep phases
 advance automatically without original presentation timing. See SPEC §§13–15

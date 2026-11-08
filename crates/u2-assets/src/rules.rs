@@ -77,29 +77,43 @@ pub fn enter_destination(from: MapId, terrain: Terrain) -> Option<MapId> {
 /// (SPEC §12). A food unit contains 100 hundredths.
 pub const FOOT_MOVE_HUNDREDTHS: u32 = 19;
 pub const HORSE_MOVE_HUNDREDTHS: u32 = 38;
+pub const PLANE_MOVE_HUNDREDTHS: u32 = 38;
 pub const WAIT_HUNDREDTHS: u32 = 10;
 
-/// Can this tile be stepped on given the current transport?
-///
-/// * Foot / horse: the usual on-foot rules. Settlement icons are standable
-///   so the party can press E)nter while standing on them.
-/// * Ship: water (and other ships / sea creatures). Land is blocked.
-/// * Plane: everything except force fields (encoded as Blocked only for
-///   forcefield/wall/mountain/water — walls and mountains are flyable).
+/// Original GROUND movement, not launched plane flight. Costs and hazards
+/// are applied even to rejected attempts by `transport::attempt` (SPEC §19).
 pub fn can_step(terrain: Terrain, transport: TransportKind) -> bool {
+    let foot = matches!(
+        terrain,
+        Terrain::Swamp
+            | Terrain::Grass
+            | Terrain::Forest
+            | Terrain::Village
+            | Terrain::Town
+            | Terrain::Tower
+            | Terrain::Castle
+            | Terrain::DungeonEntrance
+            | Terrain::Signpost
+            | Terrain::Horse
+            | Terrain::Ship
+            | Terrain::Airplane
+            | Terrain::Rocket
+            | Terrain::Shield
+            | Terrain::Sword
+            | Terrain::Forcefield
+            | Terrain::Road
+            | Terrain::Moongate
+    );
     match transport {
-        TransportKind::Foot | TransportKind::Horse | TransportKind::Rocket => match TileEffect::of(terrain) {
-            TileEffect::Walk | TileEffect::Sign | TileEffect::Enter | TileEffect::TimeDoor => true,
-            TileEffect::Board => matches!(terrain, Terrain::Horse | Terrain::Ship | Terrain::Airplane | Terrain::Rocket),
-            _ => false,
-        },
-        TransportKind::Ship => matches!(terrain, Terrain::Water | Terrain::Ship | Terrain::SeaMonster),
-        TransportKind::Plane => !matches!(terrain, Terrain::Forcefield),
+        TransportKind::Foot => foot,
+        TransportKind::Horse => foot && terrain != Terrain::Swamp,
+        TransportKind::Plane => foot && !matches!(terrain, Terrain::Swamp | Terrain::Forest),
+        TransportKind::Ship => terrain == Terrain::Water,
+        TransportKind::Rocket => false,
     }
 }
 
-/// Kind of craft the party is riding. Rocket does not move on the planet
-/// map (it is launched); treated as on-foot for passability if it ever does.
+/// Currently boarded ground craft. B alone does not launch a plane/rocket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportKind {
     Foot,
@@ -162,8 +176,8 @@ mod tests {
         assert!(!can_step(Terrain::Water, TransportKind::Foot));
         assert!(can_step(Terrain::Water, TransportKind::Ship));
         assert!(!can_step(Terrain::Grass, TransportKind::Ship));
-        assert!(can_step(Terrain::Mountain, TransportKind::Plane));
-        assert!(!can_step(Terrain::Forcefield, TransportKind::Plane));
+        assert!(!can_step(Terrain::Mountain, TransportKind::Plane));
+        assert!(can_step(Terrain::Forcefield, TransportKind::Plane));
     }
 
     #[test]

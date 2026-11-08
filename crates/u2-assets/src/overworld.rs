@@ -4,11 +4,12 @@
 use crate::battle::{self, AttackOutcome, CombatRng, CombatStatus, OverheadRules};
 use crate::map::{DungeonCell, DungeonMap, MapId, MapKind, Terrain, WorldMap, DUNGEON_SIDE, MAP_HEIGHT, MAP_WIDTH};
 use crate::monsters::MapMonsters;
-use crate::rules::{can_step, enter_destination, wrap, TileEffect, TransportKind, FOOT_MOVE_HUNDREDTHS, HORSE_MOVE_HUNDREDTHS, WAIT_HUNDREDTHS};
+use crate::rules::{enter_destination, wrap, TransportKind, WAIT_HUNDREDTHS};
 use crate::save::PlayerRecord;
 use crate::shops::{self, ShopKind};
 use crate::talk::TalkFile;
 use crate::time_doors::TimeDoorTable;
+use crate::transport::{self, Boarding, GroundAttempt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnKind {
@@ -47,6 +48,9 @@ pub enum TurnResult {
     },
     Boarded(TransportKind),
     Dismounted,
+    MissingTransportItem {
+        index: usize,
+    },
     Talk {
         text: String,
     },
@@ -171,7 +175,7 @@ impl PlayState {
 
     /// Food on the verified walking/horse/taxi door-entry path.
     pub fn pay_door_food(&mut self) -> TurnResult {
-        self.consume_food(if self.transport == TransportKind::Foot { FOOT_MOVE_HUNDREDTHS } else { HORSE_MOVE_HUNDREDTHS })
+        self.consume_food(transport::movement_cost(self.transport))
     }
 
     /// Commit a successfully loaded era transition. Restore source terrain
@@ -278,11 +282,7 @@ impl PlayState {
         if self.in_dungeon() {
             WAIT_HUNDREDTHS
         } else {
-            match self.transport {
-                TransportKind::Foot => FOOT_MOVE_HUNDREDTHS,
-                TransportKind::Horse => HORSE_MOVE_HUNDREDTHS,
-                TransportKind::Ship | TransportKind::Plane | TransportKind::Rocket => 0,
-            }
+            transport::movement_cost(self.transport)
         }
     }
 
@@ -294,10 +294,6 @@ impl PlayState {
         if self.combat_status.sleep != 0 {
             self.message = "Asleep".into();
             return TurnResult::Passed;
-        }
-        if self.combat_status.legs != 0 {
-            self.message = "Legs paralyzed!".into();
-            return TurnResult::Blocked;
         }
         if self.in_dungeon() {
             return self.move_dungeon(dx, dy);
@@ -325,40 +321,46 @@ impl PlayState {
             self.message = "Invalid move!".into();
             return TurnResult::Blocked;
         }
-        let terrain = self.terrain_at(nx, ny);
-        if terrain == Terrain::Moongate {
-            // Only the phase-selected, occupied map door can trigger travel.
-            if self.outdoors() && self.player.byte(crate::save::off::PLANET_STATE) == 0 && matches!(self.transport, TransportKind::Foot | TransportKind::Horse | TransportKind::Plane) {
-                if let Some(table) = &self.time_doors {
-                    let slot = self.player.byte(crate::save::off::DOOR_INDEX) / 2;
-                    if table.position(self.map_id, slot) == Some((nx, ny)) {
-                        if let Some((dest, landing)) = table.destination(self.map_id, slot) {
-                            // Charge only after caller has successfully loaded the world.
-                            return TurnResult::NeedEra { dest, landing };
-                        }
+        let raw = self.map.cell(nx as usize, ny as usize);
+        // Use a copy so validated time-door loads remain transactional. The
+        // successful load path pays precisely this cost in pay_door_food.
+        let mut next = self.player.clone();
+        let result = transport::attempt(&mut next, self.transport, raw, self.combat_status.legs != 0);
+        if result == GroundAttempt::Door && self.outdoors() && self.player.byte(crate::save::off::PLANET_STATE) == 0 {
+            if let Some(table) = &self.time_doors {
+                let slot = self.player.byte(crate::save::off::DOOR_INDEX) / 2;
+                if table.position(self.map_id, slot) == Some((nx, ny)) {
+                    if let Some((dest, landing)) = table.destination(self.map_id, slot) {
+                        return TurnResult::NeedEra { dest, landing };
                     }
                 }
             }
-            self.message = "Invalid move!".into();
-            return TurnResult::Blocked;
         }
-        let effect = TileEffect::of(terrain);
-        if matches!(effect, TileEffect::Combat | TileEffect::Npc) && !matches!(self.transport, TransportKind::Plane | TransportKind::Ship) {
-            self.message = "Invalid move! Use A then a direction to attack.".into();
-            return TurnResult::Blocked;
-        }
-        if !can_step(terrain, self.transport) {
-            self.message = "Invalid move!".into();
-            return TurnResult::Blocked;
-        }
-        self.player.set_pos(nx, ny);
-        let r = self.consume_food(self.movement_cost());
-        if r == TurnResult::Starved {
-            r
-        } else {
-            self.movement_phase = !self.movement_phase;
-            self.message.clear();
-            TurnResult::Moved
+        self.player = next;
+        self.turns = self.turns.saturating_add(1);
+        match result {
+            GroundAttempt::Dead => {
+                self.game_over = true;
+                self.message = "You have died during movement!".into();
+                TurnResult::Dead
+            }
+            GroundAttempt::Blocked | GroundAttempt::Door => {
+                self.message = if self.combat_status.legs != 0 { "Legs paralyzed!" } else { "Invalid move!" }.into();
+                TurnResult::Blocked
+            }
+            GroundAttempt::Moved => {
+                self.player.set_pos(nx, ny);
+                self.movement_phase = !self.movement_phase;
+                self.message = if raw / 4 == 1 {
+                    "Swamp: 5 hits lost."
+                } else if raw / 4 == 23 {
+                    "Force field crossed (ring protects if owned)."
+                } else {
+                    ""
+                }
+                .into();
+                TurnResult::Moved
+            }
         }
     }
 
@@ -462,81 +464,43 @@ impl PlayState {
 
     pub fn board(&mut self) -> TurnResult {
         if !self.alive() {
-            return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
+            return TurnResult::Dead;
         }
-        if self.transport != TransportKind::Foot {
-            self.message = "Think again".into();
-            return TurnResult::Blocked;
-        }
-        let (px, py) = (self.player.x(), self.player.y());
-        let mut found = None;
-        for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let x = px as i32 + dx;
-            let y = py as i32 + dy;
-            if x < 0 || y < 0 || x >= MAP_WIDTH as i32 || y >= MAP_HEIGHT as i32 {
-                continue;
+        self.consume_food(0);
+        self.pending = None;
+        self.movement_phase = false;
+        match transport::board(&mut self.player, &mut self.map, self.map_id, self.transport) {
+            Boarding::Boarded(kind) => {
+                self.transport = kind;
+                self.message = format!("Boarded {kind:?} (ground craft; L launch is not implemented).");
+                TurnResult::Boarded(kind)
             }
-            let t = self.terrain_at(x as u8, y as u8);
-            if let Some(kind) = TransportKind::from_terrain(t) {
-                found = Some((x as u8, y as u8, kind));
-                break;
+            Boarding::MissingItem(index) => {
+                self.message = format!("A required inventory item ({index}) is missing.");
+                TurnResult::MissingTransportItem { index }
+            }
+            other => {
+                self.message = format!("Cannot board: {other:?}. Stand on a craft, not next to it.");
+                TurnResult::Blocked
             }
         }
-        let Some((x, y, kind)) = found else {
-            self.message = "Board what?".into();
-            return TurnResult::Blocked;
-        };
-        // Step onto the craft if we boarded from an adjacent square.
-        if (x, y) != (px, py) {
-            self.player.set_pos(x, y);
-        }
-        self.transport = kind;
-        self.message = match kind {
-            TransportKind::Horse => "Horse".into(),
-            TransportKind::Ship => "Ship".into(),
-            TransportKind::Plane => "Plane".into(),
-            TransportKind::Rocket => "Rocket".into(),
-            TransportKind::Foot => String::new(),
-        };
-        TurnResult::Boarded(kind)
     }
 
-    /// X-it: leave the current craft on this cell (or the nearest water
-    /// for a ship if we can step onto adjacent land).
     pub fn exit_craft(&mut self) -> TurnResult {
-        if self.transport == TransportKind::Foot {
-            self.message = "X-it what?".into();
-            return TurnResult::Blocked;
+        if !self.alive() {
+            return TurnResult::Dead;
         }
-        let (px, py) = (self.player.x(), self.player.y());
-        if self.transport == TransportKind::Ship {
-            let mut land = None;
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let x = px as i32 + dx;
-                let y = py as i32 + dy;
-                if x < 0 || y < 0 || x >= MAP_WIDTH as i32 || y >= MAP_HEIGHT as i32 {
-                    continue;
-                }
-                let t = self.terrain_at(x as u8, y as u8);
-                if can_step(t, TransportKind::Foot) {
-                    land = Some((x as u8, y as u8));
-                    break;
-                }
-            }
-            let Some((lx, ly)) = land else {
-                self.message = "Think again".into();
-                return TurnResult::Blocked;
-            };
-            if let Some(tile) = self.transport.tile_id() {
-                self.map.set_cell(px as usize, py as usize, tile * 4);
-            }
-            self.player.set_pos(lx, ly);
-        } else if let Some(tile) = self.transport.tile_id() {
-            self.map.set_cell(px as usize, py as usize, tile * 4);
+        self.consume_food(0);
+        self.pending = None;
+        self.movement_phase = false;
+        if transport::dismount(&mut self.player, &mut self.map, self.transport) {
+            self.transport = TransportKind::Foot;
+            self.message = "Craft deposited here; now on foot.".into();
+            TurnResult::Dismounted
+        } else {
+            self.message = "Cannot exit here: grass required (ship also permits water).".into();
+            TurnResult::Blocked
         }
-        self.transport = TransportKind::Foot;
-        self.message = "X-it".into();
-        TurnResult::Dismounted
     }
 
     pub fn start_attack(&mut self) -> TurnResult {
@@ -783,7 +747,7 @@ mod tests {
         st.player.set_pos(5, 5);
         assert_eq!(st.try_move(-1, 0), TurnResult::Blocked); // mountain at (4,5)
         assert_eq!((st.player.x(), st.player.y()), (5, 5));
-        assert_eq!(st.player.food_hundredths(), 981);
+        assert_eq!(st.player.food_hundredths(), 962);
 
         // Walking onto the town icon is allowed; E)nter requests the interior.
         assert_eq!(st.try_move(2, 0), TurnResult::Moved);
@@ -825,9 +789,12 @@ mod tests {
 
     #[test]
     fn board_ship_and_sail() {
-        let (p, map) = grass_world();
+        let (mut p, map) = grass_world();
+        p.set_item(12, 1);
         let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
-        st.player.set_pos(7, 5); // next to the ship at (8,5)
+        st.player.set_pos(7, 5); // adjacency is not boarding
+        assert_eq!(st.board(), TurnResult::Blocked);
+        st.player.set_pos(8, 5);
         assert_eq!(st.board(), TurnResult::Boarded(TransportKind::Ship));
         assert_eq!(st.transport, TransportKind::Ship);
         assert_eq!((st.player.x(), st.player.y()), (8, 5));
@@ -836,7 +803,7 @@ mod tests {
         assert_eq!((st.player.x(), st.player.y()), (8, 6));
         // food is not eaten at sea
         assert_eq!(st.player.food(), 10);
-        // X-it back onto land to the west (town at 7,5 is standable; from 8,6 west is (7,6) grass)
+        // X deposits the ship on water without moving to adjacent land
         st.player.set_pos(8, 5);
         assert_eq!(st.exit_craft(), TurnResult::Dismounted);
         assert_eq!(st.transport, TransportKind::Foot);

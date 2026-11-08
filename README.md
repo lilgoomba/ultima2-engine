@@ -23,7 +23,7 @@ with SDL2, from a written specification. Linux first.
 * `u2`: plays outdoor and town maps of your save (arrows or N/S, E to
   enter, Space/P to pass, T to talk or shop, B/X to board, A to attack,
   Q to save outdoors into `PLAYER.U2/`). Resume now uses the recorded world,
-  transport and packed-decimal resources. Foot steps cost 0.19 food,
+  transport and packed-decimal resources. Foot attempts cost 0.19 food (even if blocked); horse/grounded-plane attempts cost0.38,
   Space waits for 0.10 and P passes for free on overhead maps. Earth time doors now rotate every eight outdoor turns, support foot/horse/plane
   travel, and preserve visited map/MON mutations and door phase across Q/resume.
   Step into a door (not E); ships/rockets cannot pass. Overhead A + direction
@@ -34,7 +34,7 @@ with SDL2, from a written specification. Linux first.
   identification, quotes, BCD prices, payment and wrapping delivery (§17).
   Pub/oracle, king tribute, behavior-indexed NPC dialogue and O offers
   (hotel training and quest rewards) are independently verified in §18.
-  Transports and top-down dungeons still include unverified stand-ins. Dungeon combat, ship
+  Ground boarding/dismount, required-item gates and transport movement are now reference-tested; L launch/flight/space remain missing. Top-down dungeons still include unverified stand-ins. Dungeon combat, ship
   cannons, spellcasting and Minax remain missing. R/W/M now select a weapon,
   armour or spell by digit, with verified ownership/attribute rules and saves. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.

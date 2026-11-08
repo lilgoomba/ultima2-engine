@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete**, service milestone (2026-11-08).
+Status: **NO-GO / incomplete**, ground-transport milestone (2026-11-08).
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -32,7 +32,8 @@ playable progression. Never publish a release or change visibility without appro
 | Pub/oracle/tribute/O/hotel training | REFERENCE + TESTED; STAGED GUI | Long clues must be readable; original sound/pacing not implemented |
 | NPC TLK binding/fixed responses | REFERENCE + TESTED on owned NPCs | Missing/invalid selectors fail closed, not unchecked original reads; visual wrapping/pacing not parity tested |
 | Ring flag, ring/quest-sword/weapon-gift reward transactions | REFERENCE + TESTED, staged persistence | Legitimately reach/earn prerequisites and obtain rewards without state edits |
-| Boarding/dismount, horses/ships/planes/rockets | **STAND-IN** | Original direction, item gates, craft removal/placement, food/fuel, flight state |
+| Ground B/X and horse/ship/plane/rocket movement | REFERENCE + TESTED; STAGED GUI | Natural required-item acquisition; original invalid seam coordinates normalized to equivalent bounded tile |
+| L launch / plane continuous-heading flight | **MISSING** | Brass Button gate, modal controls/cadence, landing; no guessed free flight |
 | Ship cannons | **MISSING** | Original targeting/range/damage/costs/integration |
 | Space, launch, coordinates/planet arrivals and return | **MISSING** | Original vehicle/fuel/planet rules, authentic world loading and saves |
 | Dungeons/towers | **STAND-IN** top-down diagnostic | Original first-person orientation, entrances/ladders, light, traps, chests/rewards, secrets, foes/turns |
@@ -58,6 +59,14 @@ playable progression. Never publish a release or change visibility without appro
   training, quest-sword, unearned-ring failure, oracle, Ready, exits, save/resume,
   exact fractional food and master-data preservation. This uses staged fixtures.
 - [x] Packaged equipment/combat, era/save and retail GUI smokes re-run locally.
+- [x] Ground transports:13,312 original B/X/movement executions compare PLAYER,
+  resources, craft and cells; integrated dispatch compares effective live positions
+  modulo64 (original failed horse/plane seam can transiently leave255).
+- [x] Ground transport synthetic hazard/paralysis/borrow/gate cases and all four
+  mounted/deposited craft save/resume/reboard checks in temporary game copies.
+- [x] Packaged SDL ground regression: underfoot vs adjacency, three missing item
+  gates, horse/grounded-plane paid/rejected movement, ship water/no-land movement,
+  immobile rocket, X stays put, deposited cells, exact food and Q/resume.
 - [ ] Natural resource starvation/death/restart and save recovery exercised in GUI.
 - [ ] Original interior/space/dungeon save restrictions audited across all commands.
 - [ ] Readability of long NPC/quest text in normal desktop UI (caption-only currently).
@@ -98,14 +107,16 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --workspace --locked
 U2_GAME_DIR=/path/to/owned/ULTIMA2 cargo test --workspace --locked
 APPIMAGE_EXTRACT_AND_RUN=1 packaging/build-appimage.sh
+xvfb-run -a python3 tools/playtest_transports.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 xvfb-run -a python3 tools/playtest_services.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 ```
 
 Optional external original-execution fixtures (never commit them) are enabled
 by `U2_COMBAT_REFERENCE`, `U2_EQUIPMENT_REFERENCE`, `U2_SHOP_REFERENCE`,
-`U2_SHOP_DISPATCH`, `U2_SERVICE_REFERENCE`, `U2_NPC_REFERENCE`, with `U2_GAME_DIR`.
+`U2_SHOP_DISPATCH`, `U2_SERVICE_REFERENCE`, `U2_NPC_REFERENCE`,
+`U2_TRANSPORT_REFERENCE`, with `U2_GAME_DIR`.
 Local reference artifacts for this milestone live outside the repo in
-`/tmp/u2-reference-services-nov8/`; temporary paths are not archival evidence.
+`/tmp/u2-reference-transport-nov8/`; temporary paths are not archival evidence.
 Record exact comparison counts and CI/artifact URLs/hashes in milestone reports.
 CI must be observed green for the pushed commit; Linux/Windows green does not
 mean owned-data/reference tests ran there. Compare owned-file and draft hashes
@@ -114,8 +125,8 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-Independently verify transport boarding/dismount and required item gates,
-replace those stand-ins, then original plane/rocket/space travel. This unblocks
-normal quest acquisition; the service transactions alone do not. Character
+Independently verify L plane flight and rocket launch/space/navigation/landing,
+including natural transport-item acquisition (overhead G/item rewards remain
+unaudited). B/X ground rules alone do not unblock the ring quest. Character
 creation, dungeon/spell/item command audit and Minax must follow before the
 mandatory full progression run. Keep every step evidence-backed and bounded.

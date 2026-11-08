@@ -368,6 +368,10 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
                 return;
             }
         }
+        TurnResult::MissingTransportItem { index } => match g.load_exe() {
+            Ok(exe) => st.message = format!("Cannot board: {} required (not consumed).", exe.item_name(index)),
+            Err(error) => st.message = format!("Missing item {index}; EXE name unavailable: {error}"),
+        },
         TurnResult::NeedDirection | TurnResult::Shop { .. } | TurnResult::Service { .. } => return,
         _ => {}
     }
@@ -1373,6 +1377,92 @@ mod tests {
         assert_eq!(saved.weapon(8), 1);
         assert_eq!(saved.ready_weapon(), 9);
         assert_eq!(owned.read("PLAYER").unwrap(), master);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn owned_ground_craft_save_resume_dismount_and_reboard_use_temporary_files() {
+        use u2_assets::map::WorldMap;
+        use u2_assets::rules::TransportKind;
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(root).unwrap();
+        let master = owned.read("PLAYER").unwrap();
+        let id = MapId::parse("MAPX20").unwrap();
+        let dir = std::env::temp_dir().join(format!("u2-craft-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(id.file_name()), vec![8; 4096]).unwrap();
+        std::fs::write(dir.join(id.mon_name()), vec![0; 256]).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        for (kind, raw, ground, gate) in [(TransportKind::Horse, 68, 8, None), (TransportKind::Ship, 72, 0, Some(12)), (TransportKind::Plane, 76, 8, Some(9)), (TransportKind::Rocket, 80, 8, Some(7))]
+        {
+            let mut p = owned.load_player().unwrap();
+            p.set_map_id(id).unwrap();
+            p.set_pos(10, 10);
+            p.set_transport(TransportKind::Foot);
+            p.set_food_hundredths(123456);
+            if let Some(index) = gate {
+                p.set_item(index, 99);
+            }
+            let mut map = WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap();
+            map.set_cell(10, 10, raw);
+            let mut st = PlayState::new(p, map, id);
+            assert_eq!(st.board(), TurnResult::Boarded(kind));
+            assert_eq!(st.map.cell(10, 10), ground);
+            save_game(&g, &mut st);
+            assert!(st.message.starts_with("Saved"));
+            let p = g.load_player().unwrap();
+            assert_eq!(p.transport(), Some(kind));
+            let AnyMap::World(map) = g.load_play_map(id).unwrap() else { panic!("world") };
+            assert_eq!(map.cell(10, 10), ground);
+            let mut resumed = PlayState::new(p, map, id);
+            assert_eq!(resumed.transport, kind);
+            assert_eq!(resumed.exit_craft(), TurnResult::Dismounted);
+            assert_eq!(resumed.map.cell(10, 10), raw);
+            assert_eq!((resumed.player.x(), resumed.player.y()), (10, 10));
+            save_game(&g, &mut resumed);
+            assert!(resumed.message.starts_with("Saved"));
+            assert_eq!(g.load_player().unwrap().transport(), Some(TransportKind::Foot));
+            assert_eq!(resumed.board(), TurnResult::Boarded(kind));
+            assert_eq!(resumed.map.cell(10, 10), ground);
+            assert_eq!(resumed.player.food_hundredths(), 123456);
+            if let Some(index) = gate {
+                assert_eq!(resumed.player.item(index), 99);
+            }
+        }
+        assert_eq!(owned.read("PLAYER").unwrap(), master);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn ground_board_and_exit_successes_and_rejections_tick_exactly_once_without_food() {
+        use u2_assets::battle::{OverheadRules, SpawnRule};
+        use u2_assets::map::WorldMap;
+        use u2_assets::monsters::MonsterSlot;
+        use u2_assets::rules::TransportKind;
+        let dir = std::env::temp_dir().join(format!("u2-craft-phase-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let id = MapId::parse("MAPX22").unwrap();
+        for (cell, kind, exit) in
+            [(8, TransportKind::Foot, false), (72, TransportKind::Foot, false), (68, TransportKind::Foot, false), (112, TransportKind::Horse, true), (8, TransportKind::Horse, true)]
+        {
+            let mut p = PlayerRecord::empty();
+            p.set_map_id(id).unwrap();
+            p.set_pos(10, 10);
+            p.set_hits(9999);
+            p.set_food_hundredths(123456);
+            p.set_transport(kind);
+            let mut st = PlayState::new(p, WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap(), id);
+            st.map.set_cell(10, 10, cell);
+            st.monsters.set_slot(31, MonsterSlot { x: 15, y: 10, hits: 16, cell: 48, terrain: 8 });
+            st.monsters.set_behavior(31, 1);
+            st.map.set_cell(15, 10, 48);
+            st.combat_rules = Some(OverheadRules { spawns: [SpawnRule { terrain: 0, cell: 48, hits: 16 }; 9] });
+            let r = if exit { st.exit_craft() } else { st.board() };
+            apply_result(&g, &mut st, r);
+            assert_eq!(st.turns, 1);
+            assert_eq!(st.monsters.slot(31).x, 14);
+            assert_eq!(st.player.food_hundredths(), 123456);
+            assert_eq!((st.player.x(), st.player.y()), (10, 10));
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

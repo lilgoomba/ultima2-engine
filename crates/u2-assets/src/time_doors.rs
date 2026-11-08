@@ -282,7 +282,7 @@ mod tests {
                 assert_eq!(r, TurnResult::NeedEra { dest, landing });
                 assert_eq!(st.player, before); // loading must succeed before charging/transition
                 assert_eq!(st.pay_door_food(), TurnResult::Passed);
-                assert_eq!(st.player.food_hundredths(), 10000 - if transport == TransportKind::Foot { 19 } else { 38 });
+                assert_eq!(st.player.food_hundredths(), 10000 - crate::transport::movement_cost(transport));
             }
             st.player.set_pos(x, y);
             assert!(!matches!(st.enter(), TurnResult::NeedEra { .. }));

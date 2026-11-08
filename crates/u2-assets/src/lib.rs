@@ -47,6 +47,7 @@ pub const TRAILER_LEN: usize = 128;
 
 /// Earth time doors; implemented from the independently verified specification.
 pub mod time_doors;
+pub mod transport;
 
 /// Verified overhead combat; distinct from preserved local drafts.
 pub mod battle;
