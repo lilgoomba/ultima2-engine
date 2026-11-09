@@ -34,7 +34,7 @@ with SDL2, from a written specification. Linux first.
   identification, quotes, BCD prices, payment and wrapping delivery (§17).
   Pub/oracle, king tribute, behavior-indexed NPC dialogue and O offers
   (hotel training and quest rewards) are independently verified in §18.
-  Ground boarding/dismount, required-item gates and transport movement are now reference-tested; U opens horizontal doors with owned keys; L plane flight/landing now works with reference-matched per-poll rules (host timing remains provisional); rocket/space remain missing. Top-down dungeons still include unverified stand-ins. Dungeon combat, ship
+  Ground boarding/dismount, required-item gates and transport movement are now reference-tested; U opens horizontal doors with owned keys; L plane flight/landing and rocket launch, hyperwarp navigation, off-course/Sun/explosion rules and the landing scan now match end-to-end executions of the original, at the original Upgrade pacing. Top-down dungeons still include unverified stand-ins. Dungeon combat, ship
   cannons, spellcasting and Minax remain missing. R/W/M now select a weapon,
   armour or spell by digit, with verified ownership/attribute rules and saves. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.

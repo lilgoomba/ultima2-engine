@@ -48,6 +48,11 @@ pub mod off {
     pub const TORCHES: usize = 0x2E;
     pub const KEYS: usize = 0x2F;
     pub const TOOLS: usize = 0x30;
+    /// Rocket departure/landing bookkeeping (DS:69..6B minus 36), SPEC §21.
+    /// Written by launch/landing; the Upgrade's readers of it are bypassed.
+    pub const ROCKET_FLAG: usize = 0x33;
+    pub const ROCKET_X: usize = 0x34;
+    pub const ROCKET_Y: usize = 0x35;
     /// Binary Earth/planet state and time-door phase (DS:6D..70 minus 36).
     pub const RING_QUEST: usize = 0x36; // earned by the planet9 castle conversation
     pub const PLANET_STATE: usize = 0x37;

@@ -51,6 +51,14 @@ pub enum TurnResult {
     Dismounted,
     FlightStarted,
     FlightContinuing,
+    /// Rocket launched: poll [`PlayState::space_poll`] at the space cadence.
+    SpaceStarted,
+    SpaceContinuing,
+    /// Space landing accepted: load `dest` unless [`PlayState::has_cached_world`],
+    /// then call [`PlayState::arrive_space`] and run the landing scan.
+    NeedLanding {
+        dest: MapId,
+    },
     Unsupported,
     MissingTransportItem {
         index: usize,
@@ -86,6 +94,11 @@ pub struct PlayState {
     pub talk: Option<TalkFile>,
     pub transport: TransportKind,
     pub flight: Option<crate::flight::PlaneFlight>,
+    pub space: Option<Box<crate::rocket::Space>>,
+    pub landing: Option<crate::rocket::LandingScan>,
+    pub space_rules: Option<crate::rocket::SpaceRules>,
+    /// Inline EXE message offsets for the host to display (SPEC §21).
+    pub exe_messages: Vec<u16>,
     pub dungeon: Option<DungeonMap>,
     pub dungeon_level: u8,
     pub message: String,
@@ -121,6 +134,10 @@ impl PlayState {
             transport: player.transport().unwrap_or(TransportKind::Foot),
             player,
             flight: None,
+            space: None,
+            landing: None,
+            space_rules: None,
+            exe_messages: Vec::new(),
             dungeon: None,
             dungeon_level: 0,
             message: String::new(),
@@ -147,7 +164,7 @@ impl PlayState {
     /// Caller invokes once after resolving a completed command, never for an
     /// intermediate prompt or failed world load. The binary owns this boundary.
     pub fn finish_turn(&mut self) {
-        if !self.alive() || self.in_dungeon() || self.flight.is_some() {
+        if !self.alive() || self.in_dungeon() || self.modal_active() {
             return;
         }
         if let Some(rules) = &self.combat_rules {
@@ -201,6 +218,11 @@ impl PlayState {
         self.return_position = None;
         self.overworld_stash = None;
         self.message = format!("Time door — {dest}");
+    }
+
+    /// Plane flight, space or the landing scan: no overhead phases or saves.
+    pub fn modal_active(&self) -> bool {
+        self.flight.is_some() || self.space.is_some() || self.landing.is_some()
     }
 
     pub fn in_dungeon(&self) -> bool {
@@ -468,8 +490,6 @@ impl PlayState {
         self.message = format!("{}", dest);
     }
 
-    /// Original plane modal launch. Rocket space is deliberately not simulated
-    /// by ground movement or a guessed teleport/fuel transaction.
     pub fn start_unlock(&mut self) -> TurnResult {
         if !self.alive() {
             return TurnResult::Dead;
@@ -506,13 +526,12 @@ impl PlayState {
             return TurnResult::Unsupported;
         }
         if self.transport == TransportKind::Rocket {
-            self.message = "Rocket launch/space navigation is not implemented; no fuel spent.".into();
-            return TurnResult::Unsupported;
+            return self.launch_rocket();
         }
         match crate::flight::launch(&self.player, self.transport) {
             crate::flight::Launch::Started(f) => {
                 self.flight = Some(f);
-                self.message = "Plane airborne: North; arrows change heading, L lands on grass. Host cadence100ms (not DOS timing).".into();
+                self.message = "Plane airborne: North; arrows change heading, L lands on grass.".into();
                 TurnResult::FlightStarted
             }
             crate::flight::Launch::MissingButton => {
@@ -526,6 +545,115 @@ impl PlayState {
             }
         }
     }
+    fn launch_rocket(&mut self) -> TurnResult {
+        let Some(rules) = self.space_rules.as_ref() else {
+            self.message = "Space tables from ULTIMAII.EXE are unavailable; no fuel spent.".into();
+            return TurnResult::Unsupported;
+        };
+        let live = (self.player.x(), self.player.y());
+        match crate::rocket::launch(&mut self.player, rules, live) {
+            crate::rocket::Launch::Incapable => {
+                self.exe_messages.extend([crate::rocket::msg::LAUNCH_ROCKET, crate::rocket::msg::INCAPABLE]);
+                self.consume_food(0);
+                TurnResult::Passed
+            }
+            crate::rocket::Launch::Started(mut space) => {
+                self.exe_messages.append(&mut space.messages);
+                self.space = Some(space);
+                TurnResult::SpaceStarted
+            }
+        }
+    }
+
+    /// One original space iteration; `key` only matters when the session
+    /// reads the keyboard (see [`crate::rocket::Space::reads_key`]).
+    pub fn space_poll(&mut self, key: Option<crate::rocket::SpaceKey>) -> TurnResult {
+        let (Some(space), Some(rules)) = (self.space.as_mut(), self.space_rules.as_ref()) else { return TurnResult::Unsupported };
+        let event = space.poll(&mut self.player, rules, key);
+        self.exe_messages.append(&mut space.messages);
+        match event {
+            crate::rocket::SpaceEvent::Continue => TurnResult::SpaceContinuing,
+            crate::rocket::SpaceEvent::Aborted => {
+                // Back at the launch spot, still aboard; fuel stays spent.
+                self.space = None;
+                self.consume_food(0);
+                TurnResult::Passed
+            }
+            crate::rocket::SpaceEvent::Land(dest) => TurnResult::NeedLanding { dest },
+        }
+    }
+
+    /// The destination is the departure world or an already visited world.
+    pub fn has_cached_world(&self, dest: MapId) -> bool {
+        (self.outdoors() && self.map_id == dest) || self.overworld_stash.as_ref().is_some_and(|(id, _, _)| *id == dest) || self.visited_worlds.iter().any(|(id, _, _)| *id == dest)
+    }
+
+    /// Commit a landing: keep the departure planet (with its mutations) in the
+    /// world cache, select the destination (cached first), start the scan.
+    /// `fresh` must be the loaded files when [`Self::has_cached_world`] is false.
+    pub fn arrive_space(&mut self, dest: MapId, fresh: Option<(WorldMap, MapMonsters)>) {
+        if !(self.outdoors() && self.map_id == dest) {
+            let cached = self.visited_worlds.iter().position(|(id, _, _)| *id == dest).map(|i| {
+                let (_, m, mon) = self.visited_worlds.remove(i);
+                (m, mon)
+            });
+            let stashed = if cached.is_none() && self.overworld_stash.as_ref().is_some_and(|(id, _, _)| *id == dest) { self.overworld_stash.take().map(|(_, m, mon)| (m, mon)) } else { None };
+            let (map, monsters) = cached.or(stashed).or(fresh).expect("uncached landing destination must be loaded");
+            let old_map = std::mem::replace(&mut self.map, map);
+            let old_mon = std::mem::replace(&mut self.monsters, monsters);
+            let departing = if self.outdoors() { Some((self.map_id, old_map, old_mon)) } else { self.overworld_stash.take() };
+            if let Some(entry) = departing {
+                self.visited_worlds.retain(|(id, _, _)| *id != entry.0);
+                self.visited_worlds.push(entry);
+            }
+        }
+        self.map_id = dest;
+        self.player.set_map_id(dest).expect("planet map id");
+        self.space = None;
+        self.dungeon = None;
+        self.talk = None;
+        self.pending = None;
+        self.return_position = None;
+        self.overworld_stash = None;
+        self.landing = Some(crate::rocket::LandingScan::new());
+        self.player.set_pos(0, 0);
+        self.exe_messages.push(crate::rocket::msg::PRESS_ANY_KEY);
+    }
+
+    /// Fail closed when an uncached destination cannot be loaded: stay at the
+    /// launch spot (fuel and planet state as the original left them).
+    pub fn abort_landing(&mut self, why: String) {
+        self.space = None;
+        self.message = format!("Landing failed: {why}");
+    }
+
+    /// Start of each scan iteration: move the cursor (then the host renders
+    /// and waits).
+    pub fn landing_step(&mut self) {
+        if let Some(scan) = self.landing.as_mut() {
+            scan.advance();
+            self.player.set_pos(scan.x, scan.y);
+        }
+    }
+
+    /// A key read after the render wait sets down at the shown cell.
+    pub fn landing_key(&mut self) -> TurnResult {
+        let Some(scan) = self.landing.take() else { return TurnResult::Unsupported };
+        match scan.land(&mut self.player, &self.map) {
+            crate::rocket::ScanResult::Landed => {
+                self.consume_food(0);
+                self.message = format!("Landed on {}; still aboard the rocket.", self.map_id);
+                TurnResult::Passed
+            }
+            _ => {
+                self.game_over = true;
+                self.exe_messages.push(crate::rocket::msg::IS_DEAD);
+                self.message = self.player.name().to_string();
+                TurnResult::Dead
+            }
+        }
+    }
+
     pub fn flight_poll(&mut self, input: crate::flight::FlightInput) -> TurnResult {
         let interior = !self.outdoors();
         let Some(f) = self.flight.as_mut() else { return TurnResult::Unsupported };

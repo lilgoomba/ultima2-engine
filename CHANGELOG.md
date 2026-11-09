@@ -2,6 +2,21 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Rocket/space milestone (2026-11-09)
+
+### Added, verified against original executions of the owned Upgrade
+- Rocket L: Tri-lithium gate and burn, departure bookkeeping, 256-frame launch
+  warp with the original starfield generator, off-course rule (packed fuel low
+  bits), orbit lookup from runtime EXE coordinate arrays, Sun and armour aborts
+  (back at the launch spot, not death), view keys, H with three digits and the
+  32+256-frame warp, landing request/denial, Earth (map X40) and planet worlds
+  from the visited-world cache or files, landing scan with grass-or-death.
+- Save/resume of planet state, G-group worlds and rocket bookkeeping.
+- Original pacing (SPEC §22): U2.CFG clock option; plane/scan polls every three
+  BIOS ticks (key interrupts), one-tick space frames. Replaces the 100 ms
+  host stand-in.
+- `tools/playtest_space.py` packaged SDL smoke; `U2_SPACE_REFERENCE` fixture test.
+
 ## Save/resume correctness milestone (2026-11-07)
 
 ### Fixed and verified against owned Upgrade executable

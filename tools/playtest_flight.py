@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Staged SDL plane regression; never a natural progression/visual parity claim.
 Usage: xvfb-run -a python3 tools/playtest_flight.py APPIMAGE OWNED_GAME_DIR
-The100ms host poll is explicitly provisional, not DOS calibrated timing.
+Host pacing follows the U2.CFG clock option (SPEC §22); this is still not desktop visual review.
 """
 import json
 import os

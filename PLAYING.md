@@ -28,8 +28,8 @@ the five eras. Ships and rockets cannot pass. Objects physically occupying
 the map cell suppress opening for that phase; the party alone does not.
 P lets you wait without food. Q preserves visited
 worlds, their monsters, craft and the remaining door clock across resume.
-Space travel, character creation and the Minax endgame are not integrated.
-No complete playthrough has been tested.
+Rocket launch and space travel now work (see below); character creation and
+the Minax endgame are not integrated. No complete playthrough has been tested.
 
 **Save compatibility warning:** engine builds through `f53da2f` wrote
 incompatible binary resource values and did not identify the saved map
@@ -108,7 +108,7 @@ From a source checkout you can also run a demo that needs no game files
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
 | B / X | Board the craft underfoot / deposit current craft here (no direction prompt) |
 | U then direction | Unlock an adjacent east/west door with one key; north/south fail |
-| L | Launch a boarded plane / land airborne plane on exact grass (rocket space missing) |
+| L | Launch a boarded plane or rocket / land an airborne plane on exact grass / request a space landing |
 | T then a direction | Transact across a counter; select stock, then Y confirms |
 | O then a direction, then a digit | Offer 0–900 gold to an adjacent NPC; hotel may ask attribute |
 | A then a direction | Attack |
@@ -136,7 +136,7 @@ phase with no food charge; prompts are not involved.
 Horse ground movement rejects swamp; grounded planes reject swamp and forest.
 Ships move only on water; rockets cannot move by arrow keys. **B is not launch:**
 L plane flight is available with the Brass Button (checked, not consumed);
-rocket/space travel remains missing. Grounded planes do not fly over water,
+L in a rocket launches into space with Tri-lithium (see below). Grounded planes do not fly over water,
 mountains or walls until launched. Movement attempts spend food even when
 blocked (unless paralyzed); swamp/force-field hazards apply before paralysis,
 food and passability, including rejected attempts. Swamp costs5HP; force fields
@@ -168,11 +168,37 @@ the plane. Land, then Q to save. Resume is grounded, not airborne.
 
 Airborne polls spend no food, ignore ground obstacles/hazards and freeze
 ordinary enemies/statuses/time-door rotation. Landing runs one normal overhead
-phase. The **100ms portable host cadence is provisional, not DOS timing**;
-input latency/repeat, original presentation/sound and normal-desktop readability
-remain unverified. The simulated per-poll rules are independently checked.
+phase. Pacing follows the original Upgrade: with U2.CFG's clock option (on in
+the shipped config) an idle poll comes every three BIOS ticks (about 0.16 s)
+and a key press is handled at once. Keyboard repeat, original
+presentation/sound and normal-desktop readability remain unverified. The simulated per-poll rules are independently checked.
 Transport/launch items can already be earned as thief-kill drops; this is tested
 with staged combat, not a full natural progression route.
+
+### Rocket and space travel
+
+Board a rocket (needs the Ankh) and press L. Launching needs Tri-lithium; each
+launch and each hyperwarp burns one unit. If you launch while wearing armour
+weaker than Reflect, the ship explodes. You end up back where you launched,
+still aboard, with the fuel gone. Space has its own keys:
+
+| Key | In space |
+|---|---|
+| Left / Right / Up / Down arrows | Change the view (Left, Right, Climb, Dive); coordinates do not change |
+| H, then three digits | Hyperwarp to Xeno, Yako, Zabo (0-9 each); other keys are ignored at the prompts |
+| L | Request landing (denied in deep space) |
+| Anything else | Resets the view only; Q and Escape do not save or quit |
+
+The warp animations run at the original pace (about 14 s on launch). Keys typed
+meanwhile are kept, up to 15. Coordinates 4/4/4 are the Sun. If your remaining
+fuel ends in 3 or 7 after a burn, the ship goes off course to coordinates in
+the range 0-7. Landing on Earth always arrives on Earth map X40 (the era with the
+airport), whichever era you left from; other planets load their own world. Worlds you leave keep their changes.
+
+After landing, a cursor sweeps the map. Press any key to set down where it is.
+Grass is safe; anything else kills the character. You stay aboard the rocket;
+X leaves it. Q saves normally once landed, and resume continues on that planet.
+The starfield picture is a simple stand-in for the original graphics.
 
 ### Equipment selection
 
@@ -230,7 +256,7 @@ byte5 bit0 selects the Upgrade's1–6 attribute menu; without it, the verified
 random-selection path applies and can waste the offer. Payment happens before
 attribute selection: invalid digits do **not** refund it. This is not a night
 stay or HP-healing hotel. Quest transactions are tested in staged scenarios;
-normal space travel to earn the ring is still missing.
+the ring can now be pursued with real space travel, but that route is untested.
 
 Numeric service prompts and T/O direction prompts ignore Escape/non-digits.
 0 is often a real free transaction, not a universal cancel key. Each finished
@@ -239,9 +265,9 @@ intermediate prompts run none. Walk outside and Q to persist the results.
 
 ## 5. What is not here yet
 
-Space travel, character creation and the Minax endgame are missing. Dungeon
+Character creation and the Minax endgame are missing. Dungeon
 combat, ship cannons and spellcasting are not implemented.
-Rocket launch/space are missing; plane flight uses provisional host timing; dungeon/tower
+Space sound/graphics and the Ztats screen after an explosion are not reproduced; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
 crawler. The original death menu is absent; death blocks saving. Sleep phases
 advance automatically without original presentation timing. See SPEC §§13–15

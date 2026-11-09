@@ -54,4 +54,6 @@ pub mod battle;
 
 pub mod flight;
 
+pub mod cadence;
 pub mod doors;
+pub mod rocket;

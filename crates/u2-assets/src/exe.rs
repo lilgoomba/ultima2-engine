@@ -130,6 +130,18 @@ impl Exe {
         crate::time_doors::TimeDoorTable::parse(bytes)
     }
 
+    /// Rocket/space coordinate, drift and seed operands, SPEC §21.
+    pub fn space_rules(&self) -> Result<crate::rocket::SpaceRules> {
+        crate::rocket::SpaceRules::from_exe_bytes(&self.data)
+    }
+
+    /// An inline message (CR bytes become spaces, trailing space trimmed).
+    pub fn inline_message(&self, off: u16) -> String {
+        let off = off as usize;
+        let end = self.data[off.min(self.data.len())..].iter().position(|&b| b == 0).map_or(self.data.len(), |n| off + n);
+        self.data[off.min(end)..end].iter().map(|&b| if b & 0x7F == 0x0D { ' ' } else { (b & 0x7F) as char }).collect::<String>().trim().to_string()
+    }
+
     /// NUL-terminated string at a file offset.
     pub fn s(&self, off: usize) -> String {
         if off >= self.data.len() {

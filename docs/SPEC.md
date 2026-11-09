@@ -1112,8 +1112,7 @@ strings. No original tables or fixtures are embedded or committed.
 
 * On a boarded plane, L checks item11 (Brass Button), without consuming it.
   Missing-button L completes one ordinary overhead phase, without food. Other
-  non-rocket craft report a failed L with one phase. Rocket L is explicitly
-  unsupported in this engine, not a fake launch/teleport or fuel transaction.
+  non-rocket craft report a failed L with one phase. Rocket L is §21.
 * Successful plane L initializes heading north and enters a distinct modal loop.
   Each original delay/input poll moves one cell along the current heading.
   A heading input changes direction and moves immediately. Idle/no key and
@@ -1136,16 +1135,10 @@ strings. No original tables or fixtures are embedded or committed.
   landing, normal Q records position, craft and cleared source cell. Resume
   is grounded in the plane; no airborne state or guessed resume flag is added.
 
-**Explicit timing/presentation stand-in:** the portable SDL host currently polls
-one flight step per100ms, queues keys, and does not catch up missed polls. This
-is a scheduling policy, NOT an independently verified original duration. The
-DOS loop uses a CPU-calibrated busy delay (0x0911, calibrated at0x08AC–0910),
-not a turn or elapsed-food clock. Its wall-clock speed and keyboard repeat/input
-latency have not been matched. Per-poll rule equivalence does NOT establish DOS
-timing, text/pacing, sound, input buffering or visual parity. This limitation
-is deliberately visible in the launch message and release checklist; it must
-not be silently promoted to fully faithful flight. The existing safe seam
-normalization in §19 remains unchanged.
+**Timing:** the earlier 100 ms host period has been replaced by the original
+pacing derived in §22: with the owned U2.CFG an idle poll comes every three
+BIOS ticks, and a pending key cuts the wait short. Per-poll rule equivalence
+still does not establish sound, text pacing or desktop visual parity.
 
 **Airport access / overhead U:** owned settlement planes can sit behind a gate
 and NPC. U prompts for a direction; non-direction keys (including Escape/Q)
@@ -1197,41 +1190,200 @@ continuous flight, heading changes, failed/successful landing, modal Q/Escape,
 unchanged food/frozen door clock, landed save/resume and X on temporary copies.
 These are functional SDL tests under Xvfb, NOT normal-desktop readability proof.
 
-## 21. Rocket/space study — not an implemented system (2026-11-08)
+## 21. Rocket launch, space navigation and landing (2026-11-09)
 
-The following bounded original control-path findings are recorded to avoid
-inventing space travel. Do not infer implementation or full verification from
-this section. The original tables remain outside the repo and must be loaded
-from owned EXE files at runtime when the system is implemented.
+Independently studied by executing owned Upgrade routines outside this
+repository; the engine code (`rocket.rs`) is fresh Rust written from the
+findings below. The planet coordinate arrays, the two starfield drift tables,
+the star-generator seed operands and every message are read from the user's
+`ULTIMAII.EXE` at run time. Nothing from the EXE is embedded or committed.
 
-* Rocket L requires nonzero Tri-lithium (item15). Entering space subtracts one
-  packed-decimal fuel. H checks fuel before prompting, subtracts one, then
-  accepts three single decimal digits (Xeno/Yako/Zabo), ignoring non-digits.
-* The initial/hyperwarp sequence includes a separate starfield generator and
-  off-course path. Its low-bit test uses the packed fuel byte, not an invented
-  decimal modulo formula. Original scene callbacks/timing/RNG interaction and
-  the entire navigation sequence are NOT yet independently compared.
-* Before ordinary space commands, equipped armour index<5 triggers explosion.
-  This is a ready-armour gate, NOT ownership of a guessed protective item.
-* Orbit lookup compares the three coordinates against ten runtime EXE entries
-  (three parallel arrays at file0x7212,0x721C,0x7226), descending index9 to0.
-  Coordinates4/4/4 are handled as a fatal sun path first; a non-match is deep
-  space, planet-state10. Space L denies landing in deep space. Earth selects
-  MAPX40 (2112), not an invented return-to-departure-era route. Other planets
-  select MAPG plus their planet index with ones0; Upgrade hooks record X/G.
-* After the space scene, a separate landing scan starts from0/0, steps y by2,
-  increments x when the new y is divisible by8, wraps coordinates, and accepts
-  a key to choose the landing point. Raw landing terrain masked with0x7F must
-  equal8; otherwise the original enters death. The full scan/world/MON load,
-  rocket-presence/return-field bookkeeping and later transitions have NOT been
-  executed end-to-end here. No guessed grass search/safe landing is implemented.
+**Launch.** L aboard a rocket prints the launch heading, then checks the
+Tri-lithium count (item 15). Zero: "incapable of launch" and one ordinary
+overhead phase. Otherwise, on an outdoor map (ones digit 0) the live position is
+recorded in PLAYER 0x34/0x35 with 0x33 = 1, and the Upgrade copies the current
+planet into its in-memory world cache. A settlement launch records nothing:
+its planet was already cached on entry. Rockets in the owned data stand in the
+airport settlement MAPX41, so settlement launches are the normal case.
 
-Evidence:0x3AD2–3BFA,0x6B99–6BD9,0x6C54–77,0x7086–70C4,
-0x70C5–71A2,0x7230–7441, Upgrade hooks0x7D10–67. Bounded study executes
-2,299 original control paths:1,000 orbit lookups,1,000 landing requests,
-100 rocket-launch fuel gates,99 initial fuel deductions,100 H fuel gates/
-deductions. Graphics, starfield, busy delay and sound callbacks are bypassed;
-this is NOT a comparison of a Rust space implementation or a full space trip.
-Next milestone must verify the remaining sequencing and runtime loads before
-making rocket launch available. The four preexisting untracked drafts were
-preserved; none was silently integrated as authoritative space rules.
+**Entering space.** The three coordinates (Xeno/Yako/Zabo) are loaded from
+three parallel ten-byte arrays (file 0x7212, 0x721C, 0x7226) indexed by planet
+state (PLAYER 0x37). The original's index-10 reads run on into the next array
+and, for the third, one byte past it. The engine reads those same bytes rather
+than inventing a value. One packed-decimal fuel unit is then subtracted.
+
+**Starfield.** 64 stars have x 0–255 and y 0–127. They come from a private
+two-byte additive generator: new = low + 9 + high + carry, then high takes the
+old low. Its seed operands live at file 0x6F60/0x6F66, and it is separate from
+the combat generator. Population resets the seed and fills stars 63 down to 0
+(x = draw, y = draw & 0x7F). In each frame every star moves away from the ship
+anchor. The step comes from drift tables at 0x6EAC (horizontal) and 0x6EBC
+(vertical), indexed by distance/16. A star respawns from the generator if it
+crosses 0/255 horizontally or reaches 128 vertically.
+
+The anchor is normally (128,64). Left sets (32,64), Right (223,64), Climb
+(128,16) and Dive (128,111). These view keys never change coordinates, fuel or
+the planet, but they do change which stars respawn later.
+
+**Warp.** "Hyperwarp engaged" resets the seed and runs 128 frames, then resets
+again and runs 128 more. The launch warp therefore takes 256 frames after
+population. The off-course check, orbit check and (launch only) armour check
+follow.
+
+H requires fuel ("No fuel!" otherwise) and subtracts one unit. It resets the
+anchor and then prompts three times for a coordinate. Every prompt iteration
+is a frame; non-digits are ignored and digits take effect at once. "Prepare
+for Hyperwarp" resets the seed and runs 32 frames, then the same 256-frame
+warp, with no armour check.
+
+**Off course.** The ship goes off course when the packed fuel byte after the
+subtraction has both low bits set (ones digit 3 or 7). Three draws masked to
+0–7 then replace the coordinates. After H, the outcome depends on the star
+positions carried over from every command/prompt frame before it, so the
+engine simulates every frame instead of drawing a fresh random value.
+
+**Orbit.** Coordinates 4/4/4 are the Sun, checked first. Otherwise the search
+runs from index 9 down to 0; a match sets planet state and prints the orbit
+line with the planet name (also EXE strings). No match means deep space,
+planet state 10.
+
+**Explosion and Sun are not death.** The armour check applies only after the
+launch warp: ready armour below index 5 (Reflect) explodes. Both the explosion
+and a Sun hit jump into the inventory half of the Ztats display, wait for a
+key, restore the overhead screen and run one normal phase. The party stays
+aboard the rocket on the launch map and cell, the spent fuel stays spent, and
+planet state keeps the last orbit result. A Sun hit leaves it unchanged
+because the Sun is checked before the update. The engine reports the message
+and runs one phase; the Ztats presentation and its key wait are not reproduced.
+
+**Command loop.** Each iteration runs one frame, then reads the keyboard. The
+original translates the Up/Down/Right/Left arrow scan codes (table at 0x5109)
+and compares the result with its configured direction bytes. Up is Climb,
+Down is Dive, and Right/Left are the views. Letters are case-insensitive. H
+and L are commands. Any other key, including Q, Escape and digits, only resets
+the anchor. There is no save, quit or overhead command in space.
+
+**Landing request.** L resets the anchor, prints the request and repeats the
+orbit check. Deep space prints "Request denied!" and returns to the command
+loop. Earth selects the X group, map 40 (tens digit 4, the era holding the owned airport MAPX41), whichever era the launch came
+from. Planet n selects the G group, map n0. One last frame runs before the
+world loads.
+
+The Upgrade loads the world from its 14-slot cache (X0–X4, G1–G9). Each slot
+holds that world's map and monsters, kept as they were when the party last
+left. The engine is equivalent:
+* the departure planet (or the stashed planet of a settlement launch) enters
+  the visited-world cache;
+* the destination is taken from the cache, the current world or the stash
+  first;
+* otherwise it is read from the files.
+
+An unreadable destination fails closed at the launch spot with an error
+message. This is an engine safety difference: the original cache cannot miss.
+
+**Landing scan.** The position resets to 0/0. Each iteration moves the cursor
+first: y += 2 (mod 64), and x += 1 (mod 64) whenever the new y is a multiple
+of 8. It then renders, waits and reads the keyboard. A key sets down on the
+cell shown.
+
+If the raw cell masked with 0x7F is grass (8), the landing succeeds. Earth
+clears 0x33; elsewhere 0x34/0x35 take the landing cell with 0x33 = 1. One
+normal overhead phase follows, with the party still aboard; X deposits the
+rocket as in §19. Any other cell is death (0x0E62): hits, food (including the
+fraction), experience and gold are zeroed and the name is followed by
+" is dead!".
+
+**Persistence.** Fuel, planet state 0x37, map digits 0x13/0x14, group 0xFF and
+0x33–0x35 are PLAYER bytes. Space and the scan are transient, and saving is
+refused while they run (the original cannot save there either). After landing,
+normal Q writes the planet and the cached worlds. Resume puts the party aboard
+the rocket on that planet, and the next launch starts from its coordinates.
+
+The Upgrade's only readers of 0x33–0x35 are skipped by unconditional jumps.
+The engine writes these bytes faithfully but never places a parked rocket
+from them.
+
+**Not reproduced:**
+* graphics and sound;
+* the abort Ztats screen;
+* sound-timer draws from the combat generator during space (their count
+  depends on wall-clock frames, and the engine's combat generator is clock
+  seeded anyway);
+* the U2.CFG byte-1 autosave at outdoor launch;
+* the Ctrl+arrow speed keys.
+
+The engine keeps a 15-key buffer for space and the scan, like the BIOS buffer.
+
+**Evidence:**
+* launch 0x3AB0–3BF7, death 0x0E62–0E99, abort path 0x4939–4ACA;
+* space 0x6B99–7441, including the star routines 0x6D3D–6F82 and the orbit
+  check 0x7230–7384;
+* world cache 0x7CB3–7D7F;
+* keyboard translation 0x514D–51DD.
+
+**Verification.** The owned routines were run from the L dispatch with
+presentation, sound and delay calls bypassed and the keyboard scripted per
+read. 1,094 original executions are the external `U2_SPACE_REFERENCE`
+fixture: 854 general trips (249 aborts, 73 landings, 373 crashes, 159 stopped
+at a frame limit) plus 240 shorter fuel/armour/landing runs. They include 248
+off-course events, 33 Sun aborts, 216 explosions, 617 deep-space arrivals, 439
+hyperwarps and landings on Earth and on G2–G9. Each one compares:
+* the outcome;
+* every keyboard read;
+* the complete message sequence (as EXE string offsets);
+* the full PLAYER record and the live position;
+* the coordinates, the star generator, all 64 stars and the anchor.
+
+The coverage is:
+* every fuel balance;
+* every ready-armour index × planet state 0–10 × outdoor/settlement;
+* randomized multi-hyperwarp sessions with view keys, ignored keys and
+  non-digits, Sun and deep-space targets, and fuel exhaustion;
+* second-pass scan keys timed onto grass and onto non-grass cells.
+
+Every landed world buffer equals the destination file. Owned-file tests run
+two complete trips: airport walk → board → launch → H to Mars → land → save →
+resume, then relaunch → Earth from the cache → save. They also cover the
+incapable, explosion and crash paths. `tools/playtest_space.py` drives the
+packaged SDL binary under Xvfb. These are functional checks, not desktop
+visual review.
+
+## 22. Original modal pacing on the Upgrade build (2026-11-09)
+
+**The calibrated delays are zero by default.** The busy-delay helper (0x0911)
+scales per-call coefficients by a CPU calibration count, but the Upgrade's
+startup replaces the measurement (0x08AC) with a fixed count of 255. That is
+below the 1674 baseline in the delay table, so every calibrated delay
+(including the plane's) is zero. Ctrl+Left/Right change the count in steps of
+512; the engine does not implement them.
+
+**Pacing comes from the loader's clock option.** `ULTIMA2.COM` installs a
+service interrupt that returns the `U2.CFG` option bytes, and the EXE consults
+byte 2:
+* With byte 2 = 1, the frame render (0x4B02) waits for three changes of the DOS
+  clock, and a pending key ends each wait at once. DOS time changes on BIOS
+  ticks of 54.9254 ms.
+* Each space frame (0x6D3D) waits for one change, and keys do not cut it
+  short.
+
+This gives:
+
+| Loop | Pace (byte 2 = 1) |
+|---|---|
+| Plane flight, idle | One poll per three ticks (≈164.8 ms) |
+| Plane flight, key pressed | Next poll at once |
+| Landing scan | Same as plane flight |
+| Space frames | One per tick |
+| Launch warp | 256 frames ≈ 14.1 s |
+| H warp | 288 frames ≈ 15.8 s, after the prompts |
+
+The owned `U2.CFG` has byte 2 = 1. The engine reads this byte at run time and
+uses these periods, without catching up on late host frames.
+
+With byte 2 = 0 the original runs at raw CPU speed. The engine then uses a
+16 ms host floor; this is an engine policy, not original behaviour.
+
+**Not measured.** Rendering time, keyboard auto-repeat and real DOS/DOSBox
+wall-clock latency have not been compared against hardware. The per-poll
+rules are verified (§20, §21), and the periods are derived from the original
+routines and the shipped configuration.

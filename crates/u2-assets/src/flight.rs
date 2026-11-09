@@ -1,6 +1,6 @@
 //! Plane modal flight, independently implemented from SPEC §20.
-//! One poll is a simulation step; portable wall-clock scheduling is a UI policy,
-//! not claimed to match DOS CPU-calibrated busy waits. Rocket/space is separate.
+//! One poll is a simulation step; wall-clock pacing lives in `cadence` (SPEC §22),
+//! derived from the Upgrade loader option. Rocket/space is in `rocket`.
 use crate::{map::WorldMap, rules::TransportKind, save::PlayerRecord};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

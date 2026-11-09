@@ -127,6 +127,12 @@ impl GameDir {
         crate::services::hotel_selection_config(bytes.as_deref())
     }
 
+    /// Upgrade loader pacing option (U2.CFG byte 2), SPEC §22.
+    pub fn cadence(&self) -> Result<crate::cadence::Cadence> {
+        let bytes = self.find("U2.CFG").map(std::fs::read).transpose()?;
+        crate::cadence::Cadence::from_cfg(bytes.as_deref())
+    }
+
     pub fn load_exe(&self) -> Result<Exe> {
         Exe::new(self.read(REQUIRED_EXE)?)
     }
