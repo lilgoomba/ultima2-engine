@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete**, rocket/space milestone (2026-11-09).
+Status: **NO-GO / incomplete**, character generation/death milestone (2026-11-09).
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -40,8 +40,8 @@ playable progression. Never publish a release or change visibility without appro
 | Casting/spells | **MISSING** | Original class/location/ownership/target/consumption/effects/invalid cases |
 | Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout unimplemented |
 | Other commands/items (steal, use/jimmy/view etc.) | **MISSING / UNTESTED** | Audit original dispatch and progression-critical commands, including dungeon U; no guessed substitutions |
-| Character creation/name/sex/race/class/stats/start | **MISSING**, untracked draft not integrated | Independently verify and expose creation; full initialized record and chosen equipment |
-| Death/restart menu and recovery | **MISSING / STAND-IN** | Original death flow; current death blocks saving |
+| Title menu P/C, no-character/replace prompts, player generation, start record, world reset | REFERENCE + TESTED (4,000 original sessions, screens before every read); STAGED GUI | Title intro pictures and D demonstration missing; text screen shown in window title (no original font); natural playthrough from a fresh character |
+| Death, Alt-R/Alt-M/Alt-X recovery | REFERENCE + TESTED (500 death executions; all engine death paths use 0x0E62 rules); STAGED GUI | Message-area scrolling/presentation; natural death during real play |
 | Minax fight, counters/teleports, ending and win state | **MISSING** | Original prerequisites and encounter/ending behavior |
 | Fresh-character-to-Minax packaged run | **UNTESTED, blocked** | Complete the mandatory run below, without cheats |
 
@@ -94,7 +94,19 @@ playable progression. Never publish a release or change visibility without appro
   one-tick space frames. Replaces the former 100 ms stand-in.
 - [ ] Wall-clock/keyboard-repeat measurement against real DOS/DOSBox and
   desktop presentation review of flight/space.
-- [ ] Natural resource starvation/death/restart and save recovery exercised in GUI.
+- [x] Generation: 4,000 original C/no-character sessions (122,918 key reads)
+  compare the text screen (characters and colours) before every read, outcome,
+  PLAYER record, written file and world reset; 801 Replace prompts, 1,503
+  accepted characters, including the Type-key race bug.
+- [x] Death: 500 original executions compare zeroing, printed text and hot keys.
+- [x] Owned temporary-copy test: title C → Replace → generation → write and world
+  reset → play at MAPX20 (20,20) → starvation death → save refused.
+- [x] Packaged SDL creation smoke (`tools/playtest_creation.py`): title P, no
+  character, generation with bell restart/ignored keys/race quirk/backspace, Q
+  save, world reset, Alt-M, C/Replace N, staged starvation, keys ignored while
+  dead, Alt-R reload, Alt-X; existing smokes now choose P at the title.
+- [ ] Natural resource starvation/death/restart and save recovery exercised in GUI
+  (only staged starvation so far).
 - [ ] Original interior/space/dungeon save restrictions audited across all commands.
 - [ ] Readability of long NPC/quest text in normal desktop UI (caption-only currently).
 - [ ] Windows packaged interactive play and controller/keyboard behavior (CI builds only).
@@ -109,7 +121,7 @@ fixtures. A route guide is permitted but does not replace in-engine actions.
 Record artifact hash/commit, start settings, route/actions, checkpoints and
 outcomes in a dated playtest report outside copyrighted-data commits.
 
-- [ ] Create character through UI; verify chosen stats/start/equipment against original.
+- [x] Create character through UI; chosen stats/start record verified against original executions.
 - [ ] Survive, earn food/gold/equipment, transact and converse naturally.
 - [ ] Use time doors to reach required eras; save, exit/relaunch, resume en route.
 - [ ] Acquire required keys/tools/vehicle items legitimately; board/use/disembark.
@@ -138,16 +150,17 @@ xvfb-run -a python3 tools/playtest_flight.py build/ultima2-engine-COMMIT-x86_64.
 xvfb-run -a python3 tools/playtest_transports.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 xvfb-run -a python3 tools/playtest_services.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 xvfb-run -a python3 tools/playtest_space.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
+xvfb-run -a python3 tools/playtest_creation.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 ```
 
 Optional external original-execution fixtures (never commit them) are enabled
 by `U2_COMBAT_REFERENCE`, `U2_EQUIPMENT_REFERENCE`, `U2_SHOP_REFERENCE`,
 `U2_SHOP_DISPATCH`, `U2_SERVICE_REFERENCE`, `U2_NPC_REFERENCE`,
 `U2_TRANSPORT_REFERENCE`, `U2_FLIGHT_REFERENCE`, `U2_UNLOCK_REFERENCE`,
-`U2_SPACE_REFERENCE`,
+`U2_SPACE_REFERENCE`, `U2_GENERATION_REFERENCE`, `U2_DEATH_REFERENCE`,
 with `U2_GAME_DIR`.
 Local reference artifacts for this milestone live outside the repo in
-`/tmp/u2-reference-space-nov9/` (earlier: `/tmp/u2-reference-flight-nov8/`);
+`/tmp/u2-reference-creation-nov9/`, `/tmp/u2-reference-space-nov9/` (earlier: `/tmp/u2-reference-flight-nov8/`);
 temporary paths are not archival evidence.
 Record exact comparison counts and CI/artifact URLs/hashes in milestone reports.
 CI must be observed green for the pushed commit; Linux/Windows green does not
@@ -157,11 +170,10 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-Character creation and the original death/restart flow: both gate the
-mandatory uncheated run (a new character must be created in-engine, and death
-must not dead-end). Verify the creation screens, stat allocation, starting
-record/equipment and death menu against the owned Upgrade, independently of
-the untracked draft. Then audit overhead G/steal and the remaining item
-commands, and the first-person dungeon/tower crawler with chests, before
-spells and Minax. Plane/space pacing measurement on real DOS/DOSBox and a
-normal-desktop presentation review remain open. Keep every step evidence-backed.
+Overhead G (get) and steal, then the remaining item commands (use, view and
+the dungeon U), audited from the original command dispatch with no guessed
+substitutions. Then the first-person dungeon/tower crawler with chests,
+traps and dungeon combat, before spells and Minax. The title intro pictures,
+the D demonstration, a readable text screen (original font unavailable) and
+plane/space pacing measurement on DOSBox remain open. Keep every step
+evidence-backed.

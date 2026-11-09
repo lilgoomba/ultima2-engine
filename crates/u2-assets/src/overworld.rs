@@ -177,8 +177,7 @@ impl PlayState {
                 &mut self.combat_rng,
             );
             if report.died {
-                self.game_over = true;
-                self.message = "You have died!".into();
+                self.die();
                 return;
             }
             if report.damage != 0 {
@@ -237,6 +236,20 @@ impl PlayState {
         !self.game_over
     }
 
+    /// The original death routine (0x0E62, SPEC §23): hits, food with its
+    /// hundredths, experience and gold are zeroed and "<name> is dead!" is
+    /// printed. Nothing is saved; only the Alt hot keys leave this state.
+    pub fn die(&mut self) {
+        let mut raw = self.player.to_bytes();
+        crate::generation::apply_death(&mut raw);
+        for (o, b) in raw.iter().enumerate().take(0x24).skip(0x1B) {
+            self.player.set_byte(o, *b);
+        }
+        self.game_over = true;
+        self.message.clear();
+        self.exe_messages.push(crate::rocket::msg::IS_DEAD);
+    }
+
     pub fn actor_tile(&self) -> u8 {
         self.transport.tile_id().unwrap_or_else(|| self.player.actor_tile())
     }
@@ -252,12 +265,7 @@ impl PlayState {
         // displayed integer reaches zero. A balance of exactly zero remains
         // alive until the next positive cost cannot be paid.
         if food < hundredths {
-            self.player.set_food_hundredths(0);
-            self.player.set_hits(0);
-            self.player.set_gold(0);
-            self.player.set_experience(0);
-            self.game_over = true;
-            self.message = "You have starved!".into();
+            self.die();
             TurnResult::Starved
         } else {
             self.player.set_food_hundredths(food - hundredths);
@@ -368,8 +376,7 @@ impl PlayState {
         self.turns = self.turns.saturating_add(1);
         match result {
             GroundAttempt::Dead => {
-                self.game_over = true;
-                self.message = "You have died during movement!".into();
+                self.die();
                 TurnResult::Dead
             }
             GroundAttempt::Blocked | GroundAttempt::Door => {
@@ -646,9 +653,7 @@ impl PlayState {
                 TurnResult::Passed
             }
             _ => {
-                self.game_over = true;
-                self.exe_messages.push(crate::rocket::msg::IS_DEAD);
-                self.message = self.player.name().to_string();
+                self.die();
                 TurnResult::Dead
             }
         }
@@ -1161,7 +1166,7 @@ mod tests {
         st.combat_rng = CombatRng { state: [0, 0, 0, 55, 0, 199] };
         st.finish_turn();
         assert!(!st.alive());
-        assert_eq!(st.message, "You have died!");
+        assert_eq!(st.exe_messages, vec![crate::rocket::msg::IS_DEAD]);
         assert_eq!((st.player.food(), st.player.gold(), st.player.experience()), (0, 0, 0));
     }
     #[test]

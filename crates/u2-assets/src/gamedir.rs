@@ -230,6 +230,46 @@ impl GameDir {
         Ok(dir)
     }
 
+    /// The two PLAYER reads of the original start-up (SPEC §23): the record
+    /// the play/create paths read (`PLAYER.U2/PLAYER`, else the root file)
+    /// and the root `PLAYER` template read when replacing a character.
+    pub fn player_records(&self) -> Result<(Vec<u8>, Vec<u8>)> {
+        let template = self.read("PLAYER")?;
+        let saved = match self.find_player_u2() {
+            Some(p) => std::fs::read(p)?,
+            None => template.clone(),
+        };
+        Ok((saved, template))
+    }
+
+    /// Accepting a generated character: write `PLAYER.U2/PLAYER`, delete the
+    /// saved copies of the fourteen outdoor worlds (X0–X4, G1–G9) and replace
+    /// them with copies of the master map/monster cores, as the original does.
+    pub fn write_new_character(&self, record: &[u8]) -> Result<PathBuf> {
+        if record.len() < 256 {
+            return Err(AssetError::Invalid("PLAYER record must be 256 bytes".into()));
+        }
+        let dir = self.player_u2_dir();
+        std::fs::create_dir_all(&dir)?;
+        replace_save_file(&dir, "PLAYER", &record[..256])?;
+        let worlds: Vec<MapId> = (0..5).map(|t| MapId { group: crate::map::MapGroup::X, number: t * 10 }).chain((1..10).map(|t| MapId { group: crate::map::MapGroup::G, number: t * 10 })).collect();
+        for id in &worlds {
+            for name in [id.file_name(), id.mon_name()] {
+                if let Some(e) = std::fs::read_dir(&dir)?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(&name)) {
+                    std::fs::remove_file(e.path())?;
+                }
+            }
+        }
+        for id in &worlds {
+            for (name, len) in [(id.file_name(), 4096), (id.mon_name(), 256)] {
+                let mut bytes = self.read(&name)?;
+                bytes.resize(len, 0);
+                replace_save_file(&dir, &name, &bytes)?;
+            }
+        }
+        Ok(dir)
+    }
+
     pub fn load_global_monsters(&self) -> Result<GlobalMonsters> {
         GlobalMonsters::parse(&self.read("MONSTERS")?)
     }

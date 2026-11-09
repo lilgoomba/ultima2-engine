@@ -2,6 +2,27 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Character generation and death milestone (2026-11-09)
+
+### Added, verified against original executions of the owned Upgrade
+- Start-up title menu (P/C), "No character exists" and "Character exists"
+  prompts with the summary line, and the full Player Generation screen: point
+  pool, two-digit entry, bell restart, sex/race/type bonuses with BCD
+  arithmetic, raw name entry (12 characters, backspace quirk), Satisfactory
+  Y/N, the original start record and the reset of all saved worlds.
+- 4,000 original executions (122,918 key reads) match screen cells and
+  colours before every read, the PLAYER record and the written file.
+- Original death routine on every death path: hits, food, experience and gold
+  zeroed, "<name> is dead!", keys ignored, nothing saved (500 executions).
+- Alt-R / Alt-M / Alt-X hot keys, Ctrl-S consumed, Ctrl-Left/Right speed word
+  in PLAYER 0x3E/0x3F, and the 0x00FF default at game start.
+- `tools/playtest_creation.py` packaged SDL smoke; `U2_GENERATION_REFERENCE`
+  and `U2_DEATH_REFERENCE` fixture tests.
+
+### Changed
+- The engine now opens on the title menu; existing smokes press P.
+- Combat, starvation and movement deaths no longer use invented messages.
+
 ## Rocket/space milestone (2026-11-09)
 
 ### Added, verified against original executions of the owned Upgrade

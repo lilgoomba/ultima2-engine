@@ -1,6 +1,6 @@
-//! u2: engine front-end for Ultima II. With your own game files and a
-//! saved character this binary plays outdoor and town maps, shops, boarding,
-//! combat and dungeon crawling. `--preview` is the scrollable map viewer.
+//! u2: engine front-end for Ultima II. With your own game files it shows the
+//! title menu, generates characters and plays outdoor and town maps, shops,
+//! boarding, combat and dungeon crawling. `--preview` is the map viewer.
 
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
@@ -48,8 +48,11 @@ Pub/oracle/king services work. O + direction offers gold; hotel may ask attribut
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 Dungeon combat, cannons, spellcasting and Minax are missing;
 see SPEC. Earth time doors support era travel; L launches a boarded rocket
-(arrows view, H hyperwarp + 3 digits, L land, any key sets down). Creation
-and the endgame are not implemented. Step into a door; P waits without food cost.
+(arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
+shows the title menu: P plays the saved game, C generates a character (D, the
+demonstration, is not implemented). Alt-R restarts from the save, Alt-M returns
+to the title, Alt-X quits. The endgame is not implemented. Step into a door;
+P waits without food cost.
 --preview opens the scrollable map viewer. For a demo without game files:
     cargo run -p u2view -- --demo
 
@@ -69,7 +72,7 @@ KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
 R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignored).
     Space waits (0.10 food), P passes (no food overhead), E enter/leave,
     B board, X X-it, T then direction transact (stock digit, then Y), A attack,
-    K climb, D descend, G get, Q save (outdoors), Esc quits.
+    K climb, D descend, G get, Q save (outdoors), Esc or Alt-X quits.
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
@@ -129,14 +132,8 @@ fn run(a: Args) -> Result<(), String> {
     let candidates = gamedir::game_dir_candidates(a.game_dir.clone(), exe_dir());
     let root = gamedir::locate(&candidates)?;
     let g = GameDir::new(&root).map_err(|e| e.to_string())?;
-    if !a.preview && g.find_play("PLAYER").is_some() {
-        let player = g.load_player().map_err(|e| e.to_string())?;
-        if !player.name().is_empty() {
-            player.validate_for_play().map_err(|e| e.to_string())?;
-            if player.hits() > 0 {
-                return run_outdoor(&g, &a, player);
-            }
-        }
+    if !a.preview && g.find("PLAYER").is_some() {
+        return run_game(&g, &a);
     }
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
@@ -276,6 +273,185 @@ fn run(a: Args) -> Result<(), String> {
             }
         }
         std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+/// One SDL window shared by the title, generation and play screens.
+struct Ui {
+    _sdl: sdl2::Sdl,
+    canvas: sdl2::render::Canvas<sdl2::video::Window>,
+    events: sdl2::EventPump,
+    fb_w: u32,
+    fb_h: u32,
+}
+
+fn open_ui(fb_w: u32, fb_h: u32, scale: u32) -> Result<Ui, String> {
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let title = "ultima2-engine";
+    let window = video.window(title, fb_w * scale, fb_h * scale).position_centered().build().map_err(|e| e.to_string())?;
+    let canvas = match window.into_canvas().accelerated().present_vsync().build() {
+        Ok(c) => c,
+        Err(_) => video.window(title, fb_w * scale, fb_h * scale).build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?,
+    };
+    let events = sdl.event_pump()?;
+    Ok(Ui { _sdl: sdl, canvas, events, fb_w, fb_h })
+}
+
+/// PC set-1 scan codes of the letter keys (for Alt/Ctrl combinations).
+fn letter_scan(c: u8) -> u8 {
+    const ROWS: [(&[u8], u8); 3] = [(b"qwertyuiop", 0x10), (b"asdfghjkl", 0x1E), (b"zxcvbnm", 0x2C)];
+    ROWS.iter().find_map(|(row, base)| row.iter().position(|&x| x == c).map(|i| base + i as u8)).unwrap_or(0)
+}
+
+/// The BIOS keystroke (ASCII, scan code) a US keyboard produces for an SDL key.
+fn bios_key(k: Keycode, m: Mod) -> Option<u2_assets::generation::Key> {
+    use u2_assets::generation::Key;
+    let shift = m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    let ctrl = m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+    let alt = m.intersects(Mod::LALTMOD | Mod::RALTMOD);
+    let special = match k {
+        Keycode::Up => Some(Key::new(0, 0x48)),
+        Keycode::Down => Some(Key::new(0, 0x50)),
+        Keycode::Left => Some(Key::new(0, if ctrl { 0x73 } else { 0x4B })),
+        Keycode::Right => Some(Key::new(0, if ctrl { 0x74 } else { 0x4D })),
+        Keycode::Return | Keycode::KpEnter => Some(Key::new(0x0D, 0x1C)),
+        Keycode::Backspace => Some(Key::new(0x08, 0x0E)),
+        Keycode::Escape => Some(Key::new(0x1B, 0x01)),
+        Keycode::Tab => Some(Key::new(0x09, 0x0F)),
+        _ => None,
+    };
+    if special.is_some() {
+        return special;
+    }
+    let code = k.into_i32();
+    let kp = [Keycode::Kp0, Keycode::Kp1, Keycode::Kp2, Keycode::Kp3, Keycode::Kp4, Keycode::Kp5, Keycode::Kp6, Keycode::Kp7, Keycode::Kp8, Keycode::Kp9];
+    if let Some(d) = kp.iter().position(|&x| x == k) {
+        // Number-lock keypad digits keep their keypad scan codes.
+        const KP_SCAN: [u8; 10] = [0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49];
+        return Some(Key::new(b'0' + d as u8, KP_SCAN[d]));
+    }
+    let c = if (0x20..0x7F).contains(&code) { code as u8 } else { return None };
+    if c.is_ascii_lowercase() {
+        let scan = letter_scan(c);
+        return Some(if alt {
+            Key::new(0, scan)
+        } else if ctrl {
+            Key::new(c & 0x1F, scan)
+        } else {
+            Key::new(if shift { c.to_ascii_uppercase() } else { c }, scan)
+        });
+    }
+    let scan = match c {
+        b'1'..=b'9' => c - b'0' + 1,
+        b'0' => 0x0B,
+        b' ' => 0x39,
+        _ => 0,
+    };
+    let shifted = |c: u8| match c {
+        b'1' => b'!',
+        b'2' => b'@',
+        b'3' => b'#',
+        b'4' => b'$',
+        b'5' => b'%',
+        b'6' => b'^',
+        b'7' => b'&',
+        b'8' => b'*',
+        b'9' => b'(',
+        b'0' => b')',
+        b'-' => b'_',
+        b'=' => b'+',
+        b'[' => b'{',
+        b']' => b'}',
+        b';' => b':',
+        b'\'' => b'"',
+        b',' => b'<',
+        b'.' => b'>',
+        b'/' => b'?',
+        b'`' => b'~',
+        b'\\' => b'|',
+        other => other,
+    };
+    Some(if alt && scan != 0 { Key::new(0, scan + 0x76) } else { Key::new(if shift { shifted(c) } else { c }, scan) })
+}
+
+enum PlayEnd {
+    Quit,
+    Reload,
+    Title,
+}
+
+/// Title menu / generation screen loop. The text screen is shown in the
+/// window title (presentation stand-in: no original font is available).
+fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd) -> Result<u2_assets::generation::Outcome, String> {
+    use u2_assets::generation::Outcome;
+    let blank = vec![0u8; (ui.fb_w * ui.fb_h * 3) as usize];
+    let tc = ui.canvas.texture_creator();
+    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, ui.fb_w, ui.fb_h).map_err(|e| e.to_string())?;
+    loop {
+        let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        tex.update(None, &blank, ui.fb_w as usize * 3).map_err(|e| e.to_string())?;
+        ui.canvas.clear();
+        ui.canvas.copy(&tex, None, None)?;
+        ui.canvas.present();
+        ui.canvas.window_mut().set_title(&format!("ultima2-engine  {}", text.join(" | "))).map_err(|e| e.to_string())?;
+        for ev in ui.events.poll_iter() {
+            match ev {
+                Event::Quit { .. } => return Ok(Outcome::Exit),
+                Event::KeyDown { keycode: Some(k), keymod, .. } => {
+                    let Some(key) = bios_key(k, keymod) else { continue };
+                    let out = fe.key(t, key);
+                    if out != Outcome::Continue {
+                        return Ok(out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+/// Original start-up flow (SPEC §23): title menu, P plays the saved game,
+/// C generates a character; no saved character asks to create one.
+fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
+    use u2_assets::generation::{FrontEnd, Outcome, Texts};
+    let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
+    let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
+    let texts = Texts::from_exe_bytes(&g.read("ULTIMAII.EXE").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32, a.scale)?;
+    // Testing overrides (--map, --start, --screenshot) go straight to play.
+    let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
+    loop {
+        let (saved, template) = g.player_records().map_err(|e| e.to_string())?;
+        let mut fe = if play {
+            match FrontEnd::play_check(&texts, &saved, &template) {
+                Some(fe) => fe,
+                None => {
+                    let player = PlayerRecord::parse(&saved).map_err(|e| e.to_string())?;
+                    player.validate_for_play().map_err(|e| e.to_string())?;
+                    match run_outdoor(g, a, player, &mut ui)? {
+                        PlayEnd::Quit => return Ok(()),
+                        PlayEnd::Reload => continue,
+                        PlayEnd::Title => {
+                            play = false;
+                            continue;
+                        }
+                    }
+                }
+            }
+        } else {
+            FrontEnd::title(&texts, &saved, &template)
+        };
+        match front_end(&mut ui, &texts, &mut fe)? {
+            Outcome::Exit => return Ok(()),
+            Outcome::Created => {
+                g.write_new_character(&fe.record).map_err(|e| e.to_string())?;
+                play = true;
+            }
+            Outcome::Play => play = true,
+            Outcome::Restart | Outcome::Demo | Outcome::Continue => play = false,
+        }
     }
 }
 
@@ -562,7 +738,7 @@ fn drain_exe_messages(st: &mut PlayState, exe: &Exe, log: &mut std::collections:
     let mut previous = None;
     for m in std::mem::take(&mut st.exe_messages) {
         let text = exe.inline_message(m);
-        let text = if m == u2_assets::rocket::msg::IS_DEAD { format!("{}{}", st.player.name(), text) } else { text };
+        let text = if m == u2_assets::rocket::msg::IS_DEAD { format!("{}{}", st.player.name(), exe.s(m as usize).trim_end()) } else { text };
         // The orbit line and its planet name are one printed sentence.
         if previous == Some(u2_assets::rocket::msg::ORBITING) {
             if let Some(last) = log.back_mut() {
@@ -580,7 +756,11 @@ fn drain_exe_messages(st: &mut PlayState, exe: &Exe, log: &mut std::collections:
     st.message = log.iter().cloned().collect::<Vec<_>>().join(" | ");
 }
 
-fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String> {
+fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> Result<PlayEnd, String> {
+    // Game start (0x09E6): a zero calibration word becomes 0x00FF.
+    if player.byte(0x3E) == 0 && player.byte(0x3F) == 0 {
+        player.set_byte(0x3E, 0xFF);
+    }
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let exe = g.load_exe().map_err(|e| e.to_string())?;
@@ -607,17 +787,10 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
     let (tw, th) = (tiles.width, tiles.height);
     let (fb_w, fb_h) = ((a.cols * tw) as u32, (a.rows * th) as u32);
 
-    let sdl = sdl2::init()?;
-    let video = sdl.video()?;
     let title = "ultima2-engine";
-    let window = video.window(title, fb_w * a.scale, fb_h * a.scale).position_centered().build().map_err(|e| e.to_string())?;
-    let mut canvas = match window.into_canvas().accelerated().present_vsync().build() {
-        Ok(c) => c,
-        Err(_) => video.window(title, fb_w * a.scale, fb_h * a.scale).build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?,
-    };
+    let Ui { canvas, events, .. } = ui;
     let tc = canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
-    let mut events = sdl.event_pump()?;
     let mut shop: Option<ShopSession> = None;
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
@@ -683,7 +856,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                 write_png(path, fb_w, fb_h, &fb)?;
             }
             println!("saved screenshot to {}", path.display());
-            return Ok(());
+            return Ok(PlayEnd::Quit);
         }
         canvas.present();
         let era = if let Some(space) = st.space.as_ref() {
@@ -715,8 +888,34 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
         }
         for ev in events.poll_iter() {
             match ev {
-                Event::Quit { .. } => return Ok(()),
-                Event::KeyDown { keycode: Some(k), .. } => {
+                Event::Quit { .. } => return Ok(PlayEnd::Quit),
+                Event::KeyDown { keycode: Some(k), keymod, .. } => {
+                    // Alt-X / Alt-R / Alt-M are honoured on every key read (SPEC §23).
+                    let bios = bios_key(k, keymod);
+                    match bios.and_then(u2_assets::generation::hotkey) {
+                        Some(u2_assets::generation::Hotkey::Exit) => return Ok(PlayEnd::Quit),
+                        Some(u2_assets::generation::Hotkey::Reload) => return Ok(PlayEnd::Reload),
+                        Some(u2_assets::generation::Hotkey::Restart) => return Ok(PlayEnd::Title),
+                        None => {}
+                    }
+                    if !st.alive() {
+                        // After death the original only reads keys; the engine
+                        // additionally keeps Escape as its quit key.
+                        if k == Keycode::Escape {
+                            return Ok(PlayEnd::Quit);
+                        }
+                        continue;
+                    }
+                    if let Some(key) = bios.filter(|_| !st.modal_active() && equipment.is_none() && shop.is_none() && service.is_none()) {
+                        let mut word = [0u8; 0x40];
+                        word[0x3E] = st.player.byte(0x3E);
+                        word[0x3F] = st.player.byte(0x3F);
+                        if u2_assets::generation::speed_key(key, &mut word) {
+                            st.player.set_byte(0x3E, word[0x3E]);
+                            st.player.set_byte(0x3F, word[0x3F]);
+                            continue;
+                        }
+                    }
                     if st.flight.is_some() {
                         flight_keys.push_back(flight_input(k));
                         continue;
@@ -760,7 +959,7 @@ fn run_outdoor(g: &GameDir, a: &Args, player: PlayerRecord) -> Result<(), String
                         continue;
                     }
                     if k == Keycode::Escape {
-                        return Ok(());
+                        return Ok(PlayEnd::Quit);
                     }
                     let pending = st.pending.is_some();
                     let dir = direction_key(k, pending);
@@ -2152,5 +2351,80 @@ mod tests {
         assert!(!st.alive());
         assert_eq!((st.player.hits(), st.player.food_hundredths(), st.player.gold(), st.player.experience()), (0, 0, 0, 0));
         // Owned directory is read-only here: no save attempt.
+    }
+
+    #[test]
+    fn bios_keys_follow_a_us_keyboard() {
+        use u2_assets::generation::Key;
+        assert_eq!(bios_key(Keycode::X, Mod::LALTMOD), Some(Key::new(0, 0x2D)));
+        assert_eq!(bios_key(Keycode::R, Mod::RALTMOD), Some(Key::new(0, 0x13)));
+        assert_eq!(bios_key(Keycode::M, Mod::LALTMOD), Some(Key::new(0, 0x32)));
+        assert_eq!(bios_key(Keycode::Right, Mod::LCTRLMOD), Some(Key::new(0, 0x74)));
+        assert_eq!(bios_key(Keycode::S, Mod::LCTRLMOD), Some(Key::new(0x13, 0x1F)));
+        assert_eq!(bios_key(Keycode::A, Mod::LSHIFTMOD), Some(Key::new(b'A', 0x1E)));
+        assert_eq!(bios_key(Keycode::Num1, Mod::LSHIFTMOD), Some(Key::new(b'!', 2)));
+        assert_eq!(bios_key(Keycode::Kp7, Mod::NOMOD), Some(Key::new(b'7', 0x47)));
+        assert_eq!(bios_key(Keycode::Return, Mod::NOMOD), Some(Key::new(0x0D, 0x1C)));
+        assert_eq!(bios_key(Keycode::LShift, Mod::NOMOD), None);
+    }
+
+    #[test]
+    fn owned_title_create_replaces_character_resets_worlds_plays_and_dies() {
+        use u2_assets::generation::{FrontEnd, Key, Outcome, Texts};
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let owned = GameDir::new(root).unwrap();
+        let dir = std::env::temp_dir().join(format!("u2-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("PLAYER.U2")).unwrap();
+        let worlds: Vec<MapId> =
+            (0..5).map(|t| MapId { group: u2_assets::map::MapGroup::X, number: t * 10 }).chain((1..10).map(|t| MapId { group: u2_assets::map::MapGroup::G, number: t * 10 })).collect();
+        for id in &worlds {
+            for name in [id.file_name(), id.mon_name()] {
+                std::fs::write(dir.join(&name), owned.read(&name).unwrap()).unwrap();
+            }
+        }
+        for name in ["ULTIMAII.EXE", "PLAYER", "EGATILES"] {
+            std::fs::write(dir.join(name), owned.read(name).unwrap()).unwrap();
+        }
+        // A previous character with a modified saved world.
+        let mut old = owned.read("PLAYER").unwrap();
+        old.truncate(256);
+        old[..3].copy_from_slice(b"Old");
+        std::fs::write(dir.join("PLAYER.U2/PLAYER"), &old).unwrap();
+        std::fs::write(dir.join("PLAYER.U2/MAPX20"), vec![1u8; 4096]).unwrap();
+        let g = GameDir::new(&dir).unwrap();
+        let t = Texts::from_exe_bytes(&g.read("ULTIMAII.EXE").unwrap()).unwrap();
+        let (saved, template) = g.player_records().unwrap();
+        assert!(FrontEnd::play_check(&t, &saved, &template).is_none(), "an existing character plays directly");
+        let mut fe = FrontEnd::title(&t, &saved, &template);
+        let mut out = Outcome::Continue;
+        for b in "cy151515151515f24Iolo\ry".bytes() {
+            out = fe.key(&t, Key::new(b, 0));
+        }
+        assert_eq!(out, Outcome::Created);
+        g.write_new_character(&fe.record).unwrap();
+        assert_eq!(std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap(), fe.record.to_vec());
+        for id in &worlds {
+            assert_eq!(std::fs::read(dir.join("PLAYER.U2").join(id.file_name())).unwrap(), owned.read(&id.file_name()).unwrap()[..4096].to_vec(), "{id} reset");
+            assert_eq!(std::fs::read(dir.join("PLAYER.U2").join(id.mon_name())).unwrap().len(), 256);
+        }
+        let (saved, template) = g.player_records().unwrap();
+        assert!(FrontEnd::play_check(&t, &saved, &template).is_none());
+        let player = PlayerRecord::parse(&saved).unwrap();
+        player.validate_for_play().unwrap();
+        assert_eq!((player.name(), player.map_id(), player.x(), player.y()), ("Iolo", MapId::parse("MAPX20"), 20, 20));
+        assert_eq!((player.hits(), player.food(), player.gold(), player.experience()), (400, 400, 400, 0));
+        let id = player.map_id().unwrap();
+        let AnyMap::World(world) = g.load_play_map(id).unwrap() else { panic!() };
+        let mut st = PlayState::new(player, world, id);
+        st.monsters = g.load_play_monsters(id).unwrap();
+        st.player.set_food_hundredths(5);
+        assert_eq!(st.wait(), TurnResult::Starved);
+        assert!(!st.alive());
+        assert_eq!(st.exe_messages, vec![u2_assets::rocket::msg::IS_DEAD]);
+        assert_eq!((st.player.hits(), st.player.food(), st.player.gold(), st.player.experience()), (0, 0, 0, 0));
+        save_game(&g, &mut st);
+        assert_eq!(std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap(), fe.record.to_vec(), "death is never saved");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

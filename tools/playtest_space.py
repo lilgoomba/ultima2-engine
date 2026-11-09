@@ -88,6 +88,9 @@ def run(app, original):
         proc = subprocess.Popen([str(app), '--game-dir', str(game)], env=env, stdout=log, stderr=log)
         until(window)
         subprocess.check_call(['xdotool', 'windowfocus', '--sync', wid])
+        # Title menu: P plays the saved game (SPEC §23).
+        until(lambda: 'Choice' in title())
+        keys('p')
         until(lambda: position() is not None)
 
     def stop():

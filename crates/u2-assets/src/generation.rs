@@ -1,0 +1,877 @@
+//! Title menu choices, "no character" / "character exists" prompts, player
+//! generation and the global Alt hot keys of the Upgrade build (SPEC §23).
+//!
+//! Every visible string is read from the user's own `ULTIMAII.EXE` at run
+//! time; this module only knows where the strings are and what the original
+//! routines do with each key. The text screen is modelled cell by cell
+//! (character and colour byte) so tests can compare it with the original.
+
+use crate::error::{AssetError, Result};
+
+pub const ROWS: usize = 25;
+pub const COLS: usize = 41;
+pub const RECORD: usize = 256;
+
+/// File offsets of the inline strings and tables used here.
+pub mod off {
+    pub const CHAR_EXISTS: usize = 0x566B;
+    pub const HEADER: usize = 0x569E;
+    pub const POINTS_LABEL: usize = 0x56BF;
+    pub const BODY: usize = 0x56F4;
+    pub const MALE: usize = 0x595B;
+    pub const FEMALE: usize = 0x5988;
+    pub const RACES: [usize; 4] = [0x59C9, 0x59F7, 0x5A23, 0x5A54];
+    pub const TYPES: [usize; 4] = [0x5A9E, 0x5ACE, 0x5AFD, 0x5B2F];
+    pub const NAME_BLANK: usize = 0x5B6E;
+    pub const BEEP: usize = 0x5C99;
+    pub const NO_CHARACTER: usize = 0x09C6;
+    pub const CREATE_Q: usize = 0x801B;
+    pub const REPLACE_Q: usize = 0x8048;
+    pub const DEAD_PREFIX: usize = 0x0E85;
+    pub const DEAD: usize = 0x0E8E;
+    pub const TITLE_TYPE: usize = 0x04F0;
+    pub const TITLE_CHOICES: [usize; 3] = [0x0504, 0x052B, 0x0557];
+    pub const TITLE_PROMPT: usize = 0x0581;
+    /// Name table read by the summary printer (CS 0x4C60).
+    pub const NAME_TABLE: usize = 0x4E60;
+    /// Four (scan code, translated byte) pairs used by the key reader.
+    pub const KEY_TABLE: usize = 0x5109;
+    /// Start of the load image (CS:0000).
+    pub const LOAD_IMAGE: usize = 0x200;
+}
+
+/// The strings and tables this module needs, copied from the user's EXE.
+#[derive(Clone, Debug)]
+pub struct Texts {
+    pub char_exists: Vec<u8>,
+    pub header: Vec<u8>,
+    pub points_label: Vec<u8>,
+    pub body: Vec<u8>,
+    pub male: Vec<u8>,
+    pub female: Vec<u8>,
+    pub races: [Vec<u8>; 4],
+    pub types: [Vec<u8>; 4],
+    pub name_blank: Vec<u8>,
+    pub beep: Vec<u8>,
+    pub no_character: Vec<u8>,
+    pub create_q: Vec<u8>,
+    pub replace_q: Vec<u8>,
+    pub dead_prefix: Vec<u8>,
+    pub dead: Vec<u8>,
+    pub title_type: Vec<u8>,
+    pub title_choices: [Vec<u8>; 3],
+    pub title_prompt: Vec<u8>,
+    key_table: [(u8, u8); 4],
+    /// CS segment image (load image, zero padded to 64 KiB) for the summary
+    /// name table, which the original indexes without bounds.
+    code: Vec<u8>,
+}
+
+impl Texts {
+    /// Every string must be the operand of a near call (E8 xx xx) in this
+    /// build; anything else is an unsupported layout.
+    pub fn from_exe_bytes(exe: &[u8]) -> Result<Self> {
+        let inline = |o: usize| -> Result<Vec<u8>> {
+            if o < 3 || o >= exe.len() || exe[o - 3] != 0xE8 {
+                return Err(AssetError::Invalid(format!("unsupported EXE layout: no inline string at {o:#x}")));
+            }
+            let end = exe[o..].iter().position(|&b| b == 0).ok_or_else(|| AssetError::Invalid(format!("unterminated string at {o:#x}")))?;
+            Ok(exe[o..o + end].to_vec())
+        };
+        let four = |a: [usize; 4]| -> Result<[Vec<u8>; 4]> { Ok([inline(a[0])?, inline(a[1])?, inline(a[2])?, inline(a[3])?]) };
+        if exe.len() < off::KEY_TABLE + 8 || exe.len() < off::NAME_TABLE {
+            return Err(AssetError::Invalid("EXE too small for player generation".into()));
+        }
+        let k = &exe[off::KEY_TABLE..off::KEY_TABLE + 8];
+        let mut code = exe[off::LOAD_IMAGE..].to_vec();
+        code.resize(0x10000, 0);
+        Ok(Texts {
+            char_exists: inline(off::CHAR_EXISTS)?,
+            header: inline(off::HEADER)?,
+            points_label: inline(off::POINTS_LABEL)?,
+            body: inline(off::BODY)?,
+            male: inline(off::MALE)?,
+            female: inline(off::FEMALE)?,
+            races: four(off::RACES)?,
+            types: four(off::TYPES)?,
+            name_blank: inline(off::NAME_BLANK)?,
+            beep: inline(off::BEEP)?,
+            no_character: inline(off::NO_CHARACTER)?,
+            create_q: inline(off::CREATE_Q)?,
+            replace_q: inline(off::REPLACE_Q)?,
+            dead_prefix: inline(off::DEAD_PREFIX)?,
+            dead: inline(off::DEAD)?,
+            title_type: inline(off::TITLE_TYPE)?,
+            title_choices: [inline(off::TITLE_CHOICES[0])?, inline(off::TITLE_CHOICES[1])?, inline(off::TITLE_CHOICES[2])?],
+            title_prompt: inline(off::TITLE_PROMPT)?,
+            key_table: [(k[0], k[1]), (k[2], k[3]), (k[4], k[5]), (k[6], k[7])],
+            code,
+        })
+    }
+
+    /// The string after the `n`th NUL of the summary table (n wraps as a byte
+    /// sum in the original, so any value is accepted; the scan wraps at 64 KiB).
+    pub fn table_string(&self, n: u8) -> Vec<u8> {
+        let base = off::NAME_TABLE - off::LOAD_IMAGE;
+        let mut i = base;
+        let mut left = if n == 0 { 0x10000usize } else { n as usize };
+        loop {
+            while self.code[i & 0xFFFF] != 0 {
+                i += 1;
+            }
+            left -= 1;
+            i += 1;
+            if left == 0 {
+                break;
+            }
+            if i - base > 0x10000 * 2 {
+                return Vec::new();
+            }
+        }
+        let mut out = Vec::new();
+        while self.code[i & 0xFFFF] != 0 && out.len() < 0x10000 {
+            out.push(self.code[i & 0xFFFF]);
+            i += 1;
+        }
+        out
+    }
+
+    /// The death line: two line feeds, the name, then the "is dead" text.
+    pub fn death_message(&self, name: &str) -> String {
+        let clean = |s: &[u8]| s.iter().map(|&b| b & 0x7F).filter(|&b| (0x20..0x7F).contains(&b)).map(char::from).collect::<String>();
+        format!("{name}{}", clean(&self.dead)).trim().to_string()
+    }
+}
+
+/// One BIOS keystroke: ASCII byte and scan code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub ascii: u8,
+    pub scan: u8,
+}
+
+impl Key {
+    pub const fn new(ascii: u8, scan: u8) -> Self {
+        Key { ascii, scan }
+    }
+}
+
+/// Alt hot keys checked on every keystroke the original reads through its
+/// BIOS wrapper (not during name entry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hotkey {
+    /// Alt-X: leave to DOS.
+    Exit,
+    /// Alt-R: restart from the saved game.
+    Reload,
+    /// Alt-M: restart the program (title).
+    Restart,
+}
+
+pub fn hotkey(k: Key) -> Option<Hotkey> {
+    if k.ascii != 0 {
+        return None;
+    }
+    match k.scan {
+        0x2D => Some(Hotkey::Exit),
+        0x13 => Some(Hotkey::Reload),
+        0x32 => Some(Hotkey::Restart),
+        _ => None,
+    }
+}
+
+/// Ctrl-Right / Ctrl-Left adjust the busy-delay calibration word, which the
+/// Upgrade keeps in PLAYER bytes 0x3E/0x3F (DS:0x74): minus/plus 0x200,
+/// unchanged below the 0x068A base or above 0x3A00. Returns true when the
+/// keystroke was one of them (it is then consumed as "no key").
+pub fn speed_key(k: Key, record: &mut [u8]) -> bool {
+    if k.ascii != 0 || !(k.scan == 0x73 || k.scan == 0x74) {
+        return false;
+    }
+    let w = u16::from_le_bytes([record[0x3E], record[0x3F]]);
+    let next = if k.scan == 0x74 { w.wrapping_sub(0x200) } else { w.wrapping_add(0x200) };
+    let keep = if k.scan == 0x74 { next < 0x068A } else { next > 0x3A00 };
+    if !keep {
+        record[0x3E..0x40].copy_from_slice(&next.to_le_bytes());
+    }
+    true
+}
+
+/// What the original command-key reader returns for one keystroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Read {
+    /// A key (translated, upper-cased).
+    Key(u8),
+    /// The keystroke is consumed but reported as "no key" (Ctrl-S sound
+    /// toggle, Ctrl-Left/Right speed adjustment).
+    Nothing,
+    Hot(Hotkey),
+}
+
+impl Texts {
+    pub fn read_key(&self, k: Key) -> Read {
+        if let Some(h) = hotkey(k) {
+            return Read::Hot(h);
+        }
+        let mut al = k.ascii;
+        if matches!(al, 0x05 | 0x0E | 0x17) {
+            al = 0;
+        } else if al == 0x13 {
+            return Read::Nothing;
+        } else if al == 0 {
+            if k.scan == 0x74 || k.scan == 0x73 {
+                return Read::Nothing;
+            }
+            al = self.key_table.iter().rev().find(|(s, _)| *s == k.scan).map_or(0, |(_, a)| *a);
+        }
+        if al.is_ascii_lowercase() {
+            al &= 0xDF;
+        }
+        Read::Key(al)
+    }
+}
+
+/// 40-column text screen with the original's cursor, wrap and scroll rules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Screen {
+    pub cells: Vec<[(u8, u8); COLS]>,
+    pub row: u8,
+    pub col: u8,
+    right: u8,
+    pub color: u8,
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Screen { cells: vec![[(b' ', 0); COLS]; ROWS], row: 0, col: 0, right: 0x28, color: 0 }
+    }
+}
+
+impl Screen {
+    /// Clear, home the cursor, restore the right margin, colour 0.
+    pub fn clear(&mut self) {
+        *self = Screen::default();
+    }
+
+    pub fn at(&mut self, row: u8, col: u8) {
+        self.row = row;
+        self.col = col;
+    }
+
+    fn newline(&mut self) {
+        self.row = self.row.wrapping_add(1);
+        if self.row == 0x18 {
+            for r in 0x14..0x17 {
+                self.cells[r] = self.cells[r + 1];
+            }
+            self.cells[0x17] = [(b' ', 0); COLS];
+            self.row = 0x17;
+        }
+    }
+
+    pub fn put(&mut self, ch: u8) {
+        let c = ch & 0x7F;
+        match c {
+            0x0D => {
+                self.col = 0;
+                self.newline();
+            }
+            0x0A => self.newline(),
+            _ => {
+                if (self.row as usize) < ROWS && (self.col as usize) < COLS {
+                    self.cells[self.row as usize][self.col as usize] = (c, self.color);
+                }
+                self.col = self.col.wrapping_add(1);
+                if self.right < self.col {
+                    self.col = 0;
+                    self.newline();
+                }
+            }
+        }
+    }
+
+    pub fn print(&mut self, s: &[u8]) {
+        for &b in s {
+            self.put(b);
+        }
+    }
+
+    pub fn bcd(&mut self, v: u8) {
+        self.put((v >> 4) | 0x30);
+        self.put((v & 0x0F) | 0x30);
+    }
+
+    /// FNV-1a over every (character, colour) cell, row-major.
+    pub fn fingerprint(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for row in &self.cells {
+            for &(c, a) in row {
+                for b in [c, a] {
+                    h ^= b as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01B3);
+                }
+            }
+        }
+        h
+    }
+
+    /// Printable text of each row, trailing blanks removed.
+    pub fn lines(&self) -> Vec<String> {
+        self.cells.iter().map(|r| r.iter().map(|&(c, _)| if (0x20..0x7F).contains(&c) { c as char } else { ' ' }).collect::<String>().trim_end().to_string()).collect()
+    }
+}
+
+/// x86 DAA after an 8-bit add.
+pub fn add_daa(a: u8, b: u8) -> u8 {
+    let (r, cf) = a.overflowing_add(b);
+    let af = (a & 0x0F) + (b & 0x0F) > 0x0F;
+    let mut al = r;
+    if (r & 0x0F) > 9 || af {
+        al = al.wrapping_add(6);
+    }
+    if r > 0x99 || cf {
+        al = al.wrapping_add(0x60);
+    }
+    al
+}
+
+/// x86 SUB then DAS; returns the result and the final carry (borrow).
+pub fn sub_das(a: u8, b: u8) -> (u8, bool) {
+    let (r, cf) = a.overflowing_sub(b);
+    let af = (a & 0x0F) < (b & 0x0F);
+    let mut al = r;
+    let mut carry = false;
+    if (r & 0x0F) > 9 || af {
+        let (v, borrow) = al.overflowing_sub(6);
+        al = v;
+        carry = cf || borrow;
+    }
+    if r > 0x99 || cf {
+        al = al.wrapping_sub(0x60);
+        carry = true;
+    }
+    (al, carry)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Title,
+    /// Y/N after "Create a new character?" (no character) or "Replace…".
+    Confirm {
+        replace: bool,
+    },
+    Stat {
+        index: u8,
+        first: Option<u8>,
+    },
+    Sex,
+    Race,
+    Type,
+    Name {
+        len: u8,
+    },
+    Satisfactory,
+    Finished,
+}
+
+/// Result of one keystroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Continue,
+    /// Demonstration chosen on the title menu (not implemented).
+    Demo,
+    /// Load the saved game and play (title P, or Alt-R).
+    Play,
+    /// Generation accepted: write `record`, reset the saved worlds, then play.
+    Created,
+    /// Restart the program (title).
+    Restart,
+    Exit,
+}
+
+/// Title menu and character generation state.
+#[derive(Clone, Debug)]
+pub struct FrontEnd {
+    pub screen: Screen,
+    /// The in-memory PLAYER record (DS:0x36).
+    pub record: [u8; RECORD],
+    /// What the first PLAYER read returns (`PLAYER.U2/PLAYER`, else the root file).
+    saved: [u8; RECORD],
+    /// The root `PLAYER` file, read when replacing a character.
+    template: [u8; RECORD],
+    points: u8,
+    phase: Phase,
+}
+
+fn record(bytes: &[u8]) -> [u8; RECORD] {
+    let mut r = [0u8; RECORD];
+    let n = bytes.len().min(RECORD);
+    r[..n].copy_from_slice(&bytes[..n]);
+    r
+}
+
+const STAT_BASE: usize = 0x15;
+
+impl FrontEnd {
+    fn new(saved: &[u8], template: &[u8]) -> Self {
+        FrontEnd { screen: Screen::default(), record: record(saved), saved: record(saved), template: record(template), points: 0x90, phase: Phase::Title }
+    }
+
+    /// The title menu (after the intro, which is not reproduced).
+    pub fn title(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
+        let mut f = FrontEnd::new(saved, template);
+        f.draw_title(t);
+        f
+    }
+
+    /// The play path after the PLAYER read: `None` when a character exists.
+    pub fn play_check(t: &Texts, saved: &[u8], template: &[u8]) -> Option<Self> {
+        let mut f = FrontEnd::new(saved, template);
+        if f.record[0] != 0 {
+            return None;
+        }
+        f.screen.clear();
+        f.screen.at(12, 10);
+        f.screen.print(&t.no_character);
+        f.confirm_prompt(t);
+        Some(f)
+    }
+
+    /// The C choice: check for an existing character, then generate.
+    pub fn create(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
+        let mut f = FrontEnd::new(saved, template);
+        f.begin_create(t);
+        f
+    }
+
+    pub fn finished(&self) -> bool {
+        self.phase == Phase::Finished
+    }
+
+    /// True while keys are read raw (no hot keys, case kept).
+    pub fn raw_input(&self) -> bool {
+        matches!(self.phase, Phase::Name { .. })
+    }
+
+    fn draw_title(&mut self, t: &Texts) {
+        self.screen.clear();
+        self.screen.at(0x0B, 5);
+        self.screen.print(&t.title_type);
+        for (i, s) in t.title_choices.iter().enumerate() {
+            self.screen.at(0x0D + 2 * i as u8, 6);
+            self.screen.print(s);
+        }
+        self.screen.at(0x13, 5);
+        self.screen.print(&t.title_prompt);
+        self.phase = Phase::Title;
+    }
+
+    fn begin_create(&mut self, t: &Texts) {
+        self.screen.clear();
+        self.screen.at(12, 6);
+        self.record = self.saved;
+        if self.record[0] == 0 {
+            self.begin_generation(t);
+            return;
+        }
+        self.screen.clear();
+        self.screen.at(9, 1);
+        self.screen.print(&t.char_exists);
+        // Summary: name, experience high byte, sex, race and type names.
+        self.screen.at(0x0B, 5);
+        self.screen.color = 2;
+        for &b in self.record.iter().take_while(|&&b| b != 0) {
+            self.screen.put(b);
+        }
+        self.screen.at(0x0C, 5);
+        self.screen.bcd(self.record[0x20]);
+        self.screen.put(b' ');
+        self.screen.print(if self.record[0x10] == b'M' { &t.male } else { &t.female });
+        self.screen.put(b' ');
+        self.screen.print(&t.table_string(self.record[0x12].wrapping_add(0x44)));
+        self.screen.put(b' ');
+        self.screen.print(&t.table_string(self.record[0x11].wrapping_add(0x48)));
+        self.screen.color = 0;
+        self.confirm_prompt(t);
+    }
+
+    fn confirm_prompt(&mut self, t: &Texts) {
+        let replace = self.record[0] != 0;
+        if replace {
+            self.screen.at(0x0E, 1);
+            self.screen.print(&t.replace_q);
+        } else {
+            self.screen.at(0x0E, 5);
+            self.screen.print(&t.create_q);
+        }
+        self.screen.at(0x0E, 0x23);
+        self.phase = Phase::Confirm { replace };
+    }
+
+    fn begin_generation(&mut self, t: &Texts) {
+        self.screen.clear();
+        self.screen.color = 2;
+        self.screen.print(&t.header);
+        self.screen.color = 0;
+        self.screen.print(&t.points_label);
+        self.screen.color = 7;
+        self.points = 0x90;
+        self.screen.bcd(self.points);
+        self.screen.color = 0;
+        self.screen.print(&t.body);
+        self.screen.at(4, 0x1A);
+        self.phase = Phase::Stat { index: 0, first: None };
+    }
+
+    fn reprint_stat(&mut self, index: usize) {
+        self.screen.at(4 + index as u8, 0x1A);
+        self.screen.color = 6;
+        self.screen.bcd(self.record[STAT_BASE + index]);
+    }
+
+    fn bonus(&mut self, index: usize, add: u8) {
+        self.record[STAT_BASE + index] = add_daa(self.record[STAT_BASE + index], add);
+        self.reprint_stat(index);
+    }
+
+    /// Feed one keystroke.
+    pub fn key(&mut self, t: &Texts, k: Key) -> Outcome {
+        if let Phase::Name { len } = self.phase {
+            return self.name_key(t, k.ascii, len);
+        }
+        if hotkey(k).is_none() && speed_key(k, &mut self.record) {
+            return Outcome::Continue;
+        }
+        let al = match t.read_key(k) {
+            Read::Hot(Hotkey::Exit) => return Outcome::Exit,
+            Read::Hot(Hotkey::Reload) => return Outcome::Play,
+            Read::Hot(Hotkey::Restart) => return Outcome::Restart,
+            Read::Nothing => return Outcome::Continue,
+            Read::Key(al) => al,
+        };
+        match self.phase {
+            Phase::Title => {
+                self.screen.color = 5;
+                self.screen.put(al);
+                match al {
+                    b'D' => Outcome::Demo,
+                    b'P' => Outcome::Play,
+                    b'C' => {
+                        self.begin_create(t);
+                        Outcome::Continue
+                    }
+                    _ => {
+                        self.draw_title(t);
+                        Outcome::Continue
+                    }
+                }
+            }
+            Phase::Confirm { replace } => {
+                self.screen.color = 5;
+                self.screen.put(al);
+                match al {
+                    b'Y' if replace => {
+                        self.record = self.template;
+                        self.begin_generation(t);
+                        Outcome::Continue
+                    }
+                    b'Y' => {
+                        self.begin_create(t);
+                        Outcome::Continue
+                    }
+                    b'N' => Outcome::Restart,
+                    _ => {
+                        self.screen.at(0x0E, 0x23);
+                        Outcome::Continue
+                    }
+                }
+            }
+            Phase::Stat { index, first } => {
+                if !al.is_ascii_digit() {
+                    return Outcome::Continue;
+                }
+                self.screen.color = 6;
+                self.screen.put(al);
+                let Some(hi) = first else {
+                    self.phase = Phase::Stat { index, first: Some((al - b'0') << 4) };
+                    return Outcome::Continue;
+                };
+                let value = hi + (al - b'0');
+                self.record[STAT_BASE + index as usize] = value;
+                let (left, borrow) = sub_das(self.points, value);
+                if value < 0x0A || borrow {
+                    self.screen.print(&t.beep);
+                    self.begin_generation(t);
+                    return Outcome::Continue;
+                }
+                self.screen.color = 7;
+                self.points = left;
+                self.screen.at(2, 0x21);
+                self.screen.bcd(left);
+                self.screen.color = 0;
+                if index < 5 {
+                    self.screen.at(5 + index, 0x1A);
+                    self.phase = Phase::Stat { index: index + 1, first: None };
+                } else {
+                    self.screen.at(0x0B, 0x14);
+                    self.phase = Phase::Sex;
+                }
+                Outcome::Continue
+            }
+            Phase::Sex => {
+                self.record[0x10] = al;
+                let (text, stat, add) = match al {
+                    b'M' => (&t.male, 0, 0x05),
+                    b'F' => (&t.female, 3, 0x10),
+                    _ => return Outcome::Continue,
+                };
+                self.screen.color = 3;
+                self.screen.print(text);
+                self.bonus(stat, add);
+                self.screen.at(0x0C, 0x14);
+                self.phase = Phase::Race;
+                Outcome::Continue
+            }
+            Phase::Race => {
+                self.record[0x12] = al;
+                // Human: intelligence, elf: agility, dwarf: strength, hobbit: wisdom.
+                let (stat, add) = match al {
+                    b'1' => (5, 0x05),
+                    b'2' => (1, 0x05),
+                    b'3' => (0, 0x05),
+                    b'4' => (4, 0x10),
+                    _ => {
+                        self.screen.at(0x0C, 0x14);
+                        return Outcome::Continue;
+                    }
+                };
+                self.screen.color = 3;
+                self.screen.print(&t.races[(al - b'1') as usize]);
+                self.bonus(stat, add);
+                self.after_race();
+                Outcome::Continue
+            }
+            Phase::Type => {
+                self.record[0x11] = al;
+                // Fighter: strength, cleric: wisdom, wizard: intelligence, thief: agility.
+                let (stat, add) = match al {
+                    b'1' => (0, 0x15),
+                    b'2' => (4, 0x10),
+                    b'3' => (5, 0x10),
+                    b'4' => (1, 0x10),
+                    _ => {
+                        // The original rejoins the race epilogue, which
+                        // subtracts '1' from the race byte once more.
+                        self.after_race();
+                        return Outcome::Continue;
+                    }
+                };
+                self.screen.color = 3;
+                self.screen.print(&t.types[(al - b'1') as usize]);
+                self.bonus(stat, add);
+                self.record[0x11] = self.record[0x11].wrapping_sub(0x31);
+                self.begin_name(t);
+                Outcome::Continue
+            }
+            Phase::Satisfactory => {
+                self.screen.color = 5;
+                self.screen.put(al);
+                match al {
+                    b'N' => self.begin_generation(t),
+                    b'Y' => {
+                        self.record[0x24] = 0x14;
+                        self.record[0x25] = 0x14;
+                        self.record[0x13] = 2;
+                        self.record[0x1B] = 4;
+                        self.record[0x1D] = 4;
+                        self.record[0x22] = 4;
+                        self.phase = Phase::Finished;
+                        return Outcome::Created;
+                    }
+                    _ => self.screen.at(0x10, 0x1D),
+                }
+                Outcome::Continue
+            }
+            Phase::Name { .. } | Phase::Finished => Outcome::Continue,
+        }
+    }
+
+    fn after_race(&mut self) {
+        self.record[0x12] = self.record[0x12].wrapping_sub(0x31);
+        self.screen.at(0x0D, 0x14);
+        self.phase = Phase::Type;
+    }
+
+    fn begin_name(&mut self, t: &Texts) {
+        self.screen.at(0x0E, 0x14);
+        self.screen.color = 3;
+        self.screen.print(&t.name_blank);
+        self.screen.at(0x0E, 0x14);
+        for b in &mut self.record[1..=14] {
+            *b = 0;
+        }
+        self.phase = Phase::Name { len: 0 };
+    }
+
+    fn name_key(&mut self, t: &Texts, al: u8, len: u8) -> Outcome {
+        match al {
+            0x08 => self.begin_name(t),
+            0x0D => self.satisfactory(),
+            _ => {
+                self.screen.put(al);
+                self.record[len as usize] = al;
+                if len + 1 < 12 {
+                    self.phase = Phase::Name { len: len + 1 };
+                } else {
+                    self.satisfactory();
+                }
+            }
+        }
+        Outcome::Continue
+    }
+
+    fn satisfactory(&mut self) {
+        self.screen.at(0x10, 0x1D);
+        self.phase = Phase::Satisfactory;
+    }
+}
+
+/// What the original does on death (0x0E62): hits, food (with hundredths),
+/// experience and gold are zeroed. The program then reads keys forever; only
+/// the Alt hot keys leave.
+pub fn apply_death(record: &mut [u8]) {
+    for b in &mut record[0x1B..=0x23] {
+        *b = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn exe() -> Vec<u8> {
+        // Synthetic layout: every inline string is a call operand.
+        let mut e = vec![0u8; 0x8200];
+        let mut put = |o: usize, s: &[u8]| {
+            e[o - 3] = 0xE8;
+            e[o..o + s.len()].copy_from_slice(s);
+            e[o + s.len()] = 0;
+        };
+        put(off::CHAR_EXISTS, b"Exists");
+        put(off::HEADER, b"HDR");
+        put(off::POINTS_LABEL, b"\r\nPts : ");
+        put(off::BODY, b"\r\nS\rA\rT\rC\rW\rI");
+        put(off::MALE, b"M!");
+        put(off::FEMALE, b"F!");
+        for (i, o) in off::RACES.iter().enumerate() {
+            put(*o, &[b'r', b'0' + i as u8]);
+        }
+        for (i, o) in off::TYPES.iter().enumerate() {
+            put(*o, &[b't', b'0' + i as u8]);
+        }
+        put(off::NAME_BLANK, b"      ");
+        put(off::BEEP, b"\x07\x07\x07");
+        put(off::NO_CHARACTER, b"None");
+        put(off::CREATE_Q, b"Create?");
+        put(off::REPLACE_Q, b"Replace?");
+        put(off::DEAD_PREFIX, b"\x8d\x8d");
+        put(off::DEAD, b" is dead!\x8d");
+        put(off::TITLE_TYPE, b"Type");
+        for o in off::TITLE_CHOICES {
+            put(o, b"choice");
+        }
+        put(off::TITLE_PROMPT, b"Choice:");
+        e[off::KEY_TABLE..off::KEY_TABLE + 8].copy_from_slice(&[0x48, 0x0E, 0x50, 0x19, 0x4D, 0x05, 0x4B, 0x17]);
+        e
+    }
+
+    fn keys(s: &str) -> Vec<Key> {
+        s.bytes().map(|b| Key::new(b, 0)).collect()
+    }
+
+    fn feed(f: &mut FrontEnd, t: &Texts, s: &str) -> Outcome {
+        let mut last = Outcome::Continue;
+        for k in keys(s) {
+            last = f.key(t, k);
+        }
+        last
+    }
+
+    #[test]
+    fn bcd_helpers_match_x86() {
+        assert_eq!(add_daa(0x90, 0x10), 0x00);
+        assert_eq!(add_daa(0x95, 0x15), 0x10);
+        assert_eq!(add_daa(0x15, 0x05), 0x20);
+        assert_eq!(sub_das(0x90, 0x15), (0x75, false));
+        assert_eq!(sub_das(0x10, 0x15), (0x95, true));
+        assert_eq!(sub_das(0x15, 0x15), (0x00, false));
+    }
+
+    #[test]
+    fn generation_applies_bonuses_and_start_record() {
+        let t = Texts::from_exe_bytes(&exe()).unwrap();
+        let mut f = FrontEnd::create(&t, &[0; 256], &[0; 256]);
+        assert_eq!(feed(&mut f, &t, "151515151515m11Tali\ry"), Outcome::Created);
+        let r = f.record;
+        assert_eq!(&r[0..4], b"Tali");
+        assert_eq!(r[0x10], b'M');
+        assert_eq!((r[0x11], r[0x12]), (0, 0));
+        assert_eq!(&r[0x15..0x1B], &[0x35, 0x15, 0x15, 0x15, 0x15, 0x20]);
+        assert_eq!((r[0x13], r[0x1B], r[0x1D], r[0x22], r[0x24], r[0x25]), (2, 4, 4, 4, 0x14, 0x14));
+    }
+
+    #[test]
+    fn invalid_type_keys_corrupt_race_and_stats_wrap() {
+        let t = Texts::from_exe_bytes(&exe()).unwrap();
+        let mut f = FrontEnd::create(&t, &[0; 256], &[0; 256]);
+        feed(&mut f, &t, "909");
+        // 90 then '9' starts the second stat: 90 used, any further stat beeps.
+        assert_eq!(feed(&mut f, &t, "0"), Outcome::Continue);
+        assert_eq!(f.points, 0x90, "over-spend restarts generation");
+        feed(&mut f, &t, "801010");
+        assert_eq!(f.phase, Phase::Stat { index: 0, first: None }, "third stat over-spends and restarts");
+        feed(&mut f, &t, "401010101010f3x1");
+        assert_eq!(f.record[0x12], 0x02u8.wrapping_sub(0x31), "one invalid type key subtracts again");
+        assert_eq!(f.record[0x11], 0);
+        assert_eq!(f.record[0x15], add_daa(add_daa(0x40, 0x05), 0x15));
+    }
+
+    #[test]
+    fn name_backspace_restarts_but_keeps_first_byte() {
+        let t = Texts::from_exe_bytes(&exe()).unwrap();
+        let mut f = FrontEnd::create(&t, &[0; 256], &[0; 256]);
+        feed(&mut f, &t, "151515151515m11ab\x08\r");
+        assert_eq!(&f.record[0..2], b"a\0");
+        assert_eq!(feed(&mut f, &t, "n"), Outcome::Continue);
+        feed(&mut f, &t, "151515151515f24abcdefghijklm");
+        assert_eq!(&f.record[0..13], b"abcdefghijkl\0");
+        assert_eq!(f.phase, Phase::Satisfactory, "twelve characters end the name");
+    }
+
+    #[test]
+    fn existing_character_replace_and_hot_keys() {
+        let t = Texts::from_exe_bytes(&exe()).unwrap();
+        let mut saved = [0u8; 256];
+        saved[..3].copy_from_slice(b"Old");
+        let mut template = [0u8; 256];
+        template[0x40] = 7;
+        let mut f = FrontEnd::create(&t, &saved, &template);
+        assert!(f.screen.lines()[9].contains("Exists"));
+        assert_eq!(feed(&mut f, &t, "y"), Outcome::Continue);
+        assert_eq!(f.record[0x40], 7, "replacing reloads the root template");
+        let mut f = FrontEnd::create(&t, &saved, &template);
+        assert_eq!(feed(&mut f, &t, "qn"), Outcome::Restart);
+        assert!(FrontEnd::play_check(&t, &saved, &template).is_none());
+        let mut f = FrontEnd::play_check(&t, &[0; 256], &template).unwrap();
+        assert_eq!(f.key(&t, Key::new(0, 0x2D)), Outcome::Exit);
+        assert_eq!(f.key(&t, Key::new(0x13, 0x1F)), Outcome::Continue, "Ctrl-S is consumed");
+        assert_eq!(f.key(&t, Key::new(0, 0x13)), Outcome::Play);
+        let mut title = FrontEnd::title(&t, &saved, &template);
+        assert_eq!(title.key(&t, Key::new(b'p', 0x19)), Outcome::Play);
+        let mut dead = saved;
+        dead[0x1B..0x24].fill(0x99);
+        apply_death(&mut dead);
+        assert!(dead[0x1B..0x24].iter().all(|&b| b == 0));
+        assert_eq!(t.death_message("Tali"), "Tali is dead!");
+    }
+}

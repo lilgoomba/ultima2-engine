@@ -28,8 +28,9 @@ the five eras. Ships and rockets cannot pass. Objects physically occupying
 the map cell suppress opening for that phase; the party alone does not.
 P lets you wait without food. Q preserves visited
 worlds, their monsters, craft and the remaining door clock across resume.
-Rocket launch and space travel now work (see below); character creation and
-the Minax endgame are not integrated. No complete playthrough has been tested.
+Rocket launch and space travel work, and character generation and the
+original death behaviour now follow the original (see "Starting"). The Minax
+endgame is not integrated. No complete playthrough has been tested.
 
 **Save compatibility warning:** engine builds through `f53da2f` wrote
 incompatible binary resource values and did not identify the saved map
@@ -85,12 +86,42 @@ never overwritten.
 
 ## 3. Starting
 
-With a named character in `PLAYER` or `PLAYER.U2/PLAYER`, the engine
-starts outdoor play on the saved map. Missing maps and unsupported interior
-records produce an error, not a fallback to Earth. `--map MAPX10` explicitly
-overrides the saved map for testing. Arrow keys, N/S and the keypad walk (E is Enter,
+The engine opens on the title menu (the original's intro pictures and the D
+demonstration are not reproduced). The menu text appears in the window title.
+
+* **P** plays the saved game (`PLAYER.U2/PLAYER`, else `PLAYER`). With no
+  character it says so and asks "Create a new character? (Y/N)"; N goes back
+  to the title.
+* **C** generates a character. If one exists it shows its summary and asks
+  "Replace with new character (Y/N)?".
+
+Player generation follows the original exactly:
+
+* You have 90 points. Type two digits per attribute. A value under 10, or one
+  that overspends, rings the bell and starts the whole screen again.
+* Male adds 5 strength, female 10 charisma. Race 1–4 (human +5 intelligence,
+  elf +5 agility, dwarf +5 strength, hobbit +10 wisdom). Type 1–4 (fighter +15
+  strength, cleric +10 wisdom, wizard +10 intelligence, thief +10 agility).
+* Name: up to 12 characters, case kept; the twelfth ends entry. Backspace
+  erases the whole name so you retype it (original quirk: pressing Enter
+  without retyping keeps the old first letter). Enter finishes.
+* Satisfactory: N starts again, Y saves. The character begins in 1990 A.D. at
+  (20,20) with 400 hits, food and gold. All saved worlds are reset to the
+  master maps, as the original does.
+* Original quirk: a wrong key at the Type prompt also subtracts one from the
+  stored race, so press only 1–4 there.
+
+`--map MAPX10` explicitly overrides the saved map for testing and, like
+`--start` and `--screenshot`, skips the title menu. Missing maps and
+unsupported interior records produce an error, not a fallback to Earth. Arrow keys, N/S and the keypad walk (E is Enter,
 not East); Space waits (0.10 food), P passes without food on overhead maps; Esc quits. The window title shows
 hits, food, gold and position.
+
+**Death** (combat, starvation, a bad landing) prints "<name> is dead!" and
+zeroes hits, food, experience and gold. Nothing is saved. As in the original,
+the game then ignores keys except **Alt-R** (restart from your last save),
+**Alt-M** (back to the title) and **Alt-X** (quit). Those three Alt keys work
+at any prompt.
 
 `--preview` opens the scrollable map viewer (`MAPX00` if present).
 `[` and `]` cycle through every map there. `--help` lists every option.
@@ -118,7 +149,9 @@ From a source checkout you can also run a demo that needs no game files
 | K / D | Climb / descend a dungeon or tower ladder |
 | G | Get a dungeon chest |
 | Q | Save to `PLAYER.U2/` (outdoors only) |
-| Esc | Quit |
+| Esc / Alt-X | Quit |
+| Alt-R / Alt-M | Restart from the last save / return to the title |
+| Ctrl-Left / Ctrl-Right | Original speed adjustment (stored in the save; pacing ignores it) |
 | `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
 | `--preview`: `[` / `]` | Previous / next map |
 | `--preview`: Home | Recentre |
@@ -265,11 +298,11 @@ intermediate prompts run none. Walk outside and Q to persist the results.
 
 ## 5. What is not here yet
 
-Character creation and the Minax endgame are missing. Dungeon
+The Minax endgame, the title intro pictures and the D demonstration are missing. Dungeon
 combat, ship cannons and spellcasting are not implemented.
 Space sound/graphics and the Ztats screen after an explosion are not reproduced; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
-crawler. The original death menu is absent; death blocks saving. Sleep phases
+crawler. Sleep phases
 advance automatically without original presentation timing. See SPEC §§13–15
 for the specific stand-ins and verified overhead combat scope. Time-door travel
 and overhead combat are checked against the owned Upgrade executable, but the

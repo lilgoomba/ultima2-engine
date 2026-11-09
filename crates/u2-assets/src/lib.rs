@@ -53,6 +53,7 @@ pub mod transport;
 pub mod battle;
 
 pub mod flight;
+pub mod generation;
 
 pub mod cadence;
 pub mod doors;

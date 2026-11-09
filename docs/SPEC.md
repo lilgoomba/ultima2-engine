@@ -1387,3 +1387,125 @@ With byte 2 = 0 the original runs at raw CPU speed. The engine then uses a
 wall-clock latency have not been compared against hardware. The per-poll
 rules are verified (§20, §21), and the periods are derived from the original
 routines and the shipped configuration.
+
+## 23. Title menu, player generation and death (owned Upgrade study, 2026-11-09)
+
+**Start-up.** The program shows the intro and the title menu, then reads one
+key through the normal key reader:
+* D runs the demonstration;
+* P loads the saved game;
+* C runs generation and then loads the game;
+* any other key redraws the title.
+
+The key reader upper-cases letters. The engine reproduces the menu choices but
+not the intro pictures or the demonstration (presentation, not yet studied).
+
+**Which PLAYER is read.** Loading prefers `PLAYER.U2/PLAYER` and falls back to
+the root `PLAYER`; writing always goes to `PLAYER.U2/PLAYER` (the folder is
+created). The game-start path loads all fourteen outdoor worlds the same way.
+A record whose first name byte is zero means "no character". The play path
+then prints "No character exists" and asks "Create a new character? (Y/N)".
+Y starts generation; N restarts the program (title).
+
+**C with an existing character.** "Character exists" is followed by a summary:
+* the name;
+* the experience high byte as two digits;
+* Male or Female (anything but M prints Female);
+* race and type names from the EXE's name table, indexed by the raw bytes
+  plus fixed bases, without bounds checks.
+
+"Replace with new character (Y/N)?" then waits. Y reloads the **root** `PLAYER`
+file as the template; N restarts the program. Other keys are echoed in place
+and ignored.
+
+**Generation screen.** The pool is BCD 90. Each attribute takes two digit keys;
+other keys are ignored. The value is stored before it is checked. A value under
+10, or one larger than the points left (decimal borrow), prints three bell
+characters and redraws the whole screen with 90 points. Sex, race and type
+values typed so far stay in the record but are overwritten later.
+
+Bonuses use 8-bit add plus decimal adjust:
+
+| Choice | Bonus |
+|---|---|
+| Male / Female | +5 strength / +10 charisma |
+| Human / Elf / Dwarf / Hobbit | +5 intelligence / +5 agility / +5 strength / +10 wisdom |
+| Fighter / Cleric / Wizard / Thief | +15 strength / +10 wisdom / +10 intelligence / +10 agility |
+
+* **Prompt keys.** The sex, race and type prompts store the pressed key into
+  the record before checking it. Race and type are then reduced by ASCII '1'.
+* **Original bug.** An invalid key at the Type prompt jumps back into the race
+  epilogue. That subtracts ASCII '1' from the race byte **again**, so every
+  wrong Type key corrupts the race. The engine reproduces this; 553 of the
+  1,503 created characters in the reference runs carry a corrupted race.
+* **Name entry.** The name is read raw from the BIOS (no hot keys, case kept,
+  special keys store 0). Bytes 1–14 are zeroed first but byte 0 is not, so
+  Backspace (restart entry) followed by Enter keeps the previous first byte.
+  Twelve characters end entry.
+* **Satisfactory.** N redraws generation. Y sets:
+  * saved X/Y to 20/20;
+  * map tens to 2 (1990 A.D., outdoors via the template's ones digit);
+  * hits, whole food and gold high bytes to 4 (400 each).
+
+  Everything else comes from the template.
+
+**After Y.** The record is written to `PLAYER.U2/PLAYER`. The saved copies of
+the fourteen outdoor worlds (X0–X4, G1–G9, map and monster files) are
+deleted, reloaded from the master files and written back into `PLAYER.U2`.
+Then the game loads.
+
+**Key reader.** These behaviours are part of the key reader:
+* Ctrl-E, Ctrl-N and Ctrl-W become key 0.
+* Ctrl-S toggles sound and reports "no key".
+* Extended keys are translated by the four-entry arrow table.
+* Remaining keys are flushed after each read.
+* Ctrl-Right / Ctrl-Left subtract / add 0x200 to the busy-delay calibration
+  word. Below the 0x068A base or above 0x3A00 the change is refused. The word
+  lives at DS:0x74, which is **PLAYER bytes 0x3E/0x3F**, so it is saved.
+* Game start replaces a zero word with 0x00FF. The engine's pacing does not
+  use the word (§22).
+
+**Hot keys.** Every BIOS key read except name entry checks Alt-X (exit to
+DOS), Alt-R (restart from the saved game, reloading worlds and PLAYER) and
+Alt-M (restart the program).
+
+**Death (0x0E62).** Every death path (combat, starvation, hazards, crash
+landing) jumps here:
+* PLAYER bytes 0x1B–0x23 are zeroed: hits, food with hundredths,
+  experience and gold;
+* the status line is redrawn;
+* two line breaks, the name and " is dead!" are printed.
+
+The program then reads keys forever. Only the hot keys leave; nothing is
+saved. The engine now routes all its death paths through this rule and
+replaces its earlier invented death messages.
+
+**Verification.** An external harness ran the owned routines with video,
+file and world-cache calls bypassed but recorded. It scripted BIOS keystrokes
+through the original key reader.
+
+4,000 original sessions (122,918 key reads) start from C or from the
+no-character play path. They used random templates and saved records,
+including 801 Replace prompts. Each compares:
+* the 25×41 text screen (character and colour bytes) before every key read;
+* the outcome;
+* the final PLAYER record;
+* the written file and the file/world operations.
+
+The sessions cover bell restarts, ignored and special keys, speed keys, hot
+keys, backspace and 12-character names, and 1,503 accepted characters.
+
+500 death executions with random records and keys match the zeroing, printed
+text and hot-key exits.
+
+The fixtures and harness stay outside the repository (`U2_GENERATION_REFERENCE`,
+`U2_DEATH_REFERENCE`). `tools/playtest_creation.py` drives the packaged binary
+under Xvfb: title, no-character prompt, generation, Q save, world reset,
+Replace/N, starvation death, ignored keys, Alt-R, Alt-M and Alt-X.
+
+**Not reproduced.** These remain open:
+* the intro, title pictures and demonstration;
+* the bell sound, and the original font and screen layout (the engine shows
+  the modelled text screen in the window title);
+* the scrolling message area around the death text;
+* the "Missing File" retry loop (the engine reports an error).

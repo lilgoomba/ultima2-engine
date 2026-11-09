@@ -86,6 +86,10 @@ def run(app, original, gates):
     try:
         until(window)
         subprocess.check_call(['xdotool', 'windowfocus', '--sync', wid])
+        # Title menu: P plays the saved game (SPEC §23).
+        until(lambda: 'Choice' in title())
+        keys('p')
+        until(lambda: 'Hits:' in title())
         keys('b')
         until(lambda: 'Stand on a craft' in title())
         check_position(10, 10)
