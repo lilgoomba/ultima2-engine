@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete**, character generation/death milestone (2026-11-09).
+Status: **NO-GO / incomplete**, item-command milestone (2026-11-09).
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -39,7 +39,8 @@ playable progression. Never publish a release or change visibility without appro
 | Dungeons/towers | **STAND-IN** top-down diagnostic | Original first-person orientation, entrances/ladders, light, traps, chests/rewards, secrets, foes/turns |
 | Casting/spells | **MISSING** | Original class/location/ownership/target/consumption/effects/invalid cases |
 | Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout unimplemented |
-| Other commands/items (steal, use/jimmy/view etc.) | **MISSING / UNTESTED** | Audit original dispatch and progression-critical commands, including dungeon U; no guessed substitutions |
+| Item commands G, S, U (incl. below ground), V, I, N, H, J, Y | REFERENCE + TESTED (7,600 original handler executions, 1,024 driver plots); STAGED GUI | Below-ground use awaits the first-person dungeon study (level byte, view byte, torch light); out-of-buffer S reads; CGA view colours; original text panel |
+| Z)tats, C)ast, F)ire | **MISSING** | Separate milestones |
 | Title menu P/C, no-character/replace prompts, player generation, start record, world reset | REFERENCE + TESTED (4,000 original sessions, screens before every read); STAGED GUI | Title intro pictures and D demonstration missing; text screen shown in window title (no original font); natural playthrough from a fresh character |
 | Death, Alt-R/Alt-M/Alt-X recovery | REFERENCE + TESTED (500 death executions; all engine death paths use 0x0E62 rules); STAGED GUI | Message-area scrolling/presentation; natural death during real play |
 | Minax fight, counters/teleports, ending and win state | **MISSING** | Original prerequisites and encounter/ending behavior |
@@ -105,6 +106,14 @@ playable progression. Never publish a release or change visibility without appro
   character, generation with bell restart/ignored keys/race quirk/backspace, Q
   save, world reset, Alt-M, C/Replace N, staged starvation, keys ignored while
   dead, Alt-R reload, Alt-X; existing smokes now choose P at the title.
+- [x] Item commands: 7,600 original executions from the letter dispatch (2,400 G
+  incl. chests on all levels, 3,600 S incl. 1,200 counter/shopkeeper cases,
+  800 U incl. below ground, 80 V, 600 I/N/H/J, 120 Y) compare PLAYER, changed
+  cells, monster arrays, generator, freeze/phase bytes, printed text, key
+  reads and driver calls; owned `ega.drv` plot function for all cell values.
+- [x] Packaged SDL item smoke (`tools/playtest_items.py`): G sword/nothing/shield,
+  N with/without coin, J, H, I, V helm view + key and without helm, Y echo,
+  S ignoring letters then No luck, saved counts and cleared cells.
 - [ ] Natural resource starvation/death/restart and save recovery exercised in GUI
   (only staged starvation so far).
 - [ ] Original interior/space/dungeon save restrictions audited across all commands.
@@ -151,6 +160,7 @@ xvfb-run -a python3 tools/playtest_transports.py build/ultima2-engine-COMMIT-x86
 xvfb-run -a python3 tools/playtest_services.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 xvfb-run -a python3 tools/playtest_space.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 xvfb-run -a python3 tools/playtest_creation.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
+xvfb-run -a python3 tools/playtest_items.py build/ultima2-engine-COMMIT-x86_64.AppImage /path/to/owned/ULTIMA2
 ```
 
 Optional external original-execution fixtures (never commit them) are enabled
@@ -158,10 +168,13 @@ by `U2_COMBAT_REFERENCE`, `U2_EQUIPMENT_REFERENCE`, `U2_SHOP_REFERENCE`,
 `U2_SHOP_DISPATCH`, `U2_SERVICE_REFERENCE`, `U2_NPC_REFERENCE`,
 `U2_TRANSPORT_REFERENCE`, `U2_FLIGHT_REFERENCE`, `U2_UNLOCK_REFERENCE`,
 `U2_SPACE_REFERENCE`, `U2_GENERATION_REFERENCE`, `U2_DEATH_REFERENCE`,
+`U2_ITEMS_REFERENCE`, `U2_VIEW_DRIVER_REFERENCE`,
 with `U2_GAME_DIR`.
 Local reference artifacts for this milestone live outside the repo in
-`/tmp/u2-reference-creation-nov9/`, `/tmp/u2-reference-space-nov9/` (earlier: `/tmp/u2-reference-flight-nov8/`);
-temporary paths are not archival evidence.
+`/workspace/u2-reference/items-nov9/`. A box restart on 2026-11-09 erased
+`/tmp`, including every earlier fixture and the four non-repo smokes
+(`/tmp/u2-reference-*`); those reference tests are skipped until their
+fixtures are regenerated. Temporary paths are not archival evidence.
 Record exact comparison counts and CI/artifact URLs/hashes in milestone reports.
 CI must be observed green for the pushed commit; Linux/Windows green does not
 mean owned-data/reference tests ran there. Compare owned-file and draft hashes
@@ -170,10 +183,10 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-Overhead G (get) and steal, then the remaining item commands (use, view and
-the dungeon U), audited from the original command dispatch with no guessed
-substitutions. Then the first-person dungeon/tower crawler with chests,
-traps and dungeon combat, before spells and Minax. The title intro pictures,
-the D demonstration, a readable text screen (original font unavailable) and
-plane/space pacing measurement on DOSBox remain open. Keep every step
-evidence-backed.
+The first-person dungeon/tower crawler from the dungeon loop at 0x29C0:
+orientation, Advance/Retreat/turns, the view, ladders, traps and tools,
+chests (G), torches (I) and doors (U) below ground, dungeon monsters and
+combat. Then Z)tats, C)ast, F)ire and Minax. Regenerate the reference
+fixtures lost with `/tmp`. The title intro pictures, the D demonstration, a
+readable text screen and plane/space pacing measurement on DOSBox remain
+open. Keep every step evidence-backed.

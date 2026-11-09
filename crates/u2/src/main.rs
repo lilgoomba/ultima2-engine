@@ -577,6 +577,7 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
             Err(error) => st.message = format!("Missing item {index}; EXE name unavailable: {error}"),
         },
         TurnResult::NeedDirection
+        | TurnResult::HelmView
         | TurnResult::Shop { .. }
         | TurnResult::Service { .. }
         | TurnResult::FlightStarted
@@ -661,14 +662,12 @@ fn open_service(st: &mut PlayState, exe: &Exe, rules: ServiceRules, kind: Servic
     }
 }
 
-fn direction_key(k: Keycode, pending: bool) -> Option<(i32, i32)> {
+fn direction_key(k: Keycode, _pending: bool) -> Option<(i32, i32)> {
     match k {
         Keycode::Left | Keycode::Num4 | Keycode::Kp4 => Some((-1, 0)),
         Keycode::Right | Keycode::Num6 | Keycode::Kp6 => Some((1, 0)),
-        Keycode::Up | Keycode::Num8 | Keycode::Kp8 | Keycode::N => Some((0, -1)),
-        Keycode::Down | Keycode::Num2 | Keycode::Kp2 | Keycode::S => Some((0, 1)),
-        Keycode::W if pending => Some((-1, 0)),
-        Keycode::E if pending => Some((1, 0)),
+        Keycode::Up | Keycode::Num8 | Keycode::Kp8 => Some((0, -1)),
+        Keycode::Down | Keycode::Num2 | Keycode::Kp2 => Some((0, 1)),
         _ => None,
     }
 }
@@ -731,10 +730,67 @@ fn render_space(space: &u2_assets::rocket::Space, w: usize, h: usize) -> Vec<u8>
 
 /// Display text for drained inline EXE messages; the death line follows the
 /// character name as in the original.
-fn drain_exe_messages(st: &mut PlayState, exe: &Exe, log: &mut std::collections::VecDeque<String>) {
+/// The helm view (SPEC §24): 320×160 driver pixels, scaled to the frame.
+fn helm_view_frame(plots: &[(u8, u8, u8)], colours: Option<&[u8; 11]>, palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
+    use u2_assets::items::{view_frame, VIEW_HEIGHT, VIEW_WIDTH};
+    let frame = colours.map(|c| view_frame(c, plots)).unwrap_or_else(|| vec![0; VIEW_WIDTH * VIEW_HEIGHT]);
+    let mut out = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let v = frame[(y * VIEW_HEIGHT / h) * VIEW_WIDTH + x * VIEW_WIDTH / w] as usize;
+            out[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&palette[v & 15]);
+        }
+    }
+    out
+}
+
+/// Item-command output (SPEC §24) is one printed stream: strings and
+/// echoed characters run together; CR (0x0D/0x8D) ends the line.
+fn drain_printed(st: &mut PlayState, exe: &Exe, log: &mut std::collections::VecDeque<String>, open: &mut bool) {
+    if st.printed.is_empty() {
+        return;
+    }
+    let mut bytes = Vec::new();
+    for o in std::mem::take(&mut st.printed) {
+        match o {
+            u2_assets::items::Out::Msg(m) => bytes.extend(exe.bytes_at(m as usize)),
+            u2_assets::items::Out::Char(c) => bytes.push(c),
+        }
+    }
+    for b in bytes {
+        match b & 0x7F {
+            0x0D => *open = false,
+            0x08 => {
+                if *open {
+                    if let Some(l) = log.back_mut() {
+                        l.pop();
+                    }
+                }
+            }
+            c @ 0x20..=0x7E => {
+                if !*open || log.is_empty() {
+                    log.push_back(String::new());
+                    *open = true;
+                }
+                if let Some(l) = log.back_mut() {
+                    l.push(c as char);
+                }
+            }
+            _ => {}
+        }
+    }
+    while log.len() > 4 {
+        log.pop_front();
+    }
+    st.message = log.iter().cloned().collect::<Vec<_>>().join(" | ");
+}
+
+fn drain_exe_messages(st: &mut PlayState, exe: &Exe, log: &mut std::collections::VecDeque<String>, open: &mut bool) {
+    drain_printed(st, exe, log, open);
     if st.exe_messages.is_empty() {
         return;
     }
+    *open = false;
     let mut previous = None;
     for m in std::mem::take(&mut st.exe_messages) {
         let text = exe.inline_message(m);
@@ -770,6 +826,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let service_rules = exe.service_rules(g.hotel_selection().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let space_rules = exe.space_rules().map_err(|e| e.to_string())?;
     let cadence = g.cadence().map_err(|e| e.to_string())?;
+    // V's map view is drawn by the owned display driver's function 0x21.
+    let view_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::items::view_colours(&d));
     let map_id = pick_planet(g, a.map.as_deref(), &player)?;
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
@@ -794,6 +852,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut shop: Option<ShopSession> = None;
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
+    let mut yelling = false;
 
     let mut flight_keys = std::collections::VecDeque::new();
     let mut next_flight_poll = std::time::Instant::now();
@@ -806,9 +865,12 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut next_space_poll = std::time::Instant::now();
     let mut was_landing = false;
     let mut log = std::collections::VecDeque::new();
+    let mut line_open = false;
     loop {
-        drain_exe_messages(&mut st, &exe, &mut log);
-        let (fb_left, fb_top, fb) = if let Some(space) = st.space.as_ref() {
+        drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
+        let (fb_left, fb_top, fb) = if let Some(plots) = st.helm_view.as_ref() {
+            (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, fb_w as usize, fb_h as usize))
+        } else if let Some(space) = st.space.as_ref() {
             (0, 0, render_space(space, fb_w as usize, fb_h as usize))
         } else if let Some(d) = st.dungeon.as_ref() {
             let full = render_dungeon_level(d, st.dungeon_level as usize, tw, th);
@@ -890,8 +952,19 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
             match ev {
                 Event::Quit { .. } => return Ok(PlayEnd::Quit),
                 Event::KeyDown { keycode: Some(k), keymod, .. } => {
-                    // Alt-X / Alt-R / Alt-M are honoured on every key read (SPEC §23).
                     let bios = bios_key(k, keymod);
+                    // Y reads raw keys (0x7DE6): no hot keys, echoed until Return.
+                    if yelling {
+                        if let Some(key) = bios {
+                            if st.yell_key(key.ascii) {
+                                yelling = false;
+                                let r = st.finish_yell();
+                                apply_result(g, &mut st, r);
+                            }
+                        }
+                        continue;
+                    }
+                    // Alt-X / Alt-R / Alt-M are honoured on every key read (SPEC §23).
                     match bios.and_then(u2_assets::generation::hotkey) {
                         Some(u2_assets::generation::Hotkey::Exit) => return Ok(PlayEnd::Quit),
                         Some(u2_assets::generation::Hotkey::Reload) => return Ok(PlayEnd::Reload),
@@ -915,6 +988,14 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                             st.player.set_byte(0x3F, word[0x3F]);
                             continue;
                         }
+                    }
+                    if st.helm_view.is_some() {
+                        // 0x514D: Ctrl-S and the speed keys return no key.
+                        if bios.is_some_and(|key| key.ascii != 0x13) {
+                            let r = st.close_helm_view();
+                            apply_result(g, &mut st, r);
+                        }
+                        continue;
                     }
                     if st.flight.is_some() {
                         flight_keys.push_back(flight_input(k));
@@ -953,8 +1034,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                         }
                         continue;
                     }
-                    if matches!(st.pending, Some(u2_assets::overworld::PendingCmd::Transact | u2_assets::overworld::PendingCmd::Offer | u2_assets::overworld::PendingCmd::Unlock))
-                        && direction_key(k, true).is_none()
+                    if matches!(
+                        st.pending,
+                        Some(u2_assets::overworld::PendingCmd::Transact | u2_assets::overworld::PendingCmd::Offer | u2_assets::overworld::PendingCmd::Unlock | u2_assets::overworld::PendingCmd::Steal)
+                    ) && direction_key(k, true).is_none()
                     {
                         continue;
                     }
@@ -1055,8 +1138,36 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                             apply_result(g, &mut st, r);
                         }
                         Keycode::G => {
-                            let r = st.get_chest();
+                            let r = st.get();
                             apply_result(g, &mut st, r);
+                        }
+                        Keycode::S => {
+                            let r = st.start_steal();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::V => {
+                            let r = st.view();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::I => {
+                            let r = st.ignite();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::N => {
+                            let r = st.negate();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::H => {
+                            let r = st.hyper();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::J => {
+                            let r = st.jump();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::Y => {
+                            st.start_yell();
+                            yelling = true;
                         }
                         Keycode::Q => {
                             save_game(g, &mut st);
@@ -2063,7 +2174,7 @@ mod tests {
                 assert_eq!(st.start_unlock(), TurnResult::NeedDirection);
                 let r = st.direction(dx, dy);
                 apply_result(&g, &mut st, r);
-                assert_eq!(st.message, "Door unlocked.");
+                assert_ne!(st.map.cell(x, y), 160, "door unlocked");
                 opened += 1;
             }
             let r = st.try_move(dx, dy);

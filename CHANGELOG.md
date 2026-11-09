@@ -2,6 +2,29 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Item commands milestone (2026-11-09)
+
+### Added, verified against original executions of the owned Upgrade
+- G)et: sword/shield items overhead (random weapon 1–7 or armour 1–3, or
+  Empty!, the cell becomes grass) and the dungeon chest rule (gold formula,
+  weapon/armour by level parity, Tri-lithium on level 15).
+- S)teal: direction prompt, counter-then-shopkeeper test, thief bonus roll,
+  alarm on one fail in eight, food/armour/weapons by town type and quadrant.
+- V)iew with a Magical Helm: the whole 64×64 map through the owned
+  `ega.drv` colour table (1,024 driver plots compared), any key returns.
+- U)nlock now uses the original strings and also works below ground with
+  the original linear door address.
+- I)gnite, N)egate time (coin, 20-turn freeze), H, J, Y)ell echo.
+- 7,600 original handler executions compared (PLAYER, cells, monster
+  arrays, generator, printed text, key reads, driver calls);
+  `U2_ITEMS_REFERENCE`, `U2_VIEW_DRIVER_REFERENCE` and
+  `tools/playtest_items.py`.
+
+### Changed
+- N and S no longer walk north/south, and W/E are no longer direction
+  aliases at prompts: in the original letters are commands and only arrow
+  keys give directions.
+
 ## Character generation and death milestone (2026-11-09)
 
 ### Added, verified against original executions of the owned Upgrade

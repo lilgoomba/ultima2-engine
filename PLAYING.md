@@ -113,8 +113,8 @@ Player generation follows the original exactly:
 
 `--map MAPX10` explicitly overrides the saved map for testing and, like
 `--start` and `--screenshot`, skips the title menu. Missing maps and
-unsupported interior records produce an error, not a fallback to Earth. Arrow keys, N/S and the keypad walk (E is Enter,
-not East); Space waits (0.10 food), P passes without food on overhead maps; Esc quits. The window title shows
+unsupported interior records produce an error, not a fallback to Earth. Arrow keys and the keypad walk (letters are commands, as in the original: E is Enter,
+N is Negate time, S is Steal); Space waits (0.10 food), P passes without food on overhead maps; Esc quits. The window title shows
 hits, food, gold and position.
 
 **Death** (combat, starvation, a bad landing) prints "<name> is dead!" and
@@ -134,11 +134,11 @@ From a source checkout you can also run a demo that needs no game files
 
 | Key | What it does |
 |---|---|
-| Arrow keys, N/S, keypad | Walk one cell (play). E is Enter, not East. |
+| Arrow keys, keypad | Walk one cell (play). Letters are commands, never directions. |
 | Space / P | Wait (0.10 food) / pass (no food on overhead maps) |
 | E | Enter a village/town/castle/tower/dungeon, or leave a town from its edge |
 | B / X | Board the craft underfoot / deposit current craft here (no direction prompt) |
-| U then direction | Unlock an adjacent east/west door with one key; north/south fail |
+| U then direction | Unlock an adjacent east/west door with one key; north/south fail (also below ground) |
 | L | Launch a boarded plane or rocket / land an airborne plane on exact grass / request a space landing |
 | T then a direction | Transact across a counter; select stock, then Y confirms |
 | O then a direction, then a digit | Offer 0–900 gold to an adjacent NPC; hotel may ask attribute |
@@ -147,7 +147,13 @@ From a source checkout you can also run a demo that needs no game files
 | W then 0–9 | Wear armour (0 or 7–9 = skin); W no longer moves west |
 | M then 0–9 | Ready a spell, without casting it |
 | K / D | Climb / descend a dungeon or tower ladder |
-| G | Get a dungeon chest |
+| G | Get the sword or shield you stand on (a random weapon or armour, or Empty!); below ground, open a chest |
+| S then a direction | Steal across a shop counter; letters are ignored at the prompt |
+| V | View the whole map with a Magical Helm (uses one); any key returns |
+| N | Negate time with a coin (uses one; monsters stop for 20 turns) |
+| I | Ignite a torch (only below ground uses one) |
+| J / H | Jump / "Hyper WHAT?" (messages only, a turn passes) |
+| Y, text, Return | Yell (the text is echoed only) |
 | Q | Save to `PLAYER.U2/` (outdoors only) |
 | Esc / Alt-X | Quit |
 | Alt-R / Alt-M | Restart from the last save / return to the title |
@@ -299,7 +305,7 @@ intermediate prompts run none. Walk outside and Q to persist the results.
 ## 5. What is not here yet
 
 The Minax endgame, the title intro pictures and the D demonstration are missing. Dungeon
-combat, ship cannons and spellcasting are not implemented.
+combat, ship cannons, spellcasting and the Z)tats screen are not implemented.
 Space sound/graphics and the Ztats screen after an explosion are not reproduced; dungeon/tower
 rendering is a top-down diagnostic rather than the original first-person
 crawler. Sleep phases

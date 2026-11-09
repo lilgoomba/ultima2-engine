@@ -142,6 +142,11 @@ impl Exe {
         self.data[off.min(end)..end].iter().map(|&b| if b & 0x7F == 0x0D { ' ' } else { (b & 0x7F) as char }).collect::<String>().trim().to_string()
     }
 
+    /// Raw bytes of the NUL-terminated string at a file offset.
+    pub fn bytes_at(&self, off: usize) -> Vec<u8> {
+        self.data.get(off..).map(|d| d.iter().take_while(|&&b| b != 0).copied().collect()).unwrap_or_default()
+    }
+
     /// NUL-terminated string at a file offset.
     pub fn s(&self, off: usize) -> String {
         if off >= self.data.len() {

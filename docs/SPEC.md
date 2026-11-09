@@ -1509,3 +1509,108 @@ Replace/N, starvation death, ignored keys, Alt-R, Alt-M and Alt-X.
   the modelled text screen in the window title);
 * the scrolling message area around the death text;
 * the "Missing File" retry loop (the engine reports an error).
+
+## 24. Item commands G, S, U, V, I, N, H, J, Y (owned Upgrade study, 2026-11-09)
+
+**Dispatch.** After "Cmd: " a letter A–Z indexes the word table at file
+0x0930 (CS 0x0730); every handler ends at 0x0C33 (CR, then the monster phase,
+door clock and status counters: one command turn, no food) or 0x0C30 (beep,
+then the same). The dispatcher clears DS:0x26 (the horse/movement phase) before
+every letter. Below ground (map type ≥ 4) the dungeon loop at 0x29C0 handles
+the arrows and Space itself and sends every other key to the same table, so the
+handlers below also run in dungeons and towers.
+
+The map type DS:0x4A is PLAYER 0x14 (the map number's ones digit: planet 0,
+village 1, town 2, castle 3, tower 4, dungeon 5). DS:0x14 is the view byte
+under the party, `(cell >> 1) & 0xFE` overhead (0x5CB1), so the sword tile 22
+reads 0x2C and the shield tile 21 reads 0x2A.
+
+**G)et (0x383B).** Prints "Get".
+* Overhead: shield → " Armour", sword → " Weapon", anything else → " what?".
+  The item cell becomes grass (0x08, routine 0x381C) before the roll. Weapon:
+  `rnd & 7`; armour: `rnd & 3`; zero prints " Empty!", otherwise that count
+  (PLAYER 0x40+n / 0x60+n) gets a BCD increment (99 wraps to 00).
+* Below ground: a view byte other than 0x40 prints " What?". A chest prints
+  " Chest!", CR, "It contains " and the cell (level·256 + y·16 + x) becomes 0.
+  On level 15 it is always Tri-lithium (+1). Otherwise a roll ≥ 0x40 is gold:
+  `((rnd & 0x1F) + level + level + carry) & 0x77` added in BCD to PLAYER
+  0x22/0x23. Below 0x40, an odd level gives the armour path and an even level
+  prints "A " and takes the weapon path (same rolls as overhead).
+
+**S)teal (0x4125).** "Steal direct-" and the shared direction prompt (0x2562):
+only the four direction codes (the arrow keys, or a typed Ctrl-Y for south)
+answer; other keys are ignored. After the word and a CR, the cell one step away
+must be a counter (0x7C) or any cell ≥ 0x80, and the cell two steps away a
+shopkeeper (0x68). Then: a non-thief (class ≠ 3) needs a roll < 0x80; everyone
+needs a second roll < 0x80; monster slot 0's behaviour must not be 1; the map
+must be a village or town with the party's y < 0x20. A village with x ≥ 0x20
+gives "STEAL FOOD!" (+1 in BCD to the high food byte, i.e. +100 food); a town
+with x ≥ 0x20 gives "STEAL ARMOUR!" (armour `(rnd & 3) + 1`); a town with
+x < 0x20 gives "STEAL WEAPONS!" (weapon `(rnd & 7) + 1`). Every other outcome
+prints "No luck!" and rolls once more: on `rnd & 7 == 0` anywhere but a planet,
+monster slots 0–7 turn hostile (behaviour 1). Cells are addressed linearly
+(y·64 + x with byte wrap of x and y); addresses past the map buffer are other
+program data in the original and read as zero in the engine (provisional).
+
+**U)nlock (0x44F1), overhead and below ground.** "Unlock direction-" and the
+direction prompt. North/south print CR "No door there!" with the beep end. For
+east/west the byte at y·64 + x ± 1 of the map buffer (the same linear address
+below ground, where it does not follow the 16×16 level layout) must be 0xA0,
+else "No door there!"; with no key (PLAYER 0x2F) CR "No keys that fit!"; both
+beep. Otherwise one key is used (BCD) and the door byte becomes twice the view
+byte under the party. This replaces the §20 implementation with the same
+verified rule plus the original strings, and gives the dungeon U.
+
+**V)iew (0x457E).** Without a Magical Helm (PLAYER 0xA5) or below ground:
+"View what?". Otherwise "View", CR, "with Magical Helm!", one helm is used (BCD),
+the driver clears the 320×160 view and plots all 64×64 cells, row by row, then
+the program waits for a key (Ctrl-S and the speed keys are not keys here) and
+ends the command. Owned `ega.drv` function 0x21 classifies the cell byte (0x00,
+0x04, 0x08, 0x0C, 0x10, 0x5C, 0x70, 0xC0 exactly; then ≤ 0x28, ≤ 0x6C, ≤ 0xEC,
+else) into an index of its eleven-byte colour table at file 0x105 and fills a
+4×2 block at (16 + 4x, 16 + 2y). The engine reads that table from the user's
+driver; the CGA drivers are not studied.
+
+**I)gnite (0x3994).** "Ignite Torch". Overhead nothing else happens. Below
+ground, no torch (PLAYER 0x2E) gives CR "None owned!" and the beep end;
+otherwise one torch is used and DS:0x26 = 0x96 (its dungeon meaning belongs to
+the dungeon study).
+
+**N)egate time (0x3DCE).** "Negate Time". Without a coin (PLAYER 0xAD):
+" How?", CR, "You're not Einstein". Otherwise one coin is used, CR "You rub a
+Coin..." and the freeze counter DS:0x26A = 20; the existing monster phase (§15)
+honours it and the end-of-turn counters decrement it.
+
+**H, J, Y.** H prints "Hyper WHAT?"; J prints "Jump...WHEE..."; both take a
+turn. Y prints "Yell what?" and CR, then reads raw keys (no translation and no
+hot keys) and echoes each until Return. None changes the game state.
+
+**Direction keys.** The prompt and movement compare against DS:0x26E–0x271
+(0x0E, 0x19, 0x05, 0x17), which only the arrow translation (and a typed
+Ctrl-Y) produces, since the key reader turns Ctrl-E/N/W into 0. The engine
+therefore no longer treats N, S, W or E as directions.
+
+**Verification.** 7,600 executions of the original handlers from the letter
+dispatch to 0x0C30/0x0C33 (owned EXE, Unicorn, only display/sound/cursor
+stubbed): 2,400 G (planet/town and dungeon chests on all levels), 3,600 S
+(including 1,200 counter/shopkeeper cases and edge wraps), 80 V (helm counts,
+map types, ignored Ctrl-S/speed keys), 800 U (all map types, including
+below ground), 600 I/N/H/J and 120 Y. Each compares
+PLAYER, every changed map cell, the monster arrays, the six generator bytes,
+DS:0x26A, DS:0x26, printed bytes, key reads and the driver call sequence. A
+second fixture runs the owned `ega.drv` plot function for all 256 cell values
+at four positions (1,024 plots). Fixtures and harness stay outside the
+repository (`U2_ITEMS_REFERENCE`, `U2_VIEW_DRIVER_REFERENCE`).
+`tools/playtest_items.py` drives the packaged binary: G on sword, nothing and
+shield, N with and without a coin, J, H, I, V with and without a helm, Y echo,
+S ignoring letters then "No luck!", and the saved counts and cleared cells.
+
+**Not reproduced or provisional.**
+* The dungeon level byte DS:0x25 is taken as the engine's level index, and
+  below-ground G/I/U are reached through the diagnostic dungeon (whose buffer
+  is the sixteen levels in order), pending the
+  first-person dungeon study (the dungeon loop, its view byte and DS:0x26).
+* Out-of-buffer cell reads in S; the CGA view colours; the beep; the direction
+  prompt's idle "Pass" timeout; the original text panel (the engine prints the
+  same strings in the window title).
+* Z)tats, C)ast and F)ire are separate milestones.

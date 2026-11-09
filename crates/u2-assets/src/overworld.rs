@@ -24,6 +24,7 @@ pub enum PendingCmd {
     Transact,
     Unlock,
     Offer,
+    Steal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +82,9 @@ pub enum TurnResult {
         cost: u16,
     },
     NeedDirection,
+    /// V with a helm: the map view is on screen until a key, then the host
+    /// calls [`PlayState::close_helm_view`] (SPEC §24).
+    HelmView,
     Starved,
     Dead,
 }
@@ -119,6 +123,12 @@ pub struct PlayState {
     pub movement_phase: bool,
     /// Death is a subtraction borrow, not simply a zero hit-point balance.
     pub game_over: bool,
+    /// Text printed by the verified item commands (SPEC §24), in order.
+    pub printed: Vec<crate::items::Out>,
+    /// The helm view's plots (x, y, cell) while it is on screen.
+    pub helm_view: Option<Vec<(u8, u8, u8)>>,
+    /// DS:0x26 as left by I)gnite below ground (0x96); dungeon use pending.
+    pub dungeon_light: u8,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -152,6 +162,9 @@ impl PlayState {
             combat_status: CombatStatus::default(),
             movement_phase: false,
             game_over: false,
+            printed: Vec::new(),
+            helm_view: None,
+            dungeon_light: 0,
         }
     }
 
@@ -497,30 +510,20 @@ impl PlayState {
         self.message = format!("{}", dest);
     }
 
+    /// U)nlock (0x44F1), overhead and below ground: the prompt, then a
+    /// direction (SPEC §24).
     pub fn start_unlock(&mut self) -> TurnResult {
         if !self.alive() {
             return TurnResult::Dead;
         }
-        if self.in_dungeon() {
-            self.message = "Dungeon Unlock is not implemented.".into();
-            return TurnResult::Unsupported;
-        }
-        self.pending = Some(PendingCmd::Unlock);
+        self.message.clear();
         self.movement_phase = false;
-        self.message = "Unlock direction?".into();
+        self.printed.push(crate::items::Out::Msg(crate::items::msg::UNLOCK));
+        self.pending = Some(PendingCmd::Unlock);
         TurnResult::NeedDirection
     }
     fn unlock_direction(&mut self, dx: i32, dy: i32) -> TurnResult {
-        let result = crate::doors::unlock(&mut self.player, &mut self.map, dx, dy);
-        self.consume_food(0);
-        self.movement_phase = false;
-        self.message = match result {
-            crate::doors::Unlock::Opened => "Door unlocked.",
-            crate::doors::Unlock::NoDoor => "No door there! Unlock only works east/west.",
-            crate::doors::Unlock::NoKeys => "No keys that fit!",
-        }
-        .into();
-        TurnResult::Passed
+        self.item_command(|s| s.unlock(dx as i8, dy as i8))
     }
     pub fn launch(&mut self) -> TurnResult {
         if !self.alive() {
@@ -755,6 +758,7 @@ impl PlayState {
                 self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy)
             }
             Some(PendingCmd::Unlock) => self.unlock_direction(dx, dy),
+            Some(PendingCmd::Steal) => self.steal_direction(dx, dy),
             Some(PendingCmd::Transact) => self.transact_direction(dx, dy),
             Some(PendingCmd::Offer) => {
                 if let Some(i) = shops::adjacent_npc(&self.player, &self.monsters, dx, dy) {
@@ -908,23 +912,183 @@ impl PlayState {
         TurnResult::Blocked
     }
 
-    /// G)et a chest on the current dungeon cell.
-    pub fn get_chest(&mut self) -> TurnResult {
-        let Some(d) = self.dungeon.as_mut() else {
-            self.message = "Get what?".into();
-            return TurnResult::Blocked;
+    /// The original's map-type byte (DS:0x4A, PLAYER 0x14) for the place
+    /// the party is in: planet 0, village 1, town 2, castle 3, tower 4,
+    /// dungeon 5.
+    fn map_type(&self) -> u8 {
+        self.map_id.ones()
+    }
+
+    /// Copy the data-segment state an item command reads (SPEC §24).
+    fn item_state(&self) -> crate::items::ItemState {
+        let mut player = self.player.to_bytes();
+        player.resize(256, 0);
+        player[crate::save::off::MAP_ONES] = self.map_type();
+        let (x, y) = (self.player.x(), self.player.y());
+        let (cells, tile) = match &self.dungeon {
+            Some(d) => {
+                let mut cells: Vec<u8> = d.levels.iter().flatten().copied().collect();
+                cells.resize(4096, 0);
+                (cells, d.cell(self.dungeon_level as usize, x as usize, y as usize))
+            }
+            None => {
+                let mut cells = self.map.to_bytes();
+                cells.resize(4096, 0);
+                let tile = (self.map.cell(x as usize, y as usize) >> 1) & 0xFE;
+                (cells, tile)
+            }
         };
-        let lv = self.dungeon_level as usize;
-        let (x, y) = (self.player.x() as usize, self.player.y() as usize);
-        if d.kind_at(lv, x, y) != DungeonCell::Chest {
-            self.message = "Get what?".into();
+        let mut mons = self.monsters.raw.clone();
+        mons.resize(256, 0);
+        crate::items::ItemState { player, cells, mons, rng: self.combat_rng.clone(), x, y, tile, level: self.dungeon_level, freeze: self.combat_status.freeze, light: 0, out: Vec::new() }
+    }
+
+    /// Write an item command's results back and take the command turn.
+    fn finish_item(&mut self, s: crate::items::ItemState) -> TurnResult {
+        let ones = self.player.byte(crate::save::off::MAP_ONES);
+        for (o, &b) in s.player.iter().enumerate() {
+            if o != crate::save::off::MAP_ONES {
+                self.player.set_byte(o, b);
+            }
+        }
+        self.player.set_byte(crate::save::off::MAP_ONES, ones);
+        match self.dungeon.as_mut() {
+            Some(d) => {
+                for (lv, level) in d.levels.iter_mut().enumerate() {
+                    for (i, c) in level.iter_mut().enumerate() {
+                        *c = s.cells[lv * 256 + i];
+                    }
+                }
+                self.dungeon_light = s.light;
+            }
+            None => {
+                for y in 0..MAP_HEIGHT {
+                    for x in 0..MAP_WIDTH {
+                        let v = s.cells[y * 64 + x];
+                        if self.map.cell(x, y) != v {
+                            self.map.set_cell(x, y, v);
+                        }
+                    }
+                }
+            }
+        }
+        if self.monsters.raw.len() == 256 {
+            self.monsters.raw.copy_from_slice(&s.mons);
+        }
+        self.combat_rng = s.rng;
+        self.combat_status.freeze = s.freeze;
+        self.printed.extend(s.out);
+        // 0x0C33 prints the CR that ends the command line.
+        self.printed.push(crate::items::Out::Char(0x0D));
+        self.message.clear();
+        self.pending = None;
+        self.movement_phase = false;
+        self.consume_food(0);
+        TurnResult::Passed
+    }
+
+    fn item_command(&mut self, f: impl FnOnce(&mut crate::items::ItemState) -> crate::items::End) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        let mut s = self.item_state();
+        f(&mut s);
+        self.finish_item(s)
+    }
+
+    /// G)et (0x383B): sword/shield items overhead, chests below ground.
+    pub fn get(&mut self) -> TurnResult {
+        self.item_command(|s| s.get())
+    }
+
+    /// I)gnite a torch (0x3994).
+    pub fn ignite(&mut self) -> TurnResult {
+        self.item_command(|s| s.ignite())
+    }
+
+    /// N)egate time with a coin (0x3DCE).
+    pub fn negate(&mut self) -> TurnResult {
+        self.item_command(|s| s.negate())
+    }
+
+    /// H (0x3982).
+    pub fn hyper(&mut self) -> TurnResult {
+        self.item_command(|s| s.hyper())
+    }
+
+    /// J)ump (0x39DC).
+    pub fn jump(&mut self) -> TurnResult {
+        self.item_command(|s| s.jump())
+    }
+
+    /// S)teal: print the prompt and wait for a direction.
+    pub fn start_steal(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        self.message.clear();
+        self.movement_phase = false;
+        self.printed.push(crate::items::Out::Msg(crate::items::msg::STEAL));
+        self.pending = Some(PendingCmd::Steal);
+        TurnResult::NeedDirection
+    }
+
+    fn steal_direction(&mut self, dx: i32, dy: i32) -> TurnResult {
+        self.item_command(|s| s.steal(dx as i8, dy as i8))
+    }
+
+    /// V)iew with a magical helm (0x457E).
+    pub fn view(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        let mut s = self.item_state();
+        match s.view() {
+            Err(_) => self.finish_item(s),
+            Ok(plots) => {
+                let ones = self.player.byte(crate::save::off::MAP_ONES);
+                for (o, &b) in s.player.iter().enumerate() {
+                    self.player.set_byte(o, b);
+                }
+                self.player.set_byte(crate::save::off::MAP_ONES, ones);
+                self.printed.extend(s.out);
+                self.message.clear();
+                self.pending = None;
+                self.movement_phase = false;
+                self.helm_view = Some(plots);
+                TurnResult::HelmView
+            }
+        }
+    }
+
+    /// The key after the helm view: the command turn completes.
+    pub fn close_helm_view(&mut self) -> TurnResult {
+        if self.helm_view.take().is_none() {
             return TurnResult::Blocked;
         }
-        d.set_cell(lv, x, y, 0x00);
-        let gold = 20u16;
-        self.player.set_gold(self.player.gold().saturating_add(gold));
-        self.message = format!("Gold+{gold}");
-        TurnResult::Bought { what: "chest".into(), cost: 0 }
+        self.printed.push(crate::items::Out::Char(0x0D));
+        self.consume_food(0);
+        TurnResult::Passed
+    }
+
+    /// Y)ell: the prompt; the host echoes raw keys until Return and then
+    /// calls [`PlayState::finish_yell`].
+    pub fn start_yell(&mut self) {
+        self.message.clear();
+        self.pending = None;
+        self.movement_phase = false;
+        self.printed.push(crate::items::Out::Msg(crate::items::msg::YELL));
+    }
+
+    pub fn yell_key(&mut self, ascii: u8) -> bool {
+        self.printed.push(crate::items::Out::Char(ascii));
+        ascii == 0x0D
+    }
+
+    pub fn finish_yell(&mut self) -> TurnResult {
+        self.printed.push(crate::items::Out::Char(0x0D));
+        self.consume_food(0);
+        TurnResult::Passed
     }
 }
 
@@ -1061,9 +1225,13 @@ mod tests {
         assert_eq!((st.player.x(), st.player.y()), (1, 0)); // spawned on ladder up
                                                             // walk to chest
         st.player.set_pos(3, 0);
+        st.combat_rng = CombatRng { state: [0; 6] };
         let gold = st.player.gold();
-        assert!(matches!(st.get_chest(), TurnResult::Bought { .. }));
-        assert_eq!(st.player.gold(), gold + 20);
+        assert_eq!(st.get(), TurnResult::Passed);
+        // Level 0 chest: the first roll (0x01) is below 0x40, so an item.
+        assert_eq!(st.dungeon.as_ref().unwrap().cell(0, 3, 0), 0);
+        assert_eq!(st.player.gold(), gold);
+        assert_eq!(st.printed[..3], [crate::items::Out::Msg(crate::items::msg::GET), crate::items::Out::Msg(crate::items::msg::CHEST), crate::items::Out::Msg(crate::items::msg::A)]);
         // wall blocks
         st.player.set_pos(3, 0);
         assert_eq!(st.try_move(1, 0), TurnResult::Blocked);
@@ -1203,5 +1371,32 @@ mod tests {
                 assert_eq!(st.player.food_hundredths(), food);
             }
         }
+    }
+
+    #[test]
+    fn item_commands_take_one_turn_and_write_back() {
+        let (mut p, mut map) = grass_world();
+        map.set_cell(5, 5, 22 * 4); // sword under the party
+        p.set_byte(0xA5, 1); // helm
+        p.set_byte(0xAD, 0x10); // coins
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.combat_rng = CombatRng { state: [0; 6] };
+        let food = st.player.food_hundredths();
+        assert_eq!(st.get(), TurnResult::Passed);
+        assert_eq!(st.map.cell(5, 5), 8);
+        assert_eq!(st.player.byte(0x41), 1); // first roll 1: weapon 1
+        assert_eq!(st.turns, 1);
+        assert_eq!(st.player.food_hundredths(), food);
+        assert_eq!(st.negate(), TurnResult::Passed);
+        assert_eq!((st.player.byte(0xAD), st.combat_status.freeze), (0x09, 0x14));
+        assert_eq!(st.view(), TurnResult::HelmView);
+        assert_eq!(st.player.byte(0xA5), 0);
+        assert_eq!(st.helm_view.as_ref().map(Vec::len), Some(4096));
+        assert_eq!(st.close_helm_view(), TurnResult::Passed);
+        assert!(st.helm_view.is_none());
+        assert_eq!(st.start_steal(), TurnResult::NeedDirection);
+        assert_eq!(st.direction(1, 0), TurnResult::Passed);
+        assert_eq!(st.turns, 4);
+        assert_eq!(st.player.byte(crate::save::off::MAP_ONES), 0);
     }
 }

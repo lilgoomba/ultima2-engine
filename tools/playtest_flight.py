@@ -97,14 +97,15 @@ def run(app, original, button):
     try:
         start()
         keys('u')
-        until(lambda:'Unlock direction?' in title())
+        until(lambda:'Unlock direction-' in title())
+        before=title()
         keys('Escape','q')
-        assert 'Unlock direction?' in title()
+        assert title()==before
         assert (save/'PLAYER').read_bytes()==p
         keys('Up')
         until(lambda:'No door there!' in title())
         keys('u','Right')
-        until(lambda:'Door unlocked.' in title())
+        until(lambda:'Unlock direction-East' in title())
         keys('Right','Right','b')
         until(lambda:'Boarded Plane' in title())
         keys('l')
