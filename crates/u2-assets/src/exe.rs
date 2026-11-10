@@ -143,6 +143,11 @@ impl Exe {
     }
 
     /// Raw bytes of the NUL-terminated string at a file offset.
+    /// The whole owned executable image, for tables read in place.
+    pub fn raw(&self) -> &[u8] {
+        &self.data
+    }
+
     pub fn bytes_at(&self, off: usize) -> Vec<u8> {
         self.data.get(off..).map(|d| d.iter().take_while(|&&b| b != 0).copied().collect()).unwrap_or_default()
     }

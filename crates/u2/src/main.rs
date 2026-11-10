@@ -14,7 +14,7 @@ use u2_assets::gamedir::{self, GameDir, VideoMode};
 use u2_assets::map::{AnyMap, MapId, MapKind};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
-use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_dungeon_level, render_world};
+use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
 use u2_assets::shops::{Outcome as ShopOutcome, ShopRules, ShopSession};
@@ -40,13 +40,14 @@ USAGE:
 The game files are located automatically (see PLAYING.md) unless --game-dir
 is given. With a saved character this build walks outdoor and town maps,
 enters villages/towns/castles, talks (T), shops, boards transports (B/X),
-fights on overhead maps (A then direction), and crawls dungeons/towers (K/D, G).
+fights on overhead maps (A then direction), and crawls dungeons/towers in the
+first-person view (arrows advance/turn/retreat, A attacks ahead, K/D ladders).
 Q writes PLAYER.U2 (outdoors only). Resume uses the saved world and craft.
-Overhead combat, shops and NPC/services are trace-verified; dungeons retain stand-ins.
+Overhead combat, shops, NPC/services and dungeon turns are trace-verified.
 T then direction transacts across a counter; digit selects stock, Y confirms.
 Pub/oracle/king services work. O + direction offers gold; hotel may ask attribute.
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
-Dungeon combat, cannons, spellcasting and Minax are missing;
+Cannons, spellcasting and Minax are missing;
 see SPEC. Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
 shows the title menu: P plays the saved game, C generates a character (D, the
@@ -472,7 +473,10 @@ fn pick_planet(g: &GameDir, wanted: Option<&str>, player: &PlayerRecord) -> Resu
 fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
     match dest.kind() {
         Some(MapKind::Dungeon) | Some(MapKind::Tower) => match g.load_play_map(dest) {
-            Ok(AnyMap::Dungeon(d)) => st.arrive_dungeon(dest, d),
+            Ok(AnyMap::Dungeon(d)) => match g.load_play_monsters(dest) {
+                Ok(mon) => st.arrive_dungeon(dest, d, mon),
+                Err(e) => st.message = format!("{dest}: {e}"),
+            },
             Ok(_) => st.message = format!("{dest} is not a dungeon map"),
             Err(e) => st.message = format!("{dest}: {e}"),
         },
@@ -731,6 +735,47 @@ fn render_space(space: &u2_assets::rocket::Space, w: usize, h: usize) -> Vec<u8>
 /// Display text for drained inline EXE messages; the death line follows the
 /// character name as in the original.
 /// The helm view (SPEC §24): 320×160 driver pixels, scaled to the frame.
+/// The dungeon window (SPEC §25): the driver's plots at (16,16) in colour
+/// 15 and the monster picture as 4x4 blocks, on the 320x200 screen.
+fn crawl_frame(view: Option<&u2_assets::crawl::TurnOut>, tables: Option<&u2_assets::crawl::Tables>, palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
+    const SW: usize = 320;
+    const SH: usize = 200;
+    let mut frame = vec![0u8; SW * SH];
+    let mut put = |x: usize, y: usize, c: u8| {
+        if x < SW && y < SH {
+            frame[y * SW + x] = c;
+        }
+    };
+    if let Some(view) = view {
+        for &(x, y) in &view.plots {
+            put(16 + x as usize, 16 + y as usize, 15);
+        }
+        if let Some(t) = tables {
+            for &(code, di, _) in &view.driver {
+                if code != u2_assets::crawl::drv::MONSTER {
+                    continue;
+                }
+                for &(x, y, c) in t.monster.get(di as usize).map(Vec::as_slice).unwrap_or(&[]) {
+                    let colour = t.monster_colours[c as usize & 7];
+                    for by in 0..4 {
+                        for bx in 0..4 {
+                            put(16 + 4 * x as usize + bx, 16 + 4 * y as usize + by, colour);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let v = frame[(y * SH / h) * SW + x * SW / w] as usize;
+            out[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&palette[v & 15]);
+        }
+    }
+    out
+}
+
 fn helm_view_frame(plots: &[(u8, u8, u8)], colours: Option<&[u8; 11]>, palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
     use u2_assets::items::{view_frame, VIEW_HEIGHT, VIEW_WIDTH};
     let frame = colours.map(|c| view_frame(c, plots)).unwrap_or_else(|| vec![0; VIEW_WIDTH * VIEW_HEIGHT]);
@@ -835,6 +880,12 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mon = g.load_play_monsters(map_id).map_err(|e| e.to_string())?;
     let mut st = PlayState::new(player, world, map_id);
     st.monsters = mon;
+    // First-person view: EXE perspective tables, MONSTERS and the owned
+    // driver's monster offsets and colours (SPEC §25).
+    st.crawl_tables = u2_assets::crawl::Tables::from_exe(exe.raw()).map(|t| match (g.read("MONSTERS"), g.read("ega.drv")) {
+        (Ok(m), Ok(d)) => t.with_monster(&m, &d),
+        _ => t,
+    });
     st.enable_time_doors(door_table).map_err(|e| e.to_string())?;
     st.combat_rules = Some(combat_rules);
     st.space_rules = Some(space_rules);
@@ -872,32 +923,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
             (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, fb_w as usize, fb_h as usize))
         } else if let Some(space) = st.space.as_ref() {
             (0, 0, render_space(space, fb_w as usize, fb_h as usize))
-        } else if let Some(d) = st.dungeon.as_ref() {
-            let full = render_dungeon_level(d, st.dungeon_level as usize, tw, th);
-            let side = 16isize;
-            let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (side - a.cols as isize).max(0));
-            let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (side - a.rows as isize).max(0));
-            let sw = 16 * tw;
-            let dw = a.cols * tw;
-            let dh = a.rows * th;
-            let mut out = vec![0u8; dw * dh * 3];
-            for y in 0..dh {
-                let sy = top * th as isize + y as isize;
-                if sy < 0 || sy as usize >= 16 * th {
-                    continue;
-                }
-                for x in 0..dw {
-                    let sx = left * tw as isize + x as isize;
-                    if sx < 0 || sx as usize >= sw {
-                        continue;
-                    }
-                    let si = (sy as usize) * sw * 3 + (sx as usize) * 3;
-                    let di = y * dw * 3 + x * 3;
-                    out[di..di + 3].copy_from_slice(&full[si..si + 3]);
-                }
-            }
-            overlay_tile(&mut out, 16, 16, &tiles, &palette, left, top, a.cols, a.rows, st.player.x() as isize, st.player.y() as isize, st.actor_tile() as usize);
-            (left, top, out)
+        } else if st.in_dungeon() {
+            (0, 0, crawl_frame(st.crawl_view.as_ref(), st.crawl_tables.as_ref(), &palette, fb_w as usize, fb_h as usize))
         } else {
             let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (st.map.width as isize - a.cols as isize).max(0));
             let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (st.map.height as isize - a.rows as isize).max(0));
@@ -927,23 +954,32 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
         } else {
             exe.era_label(st.map_id.tens())
         };
-        let status = format!(
-            "{title}  {}  Hits:{} Food:{} Gold:{}  {} ({},{})  {}  {}",
-            st.player.name(),
-            st.player.hits(),
-            st.player.food(),
-            st.player.gold(),
-            st.map_id,
-            st.player.x(),
-            st.player.y(),
-            era,
-            st.message
-        );
+        let place = match st.crawl.as_ref() {
+            Some(c) => {
+                let facing = match (c.dx, c.dy) {
+                    (0, 0xFF) => "N",
+                    (0, 1) => "S",
+                    (1, 0) => "E",
+                    _ => "W",
+                };
+                format!("{} L{} ({},{}) {facing} Torch:{}", st.map_id, c.level, c.x, c.y, c.light)
+            }
+            None => format!("{} ({},{})", st.map_id, st.player.x(), st.player.y()),
+        };
+        let status = format!("{title}  {}  Hits:{} Food:{} Gold:{}  {place}  {}  {}", st.player.name(), st.player.hits(), st.player.food(), st.player.gold(), era, st.message);
         // Packaged SDL/X11 builds were observed to keep a stale title when it
         // contains non-ASCII text, so the status line is kept ASCII.
         let status: String = status.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect();
         canvas.window_mut().set_title(&status).map_err(|e| e.to_string())?;
 
+        if st.in_dungeon() && st.alive() && st.combat_status.sleep != 0 {
+            // 0x29C0: asleep below ground, each loop prints the Z line and
+            // runs the dungeon phase without reading a key.
+            std::thread::sleep(Duration::from_millis(16));
+            let r = st.crawl_key(u2_assets::crawl::Key::Pass);
+            apply_result(g, &mut st, r);
+            continue;
+        }
         if !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {
             st.pending = None;
             st.movement_phase = false;

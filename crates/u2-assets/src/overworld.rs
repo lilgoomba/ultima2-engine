@@ -2,7 +2,7 @@
 //! shops, and dungeon/tower crawling. Written from docs/SPEC.md.
 
 use crate::battle::{self, AttackOutcome, CombatRng, CombatStatus, OverheadRules};
-use crate::map::{DungeonCell, DungeonMap, MapId, MapKind, Terrain, WorldMap, DUNGEON_SIDE, MAP_HEIGHT, MAP_WIDTH};
+use crate::map::{DungeonMap, MapId, MapKind, Terrain, WorldMap, MAP_HEIGHT, MAP_WIDTH};
 use crate::monsters::MapMonsters;
 use crate::rules::{enter_destination, wrap, TransportKind, WAIT_HUNDREDTHS};
 use crate::save::PlayerRecord;
@@ -103,8 +103,12 @@ pub struct PlayState {
     pub space_rules: Option<crate::rocket::SpaceRules>,
     /// Inline EXE message offsets for the host to display (SPEC §21).
     pub exe_messages: Vec<u16>,
-    pub dungeon: Option<DungeonMap>,
-    pub dungeon_level: u8,
+    /// Below ground (map types 4 and 5): the first-person crawl (SPEC §25).
+    pub crawl: Option<crate::crawl::Crawl>,
+    /// EXE perspective tables and the monster picture, set by the host.
+    pub crawl_tables: Option<crate::crawl::Tables>,
+    /// The last dungeon turn's picture and driver calls, for the host.
+    pub crawl_view: Option<crate::crawl::TurnOut>,
     pub message: String,
     pub turns: u32,
     pub pending: Option<PendingCmd>,
@@ -127,8 +131,6 @@ pub struct PlayState {
     pub printed: Vec<crate::items::Out>,
     /// The helm view's plots (x, y, cell) while it is on screen.
     pub helm_view: Option<Vec<(u8, u8, u8)>>,
-    /// DS:0x26 as left by I)gnite below ground (0x96); dungeon use pending.
-    pub dungeon_light: u8,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -148,8 +150,9 @@ impl PlayState {
             landing: None,
             space_rules: None,
             exe_messages: Vec::new(),
-            dungeon: None,
-            dungeon_level: 0,
+            crawl: None,
+            crawl_tables: None,
+            crawl_view: None,
             message: String::new(),
             turns: 0,
             pending: None,
@@ -164,7 +167,6 @@ impl PlayState {
             game_over: false,
             printed: Vec::new(),
             helm_view: None,
-            dungeon_light: 0,
         }
     }
 
@@ -238,7 +240,7 @@ impl PlayState {
     }
 
     pub fn in_dungeon(&self) -> bool {
-        self.dungeon.is_some()
+        self.crawl.is_some()
     }
 
     pub fn outdoors(&self) -> bool {
@@ -307,10 +309,13 @@ impl PlayState {
         self.message.clear();
         self.pending = None;
         self.movement_phase = false;
+        if self.in_dungeon() {
+            return self.crawl_key(crate::crawl::Key::Pass);
+        }
         if self.combat_status.sleep != 0 {
             return TurnResult::Passed;
         }
-        self.consume_food(if self.in_dungeon() { WAIT_HUNDREDTHS } else { 0 })
+        self.consume_food(0)
     }
 
     /// Space (and idle timeout in the original) subtracts ten hundredths.
@@ -321,18 +326,13 @@ impl PlayState {
         self.message.clear();
         self.pending = None;
         self.movement_phase = false;
+        if self.in_dungeon() {
+            return self.crawl_key(crate::crawl::Key::Pass);
+        }
         if self.combat_status.sleep != 0 {
             return TurnResult::Passed;
         }
         self.consume_food(WAIT_HUNDREDTHS)
-    }
-
-    fn movement_cost(&self) -> u32 {
-        if self.in_dungeon() {
-            WAIT_HUNDREDTHS
-        } else {
-            transport::movement_cost(self.transport)
-        }
     }
 
     pub fn try_move(&mut self, dx: i32, dy: i32) -> TurnResult {
@@ -340,12 +340,12 @@ impl PlayState {
             return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
         }
         self.pending = None;
+        if self.in_dungeon() {
+            return self.move_dungeon(dx, dy);
+        }
         if self.combat_status.sleep != 0 {
             self.message = "Asleep".into();
             return TurnResult::Passed;
-        }
-        if self.in_dungeon() {
-            return self.move_dungeon(dx, dy);
         }
         let width = if self.outdoors() { MAP_WIDTH } else { MAP_WIDTH };
         let (nx, ny, off_map) = if self.outdoors() {
@@ -462,7 +462,8 @@ impl PlayState {
     /// Load an overhead destination (town/castle/planet).
     pub fn arrive(&mut self, dest: MapId, map: WorldMap, monsters: MapMonsters, talk: Option<TalkFile>) {
         self.talk = talk;
-        self.dungeon = None;
+        self.crawl = None;
+        self.crawl_view = None;
         self.pending = None;
         if dest.kind() == Some(MapKind::Planet) {
             if let Some((id, stashed, stashed_mon)) = self.overworld_stash.take() {
@@ -494,20 +495,84 @@ impl PlayState {
         self.message = format!("{}", dest);
     }
 
-    /// Load a dungeon or tower; the party appears on the surface-most ladder.
-    pub fn arrive_dungeon(&mut self, dest: MapId, dungeon: DungeonMap) {
-        let entry = if dest.kind() == Some(MapKind::Dungeon) {
-            dungeon.find_cell(0, DungeonCell::LadderUp).or_else(|| dungeon.find_cell(0, DungeonCell::LadderBoth))
-        } else {
-            dungeon.find_cell(0, DungeonCell::LadderDown).or_else(|| dungeon.find_cell(0, DungeonCell::LadderBoth))
-        };
-        let (x, y) = entry.unwrap_or((1, 1));
-        self.dungeon = Some(dungeon);
-        self.dungeon_level = 0;
+    /// Enter a dungeon (map type 5) or tower (4): the level file and its
+    /// MON file fill DS 0x1800 and 0x137; level 0 at (5,5) facing east. The
+    /// PLAYER position keeps the surface square (DS:0x5A/0x5B).
+    pub fn arrive_dungeon(&mut self, dest: MapId, dungeon: DungeonMap, monsters: MapMonsters) {
+        let mut cells: Vec<u8> = dungeon.levels.iter().flatten().copied().collect();
+        cells.resize(4096, 0);
+        let mut mons = monsters.raw;
+        mons.resize(256, 0);
+        self.crawl = Some(crate::crawl::Crawl::enter(cells, mons, dest.ones()));
+        self.crawl_view = Some(crate::crawl::TurnOut::default());
         self.map_id = dest;
-        self.player.set_pos(x, y);
         self.pending = None;
         self.message = format!("{}", dest);
+    }
+
+    /// One dungeon/tower command through `f`, then the dungeon phase. The
+    /// crawl reads and writes the PLAYER bytes in place (food, hits, gold,
+    /// experience, tools); DS:0x26D is the shared sleep counter.
+    fn crawl_turn(
+        &mut self,
+        f: impl FnOnce(&mut crate::crawl::Crawl, &mut Vec<u8>, &mut CombatRng, &mut u8, &mut u8, &crate::crawl::Tables) -> (crate::crawl::End, crate::crawl::TurnOut),
+    ) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        let (Some(mut c), Some(tables)) = (self.crawl.take(), self.crawl_tables.take()) else {
+            self.message = "Dungeon tables are not loaded.".into();
+            return TurnResult::Blocked;
+        };
+        let mut player = self.player.to_bytes();
+        let len = player.len();
+        player.resize(256, 0);
+        player[crate::save::off::MAP_ONES] = self.map_type();
+        let mut sleep = self.combat_status.sleep;
+        let mut freeze = self.combat_status.freeze;
+        let (end, out) = f(&mut c, &mut player, &mut self.combat_rng, &mut sleep, &mut freeze, &tables);
+        self.crawl_tables = Some(tables);
+        let ones = self.player.byte(crate::save::off::MAP_ONES);
+        for (o, &b) in player.iter().enumerate().take(len) {
+            if o != crate::save::off::MAP_ONES {
+                self.player.set_byte(o, b);
+            }
+        }
+        self.player.set_byte(crate::save::off::MAP_ONES, ones);
+        self.combat_status.sleep = sleep;
+        self.combat_status.freeze = freeze;
+        self.printed.extend(out.out.iter().copied());
+        self.crawl_view = Some(out);
+        self.message.clear();
+        self.pending = None;
+        self.movement_phase = false;
+        self.turns = self.turns.saturating_add(1);
+        match end {
+            crate::crawl::End::Turn => {
+                self.crawl = Some(c);
+                TurnResult::Passed
+            }
+            crate::crawl::End::Death => {
+                self.crawl = Some(c);
+                self.die();
+                TurnResult::Dead
+            }
+            // 0x3A44: back to the surface square kept in DS:0x5A/0x5B.
+            crate::crawl::End::Surface => {
+                self.crawl_view = None;
+                TurnResult::NeedPlace { dest: self.map_id.planet() }
+            }
+        }
+    }
+
+    /// Arrow keys, space and the sleeping turn below ground (0x29C0).
+    pub fn crawl_key(&mut self, key: crate::crawl::Key) -> TurnResult {
+        self.crawl_turn(|c, p, r, sl, _, t| c.key(p, r, sl, key, t))
+    }
+
+    /// The dungeon level the party is on, if below ground.
+    pub fn crawl_level(&self) -> Option<u8> {
+        self.crawl.as_ref().map(|c| c.level)
     }
 
     /// U)nlock (0x44F1), overhead and below ground: the prompt, then a
@@ -620,7 +685,8 @@ impl PlayState {
         self.map_id = dest;
         self.player.set_map_id(dest).expect("planet map id");
         self.space = None;
-        self.dungeon = None;
+        self.crawl = None;
+        self.crawl_view = None;
         self.talk = None;
         self.pending = None;
         self.return_position = None;
@@ -735,6 +801,10 @@ impl PlayState {
             return TurnResult::Dead;
         }
         self.movement_phase = false;
+        if self.in_dungeon() {
+            // 0x2D8F then 0x3016: the target is the square ahead.
+            return self.crawl_turn(|c, p, r, sl, _, t| c.attack(p, r, sl, t));
+        }
         if self.combat_status.arms != 0 {
             self.message = "Arms paralyzed!".into();
             return TurnResult::Blocked;
@@ -750,13 +820,7 @@ impl PlayState {
 
     pub fn direction(&mut self, dx: i32, dy: i32) -> TurnResult {
         match self.pending.take() {
-            Some(PendingCmd::Attack) => {
-                if self.in_dungeon() {
-                    self.message = "No foe there.".into();
-                    return TurnResult::Blocked;
-                }
-                self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy)
-            }
+            Some(PendingCmd::Attack) => self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy),
             Some(PendingCmd::Unlock) => self.unlock_direction(dx, dy),
             Some(PendingCmd::Steal) => self.steal_direction(dx, dy),
             Some(PendingCmd::Transact) => self.transact_direction(dx, dy),
@@ -830,86 +894,35 @@ impl PlayState {
         TurnResult::NeedDirection
     }
 
+    /// Arrows below ground: up advances, down retreats, left/right turn.
     fn move_dungeon(&mut self, dx: i32, dy: i32) -> TurnResult {
-        let x = self.player.x() as i32 + dx;
-        let y = self.player.y() as i32 + dy;
-        if x < 0 || y < 0 || x >= DUNGEON_SIDE as i32 || y >= DUNGEON_SIDE as i32 {
-            self.message = "Invalid move!".into();
-            return TurnResult::Blocked;
-        }
-        let Some(d) = self.dungeon.as_ref() else {
-            return TurnResult::Blocked;
+        use crate::crawl::Key;
+        let key = match (dx, dy) {
+            (0, -1) => Key::Advance,
+            (0, 1) => Key::Retreat,
+            (-1, 0) => Key::Left,
+            (1, 0) => Key::Right,
+            _ => return TurnResult::Blocked,
         };
-        let cell = d.kind_at(self.dungeon_level as usize, x as usize, y as usize);
-        match cell {
-            DungeonCell::Wall => {
-                self.message = "Invalid move!".into();
-                TurnResult::Blocked
-            }
-            DungeonCell::SecretDoor
-            | DungeonCell::Door
-            | DungeonCell::Floor
-            | DungeonCell::Chest
-            | DungeonCell::LadderUp
-            | DungeonCell::LadderDown
-            | DungeonCell::LadderBoth
-            | DungeonCell::Other(_) => {
-                self.player.set_pos(x as u8, y as u8);
-                let r = self.consume_food(self.movement_cost());
-                if r == TurnResult::Starved {
-                    r
-                } else {
-                    self.message.clear();
-                    TurnResult::Moved
-                }
-            }
-        }
+        self.crawl_key(key)
     }
 
-    /// K)limb a ladder (up, toward the surface in a dungeon).
+    /// K)limb (0x39F1). Overhead the dispatch prints "-what?".
     pub fn climb(&mut self) -> TurnResult {
         self.use_ladder(true)
     }
 
-    /// D)escend a ladder.
+    /// D)escend (0x354D).
     pub fn descend(&mut self) -> TurnResult {
         self.use_ladder(false)
     }
 
     fn use_ladder(&mut self, up: bool) -> TurnResult {
-        let Some(d) = self.dungeon.as_ref() else {
+        if !self.in_dungeon() {
             self.message = if up { "Klimb what?" } else { "Descend what?" }.into();
             return TurnResult::Blocked;
-        };
-        let cell = d.kind_at(self.dungeon_level as usize, self.player.x() as usize, self.player.y() as usize);
-        let can_up = matches!(cell, DungeonCell::LadderUp | DungeonCell::LadderBoth);
-        let can_down = matches!(cell, DungeonCell::LadderDown | DungeonCell::LadderBoth);
-        if up && can_up {
-            if self.dungeon_level == 0 && self.map_id.kind() == Some(MapKind::Dungeon) {
-                let dest = self.map_id.planet();
-                self.message = format!("Leaving {dest}");
-                return TurnResult::NeedPlace { dest };
-            }
-            if self.dungeon_level > 0 {
-                self.dungeon_level -= 1;
-                self.message = format!("Level {}", self.dungeon_level);
-                return self.consume_food(self.movement_cost());
-            }
         }
-        if !up && can_down {
-            if self.dungeon_level == 0 && self.map_id.kind() == Some(MapKind::Tower) {
-                let dest = self.map_id.planet();
-                self.message = format!("Leaving {dest}");
-                return TurnResult::NeedPlace { dest };
-            }
-            if (self.dungeon_level as usize) + 1 < d.level_count() {
-                self.dungeon_level += 1;
-                self.message = format!("Level {}", self.dungeon_level);
-                return self.consume_food(self.movement_cost());
-            }
-        }
-        self.message = "what?".into();
-        TurnResult::Blocked
+        self.crawl_turn(|c, p, r, sl, _, t| c.ladder(p, r, sl, up, t))
     }
 
     /// The original's map-type byte (DS:0x4A, PLAYER 0x14) for the place
@@ -925,22 +938,12 @@ impl PlayState {
         player.resize(256, 0);
         player[crate::save::off::MAP_ONES] = self.map_type();
         let (x, y) = (self.player.x(), self.player.y());
-        let (cells, tile) = match &self.dungeon {
-            Some(d) => {
-                let mut cells: Vec<u8> = d.levels.iter().flatten().copied().collect();
-                cells.resize(4096, 0);
-                (cells, d.cell(self.dungeon_level as usize, x as usize, y as usize))
-            }
-            None => {
-                let mut cells = self.map.to_bytes();
-                cells.resize(4096, 0);
-                let tile = (self.map.cell(x as usize, y as usize) >> 1) & 0xFE;
-                (cells, tile)
-            }
-        };
+        let mut cells = self.map.to_bytes();
+        cells.resize(4096, 0);
+        let tile = (self.map.cell(x as usize, y as usize) >> 1) & 0xFE;
         let mut mons = self.monsters.raw.clone();
         mons.resize(256, 0);
-        crate::items::ItemState { player, cells, mons, rng: self.combat_rng.clone(), x, y, tile, level: self.dungeon_level, freeze: self.combat_status.freeze, light: 0, out: Vec::new() }
+        crate::items::ItemState { player, cells, mons, rng: self.combat_rng.clone(), x, y, tile, level: 0, freeze: self.combat_status.freeze, light: 0, out: Vec::new() }
     }
 
     /// Write an item command's results back and take the command turn.
@@ -952,23 +955,11 @@ impl PlayState {
             }
         }
         self.player.set_byte(crate::save::off::MAP_ONES, ones);
-        match self.dungeon.as_mut() {
-            Some(d) => {
-                for (lv, level) in d.levels.iter_mut().enumerate() {
-                    for (i, c) in level.iter_mut().enumerate() {
-                        *c = s.cells[lv * 256 + i];
-                    }
-                }
-                self.dungeon_light = s.light;
-            }
-            None => {
-                for y in 0..MAP_HEIGHT {
-                    for x in 0..MAP_WIDTH {
-                        let v = s.cells[y * 64 + x];
-                        if self.map.cell(x, y) != v {
-                            self.map.set_cell(x, y, v);
-                        }
-                    }
+        for y in 0..MAP_HEIGHT {
+            for x in 0..MAP_WIDTH {
+                let v = s.cells[y * 64 + x];
+                if self.map.cell(x, y) != v {
+                    self.map.set_cell(x, y, v);
                 }
             }
         }
@@ -990,6 +981,11 @@ impl PlayState {
     fn item_command(&mut self, f: impl FnOnce(&mut crate::items::ItemState) -> crate::items::End) -> TurnResult {
         if !self.alive() {
             return TurnResult::Dead;
+        }
+        if self.in_dungeon() {
+            // Below ground the letter runs through 0x0BFB, then 0x0C30/0x0C33
+            // and the dungeon phase (G and I are reference-verified).
+            return self.crawl_turn(|c, p, r, sl, fr, t| c.item(p, r, sl, fr, t, f));
         }
         let mut s = self.item_state();
         f(&mut s);
@@ -1210,34 +1206,30 @@ mod tests {
     }
 
     #[test]
-    fn dungeon_climb_and_chest() {
+    fn dungeon_crawl_turns_and_klimb_out() {
         use crate::map::{DungeonMap, MAP_CORE_SIZE as SZ};
         let mut data = vec![0u8; SZ];
-        data[1] = 0x10; // ladder up at (1,0) level 0
-        data[2] = 0x20; // ladder down at (2,0)
-        data[3] = 0x40; // chest at (3,0)
-        data[4] = 0x80; // wall at (4,0)
-        data[256 + 2] = 0x00; // floor at level 1 (2,0)
+        data[0x55] = 0x10; // ladder up at the entry square (5,5), level 0
+        data[0x56] = 0x80; // wall ahead at (6,5)
         let d = DungeonMap::parse_named(&data, MapId::parse("MAPX25")).unwrap();
         let (p, map) = grass_world();
         let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
-        st.arrive_dungeon(MapId { group: MapGroup::X, number: 25 }, d);
-        assert_eq!((st.player.x(), st.player.y()), (1, 0)); // spawned on ladder up
-                                                            // walk to chest
-        st.player.set_pos(3, 0);
+        st.return_position = Some((5, 5));
+        st.arrive_dungeon(MapId { group: MapGroup::X, number: 25 }, d, MapMonsters::empty());
+        st.crawl_tables = crate::crawl::Tables::from_exe(&vec![0; crate::crawl::TABLE_CS as usize + 0x200 + crate::crawl::TABLE_LEN]);
         st.combat_rng = CombatRng { state: [0; 6] };
-        let gold = st.player.gold();
-        assert_eq!(st.get(), TurnResult::Passed);
-        // Level 0 chest: the first roll (0x01) is below 0x40, so an item.
-        assert_eq!(st.dungeon.as_ref().unwrap().cell(0, 3, 0), 0);
-        assert_eq!(st.player.gold(), gold);
-        assert_eq!(st.printed[..3], [crate::items::Out::Msg(crate::items::msg::GET), crate::items::Out::Msg(crate::items::msg::CHEST), crate::items::Out::Msg(crate::items::msg::A)]);
-        // wall blocks
-        st.player.set_pos(3, 0);
-        assert_eq!(st.try_move(1, 0), TurnResult::Blocked);
-        // climb the surface ladder to leave
-        st.player.set_pos(1, 0);
+        assert!(st.in_dungeon());
+        let food = st.player.food_hundredths();
+        assert_eq!(st.try_move(0, -1), TurnResult::Passed);
+        let c = st.crawl.as_ref().unwrap();
+        assert_eq!((c.x, c.y, c.level), (5, 5, 0));
+        assert!(st.printed.contains(&crate::items::Out::Msg(crate::crawl::msg::BLOCKED)));
+        assert_eq!(st.player.food_hundredths(), food - 10);
+        assert_eq!(st.try_move(-1, 0), TurnResult::Passed);
+        let c = st.crawl.as_ref().unwrap();
+        assert_eq!((c.dx, c.dy), (0, 0xFF));
         assert_eq!(st.climb(), TurnResult::NeedPlace { dest: MapId { group: MapGroup::X, number: 20 } });
+        assert!(st.crawl.is_none());
     }
 
     #[test]
