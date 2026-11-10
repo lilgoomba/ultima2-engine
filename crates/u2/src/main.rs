@@ -73,7 +73,7 @@ KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
 R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignored).
     Space waits (0.10 food), P passes (no food overhead), E enter/leave,
     B board, X X-it, T then direction transact (stock digit, then Y), A attack,
-    K climb, D descend, G get, Q save (outdoors), Esc or Alt-X quits.
+    K climb, D descend, G get, C cast the ready spell, Q save (outdoors), Esc or Alt-X quits.
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
@@ -1186,6 +1186,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                         }
                         Keycode::V => {
                             let r = st.view();
+                            apply_result(g, &mut st, r);
+                        }
+                        Keycode::C => {
+                            let r = st.cast();
                             apply_result(g, &mut st, r);
                         }
                         Keycode::I => {

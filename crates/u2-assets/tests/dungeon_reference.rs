@@ -41,7 +41,9 @@ fn dungeon_turns_match_original_executions() {
         let original = cells.clone();
         let n = |i: usize| f[i].parse::<u8>().unwrap();
         let map_type = f[1].as_bytes()[5] - b'0';
-        let mut c = Crawl { cells, mons: hex(f[12]), x: n(4), y: n(5), dx: n(6), dy: n(7), level: n(3), light: n(8), map_type, view: [0; 3] };
+        let mut c = Crawl { cells, mons: hex(f[12]), x: n(4), y: n(5), dx: n(6), dy: n(7), level: n(3), light: n(8), map_type, view: [0; 3], scratch: [0; 2] };
+        let sc = hex(f[31]);
+        c.scratch = [sc[0], sc[1]];
         c.view = [c.cell(c.level, c.x, c.y), c.cell(c.level, c.x.wrapping_add(c.dx), c.y.wrapping_add(c.dy)), c.cell(c.level, c.x.wrapping_sub(c.dx), c.y.wrapping_sub(c.dy))];
         let mut player = hex(f[11]);
         // The harness writes the saved surface position (DS 0x5A/0x5B,
@@ -65,6 +67,7 @@ fn dungeon_turns_match_original_executions() {
                 ("68", _) => c.ladder(&mut player, &mut rng, &mut sleep, false, &tables),
                 ("65", _) => c.attack(&mut player, &mut rng, &mut sleep, &tables),
                 ("71", _) => c.item(&mut player, &mut rng, &mut sleep, &mut freeze, &tables, |s| s.get()),
+                ("67", _) => c.cast(&mut player, &mut rng, &mut sleep, &tables),
                 ("73", _) => c.item(&mut player, &mut rng, &mut sleep, &mut freeze, &tables, |s| s.ignite()),
                 other => panic!("{}: key {other:?}", f[0]),
             }
@@ -116,6 +119,7 @@ fn dungeon_turns_match_original_executions() {
         chk("plot count", out.plots.len().to_string(), f[28]);
         chk("draws", draws.join(","), f[29]);
         chk("driver", bps.join(","), f[30]);
+        chk("scratch", format!("{:02x}{:02x}", c.scratch[0], c.scratch[1]), f[32]);
         if !mism.is_empty() {
             failures.push(format!("{} ({} {}): {}", f[0], f[1], f[10], mism.join("; ")));
         }

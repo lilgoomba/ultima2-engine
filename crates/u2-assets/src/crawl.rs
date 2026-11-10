@@ -37,6 +37,10 @@ pub mod msg {
     pub const KLIMB_WHAT: u16 = 0x3A08;
     pub const TO_LEVEL: u16 = 0x3A2D;
     pub const ILLEGAL: u16 = 0x2478;
+    pub const CAST: u16 = 0x330E;
+    pub const NEED_WAND: u16 = 0x336A;
+    pub const NO_SPELL: u16 = 0x339F;
+    pub const FAILED: u16 = 0x33D3;
 }
 
 /// Offsets of the parallel 32-slot monster arrays in the MON buffer.
@@ -61,6 +65,10 @@ mod p {
     pub const WEAPON: usize = 0x2B;
     pub const ARMOUR: usize = 0x2C;
     pub const TOOLS: usize = 0x30;
+    pub const SPELL: usize = 0x2D;
+    pub const SPELLS: usize = 0x80;
+    pub const WAND: usize = 0xA1;
+    pub const STAFF: usize = 0xA2;
 }
 
 /// Driver function codes (BP for 0x7EE4) the dungeon turn issues, apart
@@ -122,6 +130,63 @@ pub struct Crawl {
     pub map_type: u8,
     /// DS:0x14/0x15/0x16: cell under, ahead and behind, as of the last view.
     pub view: [u8; 3],
+    /// DS:0x23/0x24: the last square the code looked up. The ladder spells
+    /// test this left-over square, so it is part of the state.
+    pub scratch: [u8; 2],
+}
+
+/// How the C)ast handler (0x330B) left: through 0x0C33 or to the surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastEnd {
+    Turn,
+    Surface,
+}
+
+/// The shared start of C)ast, overhead and below ground: the spell name,
+/// the wand/staff test, the count and its BCD decrement, and "-Failed!"
+/// above ground. Returns the spell when the dungeon part runs.
+pub fn cast_prefix(player: &mut [u8], map_type: u8, out: &mut Vec<Out>, names: &[u16; 256]) -> Option<u8> {
+    out.push(Out::Msg(msg::CAST));
+    let spell = player[p::SPELL];
+    out.push(Out::Msg(names[spell.wrapping_add(0x24) as usize]));
+    if player[p::WAND].wrapping_add(player[p::STAFF]) == 0 {
+        out.push(Out::Msg(msg::NEED_WAND));
+        return None;
+    }
+    if spell == 0 {
+        return None;
+    }
+    let i = p::SPELLS + spell as usize;
+    let count = player.get(i).copied().unwrap_or(0);
+    if count == 0 {
+        out.push(Out::Msg(msg::NO_SPELL));
+        return None;
+    }
+    player[i] = sbb_das(count, 1, false).0;
+    if map_type < 4 {
+        out.push(Out::Msg(msg::FAILED));
+        return None;
+    }
+    Some(spell)
+}
+
+/// File offsets of the strings 0x528C prints: the string after the n-th NUL
+/// from CS 0x4C60 (file 0x4E60).
+pub fn table_names(exe: &[u8]) -> [u16; 256] {
+    let mut names = [0u16; 256];
+    let base = 0x4E60usize;
+    let mut nul_ends = Vec::with_capacity(256);
+    let mut i = base;
+    while nul_ends.len() < 256 && i < exe.len() {
+        if exe[i] == 0 {
+            nul_ends.push(i + 1);
+        }
+        i += 1;
+    }
+    for n in 1..256 {
+        names[n] = nul_ends.get(n - 1).map(|&o| o.min(0xFFFF) as u16).unwrap_or(0);
+    }
+    names
 }
 
 /// Everything the turn emits, in order.
@@ -212,6 +277,11 @@ pub fn index(level: u8, x: u8, y: u8) -> usize {
     level as usize * 256 + low as usize
 }
 
+fn push_bcd(out: &mut Vec<Out>, v: u8) {
+    out.push(Out::Char(0x30 | (v >> 4)));
+    out.push(Out::Char(0x30 | (v & 15)));
+}
+
 fn sign(v: u8) -> u8 {
     match v {
         0 => 0,
@@ -224,7 +294,7 @@ impl Crawl {
     /// E)nter (0x3707/0x3695): level 0, facing east, at (5,5). DS:0x26 was
     /// cleared by the letter dispatch.
     pub fn enter(cells: Vec<u8>, mons: Vec<u8>, map_type: u8) -> Self {
-        let mut c = Crawl { cells, mons, x: 5, y: 5, dx: 1, dy: 0, level: 0, light: 0, map_type, view: [0; 3] };
+        let mut c = Crawl { cells, mons, x: 5, y: 5, dx: 1, dy: 0, level: 0, light: 0, map_type, view: [0; 3], scratch: [0; 2] };
         c.view_bytes();
         c
     }
@@ -356,6 +426,7 @@ impl Crawl {
         o.say(msg::ATTACK);
         let tx = self.x.wrapping_add(self.dx);
         let ty = self.y.wrapping_add(self.dy);
+        self.scratch = [tx, ty];
         let mut target = None;
         if self.cell(self.level, tx, ty) & 7 != 0 {
             let mut slot: u8 = 0x1F;
@@ -387,23 +458,157 @@ impl Crawl {
                 if damage <= hits {
                     self.set_m(mon::HITS, slot, hits - damage);
                 } else {
-                    self.set_m(mon::HITS, slot, 0);
-                    self.set_m(mon::TYPE, slot, 0);
-                    self.set_m(mon::LEVEL, slot, 0);
-                    let (mx, my) = (self.m(mon::X, slot), self.m(mon::Y, slot));
-                    let c = self.cell(self.level, mx, my);
-                    self.set_cell(self.level, mx, my, c & 0xF0);
-                    o.say(msg::KILLED);
-                    let gold = (rng.byte() & 0x17) | 1;
-                    o.bcd(gold);
-                    add2(player, p::GOLD, gold);
-                    o.say(msg::EXP);
-                    let exp = rng.byte() & 7;
-                    o.bcd(exp);
-                    add2(player, p::EXP, exp);
+                    self.kill(slot, player, rng, &mut o.out);
                 }
             }
             _ => o.say(msg::MISS),
+        }
+        let end = self.finish(player, rng, sleep, false, &mut o, t);
+        (end, o)
+    }
+
+    /// 0x30D1: the creature in `slot` dies; gold and experience.
+    fn kill(&mut self, slot: u8, player: &mut [u8], rng: &mut CombatRng, out: &mut Vec<Out>) {
+        self.set_m(mon::HITS, slot, 0);
+        self.set_m(mon::TYPE, slot, 0);
+        self.set_m(mon::LEVEL, slot, 0);
+        let (mx, my) = (self.m(mon::X, slot), self.m(mon::Y, slot));
+        self.scratch = [mx, my];
+        let c = self.cell(self.level, mx, my);
+        self.set_cell(self.level, mx, my, c & 0xF0);
+        out.push(Out::Msg(msg::KILLED));
+        let gold = (rng.byte() & 0x17) | 1;
+        push_bcd(out, gold);
+        add2(player, p::GOLD, gold);
+        out.push(Out::Msg(msg::EXP));
+        let exp = rng.byte() & 7;
+        push_bcd(out, exp);
+        add2(player, p::EXP, exp);
+    }
+
+    /// 0x350C: the creature directly ahead on this level (slots 31..1).
+    fn ahead(&self) -> Option<u8> {
+        let tx = self.x.wrapping_add(self.dx);
+        let ty = self.y.wrapping_add(self.dy);
+        (1..=31u8).rev().find(|&s| self.m(mon::TYPE, s) != 0 && self.m(mon::LEVEL, s) == self.level && self.m(mon::X, s) == tx && self.m(mon::Y, s) == ty)
+    }
+
+    /// The below-ground part of C)ast (0x33E2..0x3509) after [`cast_prefix`].
+    pub fn cast_spell(&mut self, spell: u8, player: &mut [u8], rng: &mut CombatRng, out: &mut Vec<Out>) -> CastEnd {
+        let failed = |out: &mut Vec<Out>| {
+            out.push(Out::Msg(msg::FAILED));
+            CastEnd::Turn
+        };
+        let tower = self.map_type == 4;
+        match spell {
+            // Light.
+            1 => {
+                self.light = 0x96;
+                CastEnd::Turn
+            }
+            // Ladder down (dungeon) / up (tower), and its mirror: the cell
+            // tested is the left-over DS:0x23/0x24 square on the next level.
+            2 | 3 if (spell == 2) != tower => {
+                if self.level >= 0x0F || self.cell(self.level + 1, self.scratch[0], self.scratch[1]) != 0 {
+                    return failed(out);
+                }
+                self.level += 1;
+                self.to_level(out);
+                CastEnd::Turn
+            }
+            2 | 3 => {
+                if self.level == 0 {
+                    return CastEnd::Surface;
+                }
+                if self.cell(self.level - 1, self.scratch[0], self.scratch[1]) != 0 {
+                    return failed(out);
+                }
+                self.level -= 1;
+                self.to_level(out);
+                CastEnd::Turn
+            }
+            // Passwall: the square ahead, both coordinates masked to 0..15.
+            4 => {
+                let x = self.x.wrapping_add(self.dx) & 0x0F;
+                if x == 0 {
+                    return failed(out);
+                }
+                self.scratch[0] = x;
+                let y = self.y.wrapping_add(self.dy) & 0x0F;
+                if y == 0 {
+                    return failed(out);
+                }
+                self.scratch[1] = y;
+                if self.cell(self.level, x, y) & 0x80 == 0 {
+                    return failed(out);
+                }
+                self.set_cell(self.level, x, y, 0);
+                CastEnd::Turn
+            }
+            // Surface.
+            5 => CastEnd::Surface,
+            // Prayer: half the time, a kill.
+            6 => {
+                if rng.byte() & 0x80 != 0 {
+                    return failed(out);
+                }
+                self.cast_kill(player, rng, out)
+            }
+            // Magic missile.
+            7 => {
+                let Some(slot) = self.ahead() else { return failed(out) };
+                let e = player[p::EXP];
+                let (twice, c1) = e.overflowing_add(e);
+                let wide = twice as u16 + 0x1E + c1 as u16;
+                let damage = wide as u8;
+                let borrow_in = wide <= 0xFF;
+                let hits = self.m(mon::HITS, slot);
+                let need = damage as u16 + borrow_in as u16;
+                self.set_m(mon::HITS, slot, (hits as u16).wrapping_sub(need) as u8);
+                if (hits as u16) < need {
+                    self.kill(slot, player, rng, out);
+                }
+                CastEnd::Turn
+            }
+            // Blink: a random odd square on this level, if empty.
+            8 => {
+                let x = (rng.byte() & 0x0F) | 1;
+                self.scratch[0] = x;
+                let y = (rng.byte() & 0x0F) | 1;
+                self.scratch[1] = y;
+                if self.cell(self.level, x, y) != 0 {
+                    return failed(out);
+                }
+                self.x = x;
+                self.y = y;
+                CastEnd::Turn
+            }
+            // Kill (9) and every other value.
+            _ => self.cast_kill(player, rng, out),
+        }
+    }
+
+    fn cast_kill(&mut self, player: &mut [u8], rng: &mut CombatRng, out: &mut Vec<Out>) -> CastEnd {
+        match self.ahead() {
+            Some(slot) => self.kill(slot, player, rng, out),
+            None => out.push(Out::Msg(msg::FAILED)),
+        }
+        CastEnd::Turn
+    }
+
+    fn to_level(&self, out: &mut Vec<Out>) {
+        out.push(Out::Msg(msg::TO_LEVEL));
+        push_bcd(out, adc_daa(self.level, 0, false).0);
+    }
+
+    /// C)ast below ground: the handler, then 0x0C33 and the dungeon phase.
+    pub fn cast(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, t: &Tables) -> (End, TurnOut) {
+        let mut o = TurnOut::default();
+        o.say(msg::CMD);
+        if let Some(spell) = cast_prefix(player, self.map_type, &mut o.out, &t.names) {
+            if self.cast_spell(spell, player, rng, &mut o.out) == CastEnd::Surface {
+                return (End::Surface, o);
+            }
         }
         let end = self.finish(player, rng, sleep, false, &mut o, t);
         (end, o)
@@ -486,8 +691,10 @@ impl Crawl {
             }
             let x = ((rng.byte() & 7) << 1) | 1;
             self.set_m(mon::X, slot, x);
+            self.scratch[0] = x;
             let y = ((rng.byte() & 7) << 1) | 1;
             self.set_m(mon::Y, slot, y);
+            self.scratch[1] = y;
             let level = slot >> 1;
             self.set_m(mon::LEVEL, slot, level);
             if self.cell(level, x, y) != 0 {
@@ -535,6 +742,7 @@ impl Crawl {
                 if d == 0 {
                     continue;
                 }
+                self.scratch = [nx, ny];
                 if (nx, ny) == (self.x, self.y) {
                     dest = Some(Err(()));
                     break;
@@ -648,6 +856,8 @@ impl Crawl {
     pub fn view_bytes(&mut self) {
         let l = self.level;
         self.view = [self.cell(l, self.x, self.y), self.cell(l, self.x.wrapping_add(self.dx), self.y.wrapping_add(self.dy)), self.cell(l, self.x.wrapping_sub(self.dx), self.y.wrapping_sub(self.dy))];
+        // 0x6220..0x6274 leave DS:0x23/0x24 on the square behind.
+        self.scratch = [self.x.wrapping_sub(self.dx), self.y.wrapping_sub(self.dy)];
     }
 
     /// 0x6278: eight rows of left/centre/right cells and the centre monsters.
@@ -691,6 +901,8 @@ pub struct Tables {
     pub monster: Vec<Vec<(u8, u8, u8)>>,
     /// Driver colour table for those indices.
     pub monster_colours: [u8; 8],
+    /// Strings printed by 0x528C (spell names for C)ast).
+    pub names: [u16; 256],
 }
 
 pub const TABLE_CS: u16 = 0x620D;
@@ -700,7 +912,7 @@ impl Tables {
     pub fn from_exe(exe: &[u8]) -> Option<Self> {
         let start = TABLE_CS as usize + 0x200;
         let raw = exe.get(start..start + TABLE_LEN)?.to_vec();
-        Some(Tables { raw, monster: vec![Vec::new(); 8], monster_colours: [15, 2, 4, 12, 9, 0, 0, 0] })
+        Some(Tables { raw, monster: vec![Vec::new(); 8], monster_colours: [15, 2, 4, 12, 9, 0, 0, 0], names: table_names(exe) })
     }
 
     /// Driver 0x24 (owned `ega.drv`): distance 1 starts at MONSTERS offset 0,
@@ -1006,6 +1218,26 @@ mod tests {
         assert_eq!((c.dx, c.dy), (1, 0));
         c.key(&mut player, &mut rng, &mut sleep, Key::Right, &t);
         assert_eq!((c.dx, c.dy), (0, 1));
+    }
+
+    #[test]
+    fn cast_light_needs_wand_and_uses_a_spell() {
+        let (mut c, mut player, mut rng, _) = quiet();
+        let names = [0u16; 256];
+        player[p::SPELL] = 1;
+        player[p::SPELLS + 1] = 0x10;
+        let mut out = Vec::new();
+        assert_eq!(cast_prefix(&mut player, 5, &mut out, &names), None);
+        assert!(out.contains(&Out::Msg(msg::NEED_WAND)));
+        player[p::WAND] = 1;
+        let spell = cast_prefix(&mut player, 5, &mut out, &names).unwrap();
+        assert_eq!(player[p::SPELLS + 1], 0x09);
+        assert_eq!(c.cast_spell(spell, &mut player, &mut rng, &mut out), CastEnd::Turn);
+        assert_eq!(c.light, 0x96);
+        // Above ground the spell is used up and fails.
+        assert_eq!(cast_prefix(&mut player, 0, &mut out, &names), None);
+        assert_eq!(player[p::SPELLS + 1], 0x08);
+        assert_eq!(out.last(), Some(&Out::Msg(msg::FAILED)));
     }
 
     #[test]

@@ -997,6 +997,26 @@ impl PlayState {
         self.item_command(|s| s.get())
     }
 
+    /// C)ast (0x330B): the ready spell, with a wand or staff. Overhead it
+    /// always fails after using the spell; below ground see SPEC §26.
+    pub fn cast(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        if self.in_dungeon() {
+            return self.crawl_turn(|c, p, r, sl, _, t| c.cast(p, r, sl, t));
+        }
+        let Some(names) = self.crawl_tables.as_ref().map(|t| t.names) else {
+            self.message = "Spell names are not loaded.".into();
+            return TurnResult::Blocked;
+        };
+        self.item_command(|s| {
+            let ones = s.player[crate::save::off::MAP_ONES];
+            crate::crawl::cast_prefix(&mut s.player, ones, &mut s.out, &names);
+            crate::items::End::Turn
+        })
+    }
+
     /// I)gnite a torch (0x3994).
     pub fn ignite(&mut self) -> TurnResult {
         self.item_command(|s| s.ignite())
