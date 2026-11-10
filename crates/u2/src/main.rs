@@ -540,9 +540,11 @@ fn save_game(g: &GameDir, st: &mut PlayState) {
     st.printed.push(Out::Msg(MSG_QUIT));
     if !st.outdoors() {
         st.printed.push(Out::Msg(MSG_ONLY_OUTDOORS));
+        st.printed.push(Out::Char(0x8D)); // 0xC33 ends the line
         return;
     }
     st.printed.push(Out::Msg(MSG_ONE_MOMENT));
+    st.printed.push(Out::Char(0x8D));
     let mut maps: Vec<_> = st.visited_worlds.iter().map(|(id, map, _)| (*id, map)).collect();
     let mut mons: Vec<_> = st.visited_worlds.iter().map(|(id, _, mon)| (*id, mon)).collect();
     maps.push((st.map_id, &st.map));
@@ -1493,7 +1495,7 @@ mod tests {
     /// Q's success path: "Quit or save game." then "One moment please!", no failure text.
     fn saved_ok(st: &PlayState) -> bool {
         use u2_assets::items::Out;
-        st.printed.ends_with(&[Out::Msg(MSG_QUIT), Out::Msg(MSG_ONE_MOMENT)]) && !st.message.starts_with("Save failed")
+        st.printed.ends_with(&[Out::Msg(MSG_QUIT), Out::Msg(MSG_ONE_MOMENT), Out::Char(0x8D)]) && !st.message.starts_with("Save failed")
     }
     use u2_assets::monsters::MapMonsters;
     #[test]
@@ -1550,7 +1552,7 @@ mod tests {
         let before = std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap();
         st.map_id = MapId::parse("MAPG72").unwrap();
         save_game(&g, &mut st);
-        assert_eq!(st.printed.last(), Some(&u2_assets::items::Out::Msg(MSG_ONLY_OUTDOORS)));
+        assert!(st.printed.ends_with(&[u2_assets::items::Out::Msg(MSG_ONLY_OUTDOORS), u2_assets::items::Out::Char(0x8D)]));
         assert_eq!(std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap(), before);
         std::fs::remove_dir_all(dir).unwrap();
     }
