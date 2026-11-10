@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete**, item-command milestone (2026-11-09).
+Status: **NO-GO / incomplete**, dungeon/tower crawl milestone (2026-11-09).
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -36,10 +36,10 @@ playable progression. Never publish a release or change visibility without appro
 | L plane launch / modal flight / landing | REFERENCE + TESTED per poll; STAGED GUI; pacing derived from original routines + U2.CFG (§22) | Measure against real DOS/DOSBox wall clock and keyboard repeat; review normal-desktop presentation; natural route |
 | Ship cannons | **MISSING** | Original targeting/range/damage/costs/integration |
 | Rocket L, space navigation, off-course/Sun/explosion, landing scan, planet/Earth arrivals, saves | REFERENCE + TESTED (1,094 original end-to-end trips); owned trip/resume tests; STAGED GUI | Natural route (legitimate fuel/armour/ankh, ring quest planets); abort Ztats screen, sound and starfield visuals not reproduced; desktop review |
-| Dungeons/towers | **STAND-IN** top-down diagnostic | Original first-person orientation, entrances/ladders, light, traps, chests/rewards, secrets, foes/turns |
+| Dungeons/towers: entry, Advance/Retreat/turns, traps/tools, A, K/D, sleep, spawn/pursuit/creature attacks, torch, food, first-person lines | REFERENCE + TESTED (4,000 original turns, §25); STAGED GUI | Monster picture output not fixture-compared; view scaled into the play window; other letters below ground; natural progression through required dungeons |
 | Casting/spells | **MISSING** | Original class/location/ownership/target/consumption/effects/invalid cases |
 | Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout unimplemented |
-| Item commands G, S, U (incl. below ground), V, I, N, H, J, Y | REFERENCE + TESTED (7,600 original handler executions, 1,024 driver plots); STAGED GUI | Below-ground use awaits the first-person dungeon study (level byte, view byte, torch light); out-of-buffer S reads; CGA view colours; original text panel |
+| Item commands G, S, U (incl. below ground), V, I, N, H, J, Y | REFERENCE + TESTED (7,600 original handler executions, 1,024 driver plots); STAGED GUI | G/I below ground are compared through the dungeon turn (§25); other letters below ground provisional; out-of-buffer S reads; CGA view colours; original text panel |
 | Z)tats, C)ast, F)ire | **MISSING** | Separate milestones |
 | Title menu P/C, no-character/replace prompts, player generation, start record, world reset | REFERENCE + TESTED (4,000 original sessions, screens before every read); STAGED GUI | Title intro pictures and D demonstration missing; text screen shown in window title (no original font); natural playthrough from a fresh character |
 | Death, Alt-R/Alt-M/Alt-X recovery | REFERENCE + TESTED (500 death executions; all engine death paths use 0x0E62 rules); STAGED GUI | Message-area scrolling/presentation; natural death during real play |
@@ -178,14 +178,15 @@ with `U2_GAME_DIR`.
 All local reference artifacts live outside the repo under
 `/workspace/u2-reference/` (never `/tmp`): harness and generators in
 `harness/`, fixtures in `fixtures/`, `env.sh` (every variable above),
-`regen.sh`, `run-suite.sh`, and `smokes/` (four outside-repo GUI smokes:
-combat, equipment, era/time door, retail shops; `smokes/run-all.sh` runs them
+`regen.sh`, `run-suite.sh`, and `smokes/` (five outside-repo GUI smokes:
+combat, equipment, era/time door, retail shops, dungeon; `smokes/run-all.sh` runs them
 with the repo `tools/playtest_*.py`). After the 2026-11-09 box restart erased
 `/tmp`, all fixtures were regenerated there from fresh original executions
 (76,854 rows: combat 4,000; equipment 3,000; flight 16,500; unlock 6,000;
 transport 13,312; shop 5,888 + dispatch 2,304; service 11,056; NPC 576;
 space 1,094; generation 4,000 sessions; death 500; items 7,600; view driver
-1,024), and the full suite passes against them.
+1,024), and the full suite passes against them. The dungeon fixture adds
+4,000 original turns (`gen_dungeon.py`, `U2_DUNGEON_REFERENCE`).
 Record exact comparison counts and CI/artifact URLs/hashes in milestone reports.
 CI must be observed green for the pushed commit; Linux/Windows green does not
 mean owned-data/reference tests ran there. Compare owned-file and draft hashes
@@ -194,10 +195,8 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-The first-person dungeon/tower crawler from the dungeon loop at 0x29C0:
-orientation, Advance/Retreat/turns, the view, ladders, traps and tools,
-chests (G), torches (I) and doors (U) below ground, dungeon monsters and
-combat. Then Z)tats, C)ast, F)ire and Minax. Regenerate the reference
-fixtures lost with `/tmp`. The title intro pictures, the D demonstration, a
-readable text screen and plane/space pacing measurement on DOSBox remain
-open. Keep every step evidence-backed.
+Z)tats, C)ast and F)ire (spells and ship cannons) from the command table, with
+original-execution fixtures, then Minax and the ending. Also open: a fixture
+for the dungeon monster picture (driver 0x24), the remaining letters below
+ground, the title intro pictures, the D demonstration, a readable text screen
+and plane/space pacing measurement on DOSBox. Keep every step evidence-backed.

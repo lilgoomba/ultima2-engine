@@ -563,7 +563,7 @@ introduced in the preceding milestone. Passing synthetic tests of a guessed
 rule does not verify it against the original. Current stand-ins include:
 
 * Overhead combat has been independently traced and replaced as described
-  in §15. Dungeon combat, ship cannons, spellcasting and Minax
+  in §15; dungeon combat in §25. Ship cannons, spellcasting and Minax
   progression are not implemented. The new overhead rules do not validate
   the old top-down dungeon stand-ins or complete the game.
 * Conversations and services: §18 replaces the former slot-modulo dialogue,
@@ -580,10 +580,10 @@ rule does not verify it against the original. Current stand-ins include:
   and unrestricted plane flight were removed. Ground B/X/gates/placement and
   movement are now verified (§19). Serialized type is correct; modal L flight,
   rocket fuel/launch and space travel remain unimplemented (§21).
-* Dungeon/tower display is a top-down diagnostic, not the original
-  first-person game. Spawn location, ladder direction in towers, chests
-  (fixed 20 gold), secrets, traps, spells, light and foes remain incomplete
-  or guessed. Do not claim authentic dungeon progression.
+* Dungeons and towers now use the first-person crawl compared with 4,000
+  original turns (§25). Natural dungeon progression, the monster picture's
+  exact output and below-ground letters other than G/I/K/D/A remain
+  provisional.
 * Character creation is not integrated. Time-door travel is implemented as
   described in §14; space travel is not. Minax and the winning
   sequence are not integrated or tested. Full start-to-finish playthrough
@@ -1614,3 +1614,76 @@ S ignoring letters then "No luck!", and the saved counts and cleared cells.
   prompt's idle "Pass" timeout; the original text panel (the engine prints the
   same strings in the window title).
 * Z)tats, C)ast and F)ire are separate milestones.
+
+---
+
+## 25. Dungeons and towers: the first-person crawl (owned Upgrade study, 2026-11-09)
+
+Implemented in `crates/u2-assets/src/crawl.rs`; compared with 4,000 original
+turns (`tests/dungeon_reference.rs`, opt-in `U2_DUNGEON_REFERENCE`). Offsets are
+file offsets (CS IP + 0x200); DS is at file 0x7610.
+
+**Entry.** E on a tower (tile 7, map ones digit 4) or dungeon entrance (tile 9,
+digit 5) loads the level file (16 levels × 256 bytes) at DS 0x1800 and its MON
+file at DS 0x137. The party starts on level 0 at (5,5) facing east
+(dx,dy = 1,0); DS:0/1 hold x,y and DS:2/3 dx,dy. PLAYER 0x24/0x25 keeps the
+surface square (DS:0x5A/0x5B), restored on leaving.
+
+**Cells.** Index = level·256 + low byte((y << 4) + x + bit 4 of y).
+High nibble: 0x10 ladder up, 0x20 ladder down, 0x40 chest, 0x80 wall,
+other high nibbles are drawn by the door routines; the low three bits hold a creature type. View bytes:
+DS:0x14 under the party, 0x15 ahead, 0x16 behind.
+
+**Loop 0x29C0.** If sleep (DS:0x26D) is set: "Cmd: ", twenty "Z", sleep −1, the
+phase. Otherwise "Cmd: " and a key:
+* Up: Advance. Blocked ("-Blocked!") if `ahead & 0x0F` or `ahead == 0x80`.
+  Otherwise x,y += dx,dy (mod 64). Then a trap if rnd < level: the view
+  clears, the torch goes out, "ARGH! A trap!"; without tools (PLAYER 0x30)
+  death, otherwise "Escaped! By use of tools!" and tools −1 (BCD).
+* Down: Retreat, blocked if `behind & 0x8F`.
+* Left: if dy ≠ 0 then dx = dy, dy = 0, else dy = −dx, dx = 0. Right mirrors.
+* Space: "PASS". Other letters use the command table (§24) without the
+  DS:0x26 clear.
+
+**A (0x3016).** "Attack--" and the square ahead. No creature: "Miss". The slot
+search runs from 31 down comparing x, y and level and stops early when the
+last compared byte is 0 (kept). Hit if (rnd >> 1) < agility: "Hit!", damage
+= ((weapon·8 + strength) & 0xFF) >> 2. Damage greater than the creature's hit
+points kills it: "Killed--Gold+" (rnd & 0x17 | 1) and "--Exp.+" (rnd & 7),
+both added in BCD.
+
+**K (0x39F1) / D (0x354D).** Need ladder bit 0x10 / 0x20 under the party,
+else "-what?". Dungeons: K = level −1, D = +1; towers the reverse. Below 0
+returns to the surface square (0x3A44); otherwise "To level n".
+
+**Phase (0x135F, after 0x0C30/0x0C33).** No status decrement and no door
+clock below ground. (1) Spawn 0x167F over empty slots 31..1: writes a random
+odd x,y and level = slot >> 1 even when it fails; the cell must be empty;
+type a = rnd & 7, fails if a = 7 or 2a > level; hits = ((2t + level)·8 &
+0xFF) | 0x10. (2) Each creature steps one square towards the party by the
+sign of the 8-bit difference (away when hits < 0x0F), X before Y; stepping
+onto the party attacks (0x1508): one time in four type 2 puts out
+the torch, a gremlin (5) eats food, strong magic (7) puts the party to sleep
+for rnd & 7 turns; otherwise armour may parry and damage = ((level·4) & 0x77)
++ (rnd & 0x77), subtracted in BCD (borrow is death). (3) Torch: dark, or −1
+with "Torch Burned out!". (4) The picture, food −0.10 (borrow is death).
+
+**Picture (0x6200).** Only with light. Eight rows of left/centre/right cells
+(masked to 64×64) select line routines from the perspective tables at file
+0x640D (0x90 bytes); lines are plotted by the driver at (16,16) in colour 15.
+The nearest creature in the centre column is drawn by driver function 0x24
+from MONSTERS (EGA driver offsets at 0xD6, colours at 0xF1).
+
+**Reference.** 4,000 original turns over every dungeon/tower file: PLAYER,
+all MON arrays, RNG, changed cells, position/facing, level, light, sleep,
+view bytes, printed text, every line endpoint, plot hash/count, monster
+draws and driver calls all match (3,601 turns, 397 deaths, 5 surface exits;
+43 hits, 18 kills).
+
+**Provisional.** The monster picture is read from the owned files but its
+driver output is not fixture-compared; the screen is scaled into the play
+window, not the original layout. Letters below ground other than G, I, K,
+D and A use the overhead item handlers plus the phase, without their own
+below-ground reference. An idle timeout ("Pass") is not reproduced. Whether
+E's own command turn draws the first picture is unverified (the engine shows
+the dark view).
