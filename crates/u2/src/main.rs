@@ -798,7 +798,7 @@ fn crawl_frame(view: Option<&u2_assets::crawl::TurnOut>, tables: Option<&u2_asse
     out
 }
 
-/// The Z)tats text screen (SPEC §28) scaled into the play framebuffer.
+/// The Z)tats text screen (SPEC §28) as RGB at w×h (320×200 is exact).
 fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
     let frame = u2_assets::text::render(ops, colours);
     let mut out = vec![0u8; w * h * 3];
@@ -935,6 +935,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let Ui { canvas, events, .. } = ui;
     let tc = canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
+    let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
     let mut shop: Option<ShopSession> = None;
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
@@ -956,9 +957,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut line_open = false;
     loop {
         drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
-        let (fb_left, fb_top, fb) = if let Some(ops) = ztats_screen.as_ref() {
-            (0, 0, text_frame(ops, &text_colours, &palette, fb_w as usize, fb_h as usize))
-        } else if let Some(plots) = st.helm_view.as_ref() {
+        let (fb_left, fb_top, fb) = if let Some(plots) = st.helm_view.as_ref() {
             (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, fb_w as usize, fb_h as usize))
         } else if let Some(space) = st.space.as_ref() {
             (0, 0, render_space(space, fb_w as usize, fb_h as usize))
@@ -986,9 +985,16 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
             (left, top, fb)
         };
         let _ = (fb_left, fb_top);
-        tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
         canvas.clear();
-        canvas.copy(&tex, None, None)?;
+        if let Some(ops) = ztats_screen.as_ref() {
+            // The 320x200 text screen gets its own texture so SDL upscales it
+            // without dropping glyph rows.
+            text_tex.update(None, &text_frame(ops, &text_colours, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            canvas.copy(&text_tex, None, None)?;
+        } else {
+            tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
+            canvas.copy(&tex, None, None)?;
+        }
         if let Some(path) = &a.screenshot {
             let (w, h) = canvas.output_size()?;
             let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap_or_else(|_| Vec::new());
