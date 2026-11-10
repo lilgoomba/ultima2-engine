@@ -90,8 +90,12 @@ fn packed(value: u8) -> u8 {
 }
 fn train(p: &mut PlayerRecord, attribute: u8, amount: u8) {
     let offset = off::STR + attribute as usize;
-    let value = (decimal(p.byte(offset)) as u16 + amount as u16 * 4).min(99) as u8;
-    p.set_byte(offset, packed(value));
+    // Four saturating packed-decimal additions of the offer digit (0x3F9A).
+    let mut v = p.byte(offset);
+    for _ in 0..4 {
+        v = crate::items::bcd_add_saturating(v, amount);
+    }
+    p.set_byte(offset, v);
 }
 impl ServiceSession {
     /// Err is a completed immediate interaction (including successful tribute),

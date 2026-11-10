@@ -180,6 +180,23 @@ fn daa(al: u8, cf: bool, af: bool) -> (u8, bool) {
     }
 }
 
+/// `clc; adc al, n; daa` with a binary n below 10 (a carry out is lost).
+pub fn bcd_add(v: u8, n: u8) -> u8 {
+    let (r, c, a) = adc(v, n, false);
+    daa(r, c, a).0
+}
+
+/// `add al, n; daa; jnc; mov al, 0x99` (file 0x4BEB): saturating BCD add.
+pub fn bcd_add_saturating(v: u8, n: u8) -> u8 {
+    let (r, c, a) = adc(v, n, false);
+    let (r, c) = daa(r, c, a);
+    if c {
+        0x99
+    } else {
+        r
+    }
+}
+
 /// `clc; adc al, 1; daa` (BCD increment; a carry out is lost).
 pub fn bcd_inc(v: u8) -> u8 {
     let (r, c, a) = adc(v, 1, false);
@@ -546,6 +563,17 @@ pub fn view_frame(colours: &[u8; 11], plots: &[(u8, u8, u8)]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_bytes_keep_the_original_daa_results() {
+        // Saved counts need not be valid BCD; the original adds raw bytes.
+        assert_eq!(bcd_add(0x09, 2), 0x11);
+        assert_eq!(bcd_add(0x99, 2), 0x01);
+        assert_eq!(bcd_add(0x1f, 5), 0x2a);
+        assert_eq!(bcd_add_saturating(0x97, 4), 0x99);
+        assert_eq!(bcd_add_saturating(0x45, 4), 0x49);
+        assert_eq!(bcd_add_saturating(0xa0, 1), 0x99);
+    }
 
     fn state(map_type: u8) -> ItemState {
         let mut player = vec![0; 256];

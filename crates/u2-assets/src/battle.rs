@@ -71,9 +71,10 @@ pub fn player_damage(player: &PlayerRecord) -> u8 {
 fn bcd(v: u8) -> u16 {
     (v >> 4) as u16 * 10 + (v & 15) as u16
 }
+/// `clc; adc al, amount; daa` on the raw count byte (modulo 100 for packed
+/// decimal; non-decimal bytes follow the CPU's adjust as the original does).
 fn add_count(p: &mut PlayerRecord, offset: usize, amount: u8) {
-    let n = (bcd(p.byte(offset)) + amount as u16) % 100;
-    p.set_byte(offset, ((n / 10) << 4) as u8 | (n % 10) as u8);
+    p.set_byte(offset, crate::items::bcd_add(p.byte(offset), amount));
 }
 fn item(p: &PlayerRecord, i: usize) -> bool {
     p.byte(off::ITEMS + i) != 0
@@ -256,7 +257,7 @@ pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip
             if s.cell == 0xFC && rng.byte() < 64 {
                 let n = (rng.byte() & 15) as usize;
                 if item(player, n) {
-                    add_count(player, off::ITEMS + n, 99);
+                    player.set_byte(off::ITEMS + n, crate::items::bcd_dec(player.byte(off::ITEMS + n)));
                     result.events.push("A thief stole an item".into());
                 }
             }

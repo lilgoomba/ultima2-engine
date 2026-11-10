@@ -211,14 +211,20 @@ impl ShopSession {
         }
         p.set_gold(p.gold() - q.cost);
         match q.kind {
-            ShopKind::Weapons => p.set_weapon(q.index as usize - 1, (p.weapon(q.index as usize - 1) + 1) % 100),
-            ShopKind::Armour => p.set_armor(q.index as usize - 1, (p.armor(q.index as usize - 1) + 1) % 100),
-            ShopKind::Cleric | ShopKind::Wizard => p.set_spell(q.index as usize - 1, (p.spell(q.index as usize - 1) + 5) % 100),
-            ShopKind::Food => p.set_food((p.food() + 100) % 10000),
+            // `clc; adc al, n; daa` on the raw count byte (file 0x1A1A,
+            // 0x1BA4, 0x1F1D.., 0x2044): modulo 100 for packed decimal.
+            ShopKind::Weapons => bump(p, off::WEAPONS + q.index as usize - 1, 1),
+            ShopKind::Armour => bump(p, off::ARMOR + q.index as usize - 1, 1),
+            ShopKind::Cleric | ShopKind::Wizard => bump(p, off::SPELLS + q.index as usize - 1, 5),
+            ShopKind::Food => bump(p, off::FOOD, 1),
             _ => {}
         }
         Some(Outcome::Bought(q))
     }
+}
+
+fn bump(p: &mut PlayerRecord, offset: usize, n: u8) {
+    p.set_byte(offset, crate::items::bcd_add(p.byte(offset), n));
 }
 
 #[cfg(test)]

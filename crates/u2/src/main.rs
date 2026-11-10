@@ -213,7 +213,7 @@ fn run(a: Args) -> Result<(), String> {
 
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
-    let title = "ultima2-engine (preview — gameplay not yet implemented)";
+    let title = "ultima2-engine (preview -- gameplay not yet implemented)";
     let window = video.window(title, fb_w * a.scale, fb_h * a.scale).position_centered().build().map_err(|e| e.to_string())?;
     let mut canvas = match window.into_canvas().accelerated().present_vsync().build() {
         Ok(c) => c,
@@ -939,6 +939,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
             era,
             st.message
         );
+        // Packaged SDL/X11 builds were observed to keep a stale title when it
+        // contains non-ASCII text, so the status line is kept ASCII.
+        let status: String = status.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect();
         canvas.window_mut().set_title(&status).map_err(|e| e.to_string())?;
 
         if !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {

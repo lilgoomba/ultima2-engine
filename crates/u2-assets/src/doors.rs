@@ -17,10 +17,13 @@ pub fn unlock(p: &mut PlayerRecord, map: &mut WorldMap, dx: i32, dy: i32) -> Unl
     if !(0..64).contains(&x) || map.cell(x as usize, y) != 160 {
         return Unlock::NoDoor;
     }
-    if p.keys() == 0 {
+    // Raw packed-decimal byte: zero test, then `sbb 1; das` (also on non-BCD
+    // bytes), as the shared handler in `items` does.
+    let keys = p.byte(crate::save::off::KEYS);
+    if keys == 0 {
         return Unlock::NoKeys;
     }
-    p.set_keys(p.keys() - 1);
+    p.set_byte(crate::save::off::KEYS, crate::items::bcd_dec(keys));
     let ground = map.cell(p.x() as usize, y) & 0xfc;
     map.set_cell(x as usize, y, ground);
     Unlock::Opened

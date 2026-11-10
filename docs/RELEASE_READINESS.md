@@ -111,6 +111,11 @@ playable progression. Never publish a release or change visibility without appro
   800 U incl. below ground, 80 V, 600 I/N/H/J, 120 Y) compare PLAYER, changed
   cells, monster arrays, generator, freeze/phase bytes, printed text, key
   reads and driver calls; owned `ega.drv` plot function for all cell values.
+- [x] Fixtures regenerated after the `/tmp` loss exposed raw-byte arithmetic gaps,
+  now fixed to match the original: key use, thief steals, kill rewards and
+  shop delivery add/subtract raw (possibly non-BCD) bytes with `daa`, and
+  hotel training is four saturating decimal additions. The SDL status title
+  is kept ASCII (non-ASCII titles were observed to stay stale under X11).
 - [x] Packaged SDL item smoke (`tools/playtest_items.py`): G sword/nothing/shield,
   N with/without coin, J, H, I, V helm view + key and without helm, Y echo,
   S ignoring letters then No luck, saved counts and cleared cells.
@@ -170,11 +175,17 @@ by `U2_COMBAT_REFERENCE`, `U2_EQUIPMENT_REFERENCE`, `U2_SHOP_REFERENCE`,
 `U2_SPACE_REFERENCE`, `U2_GENERATION_REFERENCE`, `U2_DEATH_REFERENCE`,
 `U2_ITEMS_REFERENCE`, `U2_VIEW_DRIVER_REFERENCE`,
 with `U2_GAME_DIR`.
-Local reference artifacts for this milestone live outside the repo in
-`/workspace/u2-reference/items-nov9/`. A box restart on 2026-11-09 erased
-`/tmp`, including every earlier fixture and the four non-repo smokes
-(`/tmp/u2-reference-*`); those reference tests are skipped until their
-fixtures are regenerated. Temporary paths are not archival evidence.
+All local reference artifacts live outside the repo under
+`/workspace/u2-reference/` (never `/tmp`): harness and generators in
+`harness/`, fixtures in `fixtures/`, `env.sh` (every variable above),
+`regen.sh`, `run-suite.sh`, and `smokes/` (four outside-repo GUI smokes:
+combat, equipment, era/time door, retail shops; `smokes/run-all.sh` runs them
+with the repo `tools/playtest_*.py`). After the 2026-11-09 box restart erased
+`/tmp`, all fixtures were regenerated there from fresh original executions
+(76,854 rows: combat 4,000; equipment 3,000; flight 16,500; unlock 6,000;
+transport 13,312; shop 5,888 + dispatch 2,304; service 11,056; NPC 576;
+space 1,094; generation 4,000 sessions; death 500; items 7,600; view driver
+1,024), and the full suite passes against them.
 Record exact comparison counts and CI/artifact URLs/hashes in milestone reports.
 CI must be observed green for the pushed commit; Linux/Windows green does not
 mean owned-data/reference tests ran there. Compare owned-file and draft hashes

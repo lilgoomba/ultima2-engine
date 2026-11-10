@@ -229,7 +229,7 @@ impl PlayState {
         self.pending = None;
         self.return_position = None;
         self.overworld_stash = None;
-        self.message = format!("Time door — {dest}");
+        self.message = format!("Time door -- {dest}");
     }
 
     /// Plane flight, space or the landing scan: no overhead phases or saves.
