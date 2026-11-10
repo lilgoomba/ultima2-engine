@@ -729,8 +729,10 @@ impl PlayState {
         let Some(scan) = self.landing.take() else { return TurnResult::Unsupported };
         match scan.land(&mut self.player, &self.map) {
             crate::rocket::ScanResult::Landed => {
+                // 0x3B94: a grass landing prints nothing and leaves through 0x0C33 (CR).
                 self.consume_food(0);
-                self.message = format!("Landed on {}; still aboard the rocket.", self.map_id);
+                self.message.clear();
+                self.printed.push(crate::items::Out::Char(0x0D));
                 TurnResult::Passed
             }
             _ => {

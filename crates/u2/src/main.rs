@@ -2632,6 +2632,9 @@ mod tests {
         }
         let r = st.landing_key();
         assert_eq!(r, TurnResult::Passed);
+        // 0x3B94: the original prints nothing for a grass landing; 0x0C33 ends the line.
+        assert!(st.message.is_empty());
+        assert_eq!(st.printed.last(), Some(&u2_assets::items::Out::Char(0x0D)));
         apply_result(g, st, r);
         assert!(st.landing.is_none() && st.alive());
     }
