@@ -519,19 +519,30 @@ fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
     }
 }
 
+/// Q (0x3FC7): "Quit or save game.", then "Only outdoors!" below ground or
+/// in a town, else "One moment please!" and the save (0x7D4E). Both paths
+/// end the turn (0xC30/0xC33). The 0x401A "Only on foot!" test is dead code
+/// (0x4017 jumps over it), so any craft can be saved.
+const MSG_QUIT: u16 = 0x3FCA;
+const MSG_ONLY_OUTDOORS: u16 = 0x3FE7;
+const MSG_ONE_MOMENT: u16 = 0x4036;
+
 fn save_game(g: &GameDir, st: &mut PlayState) {
+    use u2_assets::items::Out;
     if st.modal_active() {
         st.message = "Land before saving; flight/space state is transient, not a PLAYER byte.".into();
-        return;
-    }
-    if !st.outdoors() {
-        st.message = "Only outdoors!".into();
         return;
     }
     if !st.alive() {
         st.message = "Cannot save after death.".into();
         return;
     }
+    st.printed.push(Out::Msg(MSG_QUIT));
+    if !st.outdoors() {
+        st.printed.push(Out::Msg(MSG_ONLY_OUTDOORS));
+        return;
+    }
+    st.printed.push(Out::Msg(MSG_ONE_MOMENT));
     let mut maps: Vec<_> = st.visited_worlds.iter().map(|(id, map, _)| (*id, map)).collect();
     let mut mons: Vec<_> = st.visited_worlds.iter().map(|(id, _, mon)| (*id, mon)).collect();
     maps.push((st.map_id, &st.map));
@@ -542,9 +553,8 @@ fn save_game(g: &GameDir, st: &mut PlayState) {
         return;
     }
     player.set_transport(st.transport);
-    match g.write_player_u2(&player, &maps, &mons) {
-        Ok(dir) => st.message = format!("Saved to {}", dir.display()),
-        Err(e) => st.message = format!("Save failed: {e}"),
+    if let Err(e) = g.write_player_u2(&player, &maps, &mons) {
+        st.message = format!("Save failed: {e}");
     }
 }
 
@@ -1479,6 +1489,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Q's success path: "Quit or save game." then "One moment please!", no failure text.
+    fn saved_ok(st: &PlayState) -> bool {
+        use u2_assets::items::Out;
+        st.printed.ends_with(&[Out::Msg(MSG_QUIT), Out::Msg(MSG_ONE_MOMENT)]) && !st.message.starts_with("Save failed")
+    }
     use u2_assets::monsters::MapMonsters;
     #[test]
     fn startup_uses_saved_map_and_errors_instead_of_substituting_earth() {
@@ -1523,7 +1539,7 @@ mod tests {
         let mut st = PlayState::new(p, map, id);
         st.transport = TransportKind::Ship;
         save_game(&g, &mut st);
-        assert!(st.message.starts_with("Saved"));
+        assert!(saved_ok(&st), "{}", st.message);
         let loaded = g.load_player().unwrap();
         assert_eq!(loaded.map_id(), Some(id));
         assert_eq!(loaded.transport(), Some(TransportKind::Ship));
@@ -1534,7 +1550,7 @@ mod tests {
         let before = std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap();
         st.map_id = MapId::parse("MAPG72").unwrap();
         save_game(&g, &mut st);
-        assert_eq!(st.message, "Only outdoors!");
+        assert_eq!(st.printed.last(), Some(&u2_assets::items::Out::Msg(MSG_ONLY_OUTDOORS)));
         assert_eq!(std::fs::read(dir.join("PLAYER.U2/PLAYER")).unwrap(), before);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1616,7 +1632,7 @@ mod tests {
         assert_eq!(st.player.byte(off::DOOR_COUNTDOWN), 4);
         assert_eq!(st.visited_worlds[0].1.cell(x as usize, y as usize), underlying);
         save_game(&g, &mut st);
-        assert!(st.message.starts_with("Saved"), "{}", st.message);
+        assert!(saved_ok(&st), "{}", st.message);
         let p = g.load_player().unwrap();
         assert_eq!(pick_planet(&g, None, &p).unwrap(), dest);
         let AnyMap::World(map) = g.load_play_map(dest).unwrap() else { panic!("world") };
@@ -1656,7 +1672,7 @@ mod tests {
         assert_eq!(resumed.player.food_hundredths(), 123380);
         assert_eq!(resumed.player.byte(off::DOOR_COUNTDOWN), 7);
         save_game(&g, &mut resumed);
-        assert!(resumed.message.starts_with("Saved"));
+        assert!(saved_ok(&resumed), "{}", resumed.message);
         let AnyMap::World(saved) = g.load_play_map(dest).unwrap() else { panic!("world") };
         assert_eq!(saved.cell(4, 4), 16);
         assert_ne!(saved.cell(x as usize, y as usize), DOOR_CELL);
@@ -1786,7 +1802,7 @@ mod tests {
         assert!(st.player.gold() < 17);
         assert!(st.player.experience() < 4);
         save_game(&g, &mut st);
-        assert!(st.message.starts_with("Saved"), "{}", st.message);
+        assert!(saved_ok(&st), "{}", st.message);
         let saved = g.load_player().unwrap();
         assert_eq!(saved.gold(), st.player.gold());
         assert_eq!(saved.experience(), st.player.experience());
@@ -2071,7 +2087,7 @@ mod tests {
             assert!(complete_equipment(&mut st, &exe, kind, key));
         }
         save_game(&g, &mut st);
-        assert!(st.message.starts_with("Saved"));
+        assert!(saved_ok(&st), "{}", st.message);
         let saved = g.load_player().unwrap();
         assert_eq!(saved.gold(), 9999 - paid);
         assert_eq!(saved.food_hundredths(), 133456);
@@ -2207,7 +2223,7 @@ mod tests {
         apply_result(&g, &mut st, result);
         assert!(complete_equipment(&mut st, &exe, EquipmentKind::Weapon, b'9'));
         save_game(&g, &mut st);
-        assert!(st.message.starts_with("Saved"));
+        assert!(saved_ok(&st), "{}", st.message);
         let saved = g.load_player().unwrap();
         assert_eq!(saved.raw, st.player.raw);
         assert_eq!(saved.byte(off::RING_QUEST), 1);
@@ -2246,7 +2262,7 @@ mod tests {
             assert_eq!(st.board(), TurnResult::Boarded(kind));
             assert_eq!(st.map.cell(10, 10), ground);
             save_game(&g, &mut st);
-            assert!(st.message.starts_with("Saved"));
+            assert!(saved_ok(&st), "{}", st.message);
             let p = g.load_player().unwrap();
             assert_eq!(p.transport(), Some(kind));
             let AnyMap::World(map) = g.load_play_map(id).unwrap() else { panic!("world") };
@@ -2257,7 +2273,7 @@ mod tests {
             assert_eq!(resumed.map.cell(10, 10), raw);
             assert_eq!((resumed.player.x(), resumed.player.y()), (10, 10));
             save_game(&g, &mut resumed);
-            assert!(resumed.message.starts_with("Saved"));
+            assert!(saved_ok(&resumed), "{}", resumed.message);
             assert_eq!(g.load_player().unwrap().transport(), Some(TransportKind::Foot));
             assert_eq!(resumed.board(), TurnResult::Boarded(kind));
             assert_eq!(resumed.map.cell(10, 10), ground);
@@ -2698,7 +2714,7 @@ mod tests {
         // Earth (with the airport's departure state) is cached, not discarded.
         assert!(st.visited_worlds.iter().any(|(id, _, _)| *id == earth));
         save_game(&g, &mut st);
-        assert!(st.message.starts_with("Saved"), "{}", st.message);
+        assert!(saved_ok(&st), "{}", st.message);
         let resumed = g.load_player().unwrap();
         assert_eq!(resumed.map_id(), Some(mars_id));
         assert_eq!(resumed.transport(), Some(TransportKind::Rocket));
