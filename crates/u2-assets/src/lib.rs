@@ -59,4 +59,5 @@ pub mod items;
 pub mod cadence;
 pub mod crawl;
 pub mod doors;
+pub mod ending;
 pub mod rocket;

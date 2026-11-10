@@ -21,6 +21,7 @@ pub enum TurnKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingCmd {
     Attack,
+    Fire,
     Transact,
     Unlock,
     Offer,
@@ -87,6 +88,8 @@ pub enum TurnResult {
     HelmView,
     Starved,
     Dead,
+    /// Minax fell: [`PlayState::ending`] now runs (SPEC §27).
+    Won,
 }
 
 #[derive(Debug, Clone)]
@@ -109,6 +112,8 @@ pub struct PlayState {
     pub crawl_tables: Option<crate::crawl::Tables>,
     /// The last dungeon turn's picture and driver calls, for the host.
     pub crawl_view: Option<crate::crawl::TurnOut>,
+    /// Set once Minax is slain; the game is over and only the ending runs.
+    pub ending: Option<crate::ending::Ending>,
     pub message: String,
     pub turns: u32,
     pub pending: Option<PendingCmd>,
@@ -153,6 +158,7 @@ impl PlayState {
             crawl: None,
             crawl_tables: None,
             crawl_view: None,
+            ending: None,
             message: String::new(),
             turns: 0,
             pending: None,
@@ -820,6 +826,7 @@ impl PlayState {
 
     pub fn direction(&mut self, dx: i32, dy: i32) -> TurnResult {
         match self.pending.take() {
+            Some(PendingCmd::Fire) => self.fire_at(dx, dy),
             Some(PendingCmd::Attack) => self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy),
             Some(PendingCmd::Unlock) => self.unlock_direction(dx, dy),
             Some(PendingCmd::Steal) => self.steal_direction(dx, dy),
@@ -843,15 +850,42 @@ impl PlayState {
                 self.message = "Attack--Miss".into();
                 TurnResult::Combat { dealt: 0, killed: false }
             }
-            AttackOutcome::UnsupportedMinax => {
-                self.message = "Minax encounter is not implemented.".into();
-                TurnResult::Blocked
-            }
-            AttackOutcome::Hit { damage, killed, gold, experience } => {
-                self.message = if killed { format!("Killed--Gold+{gold} Exp.+{experience}") } else { format!("Hit! ({damage})") };
-                TurnResult::Combat { dealt: damage, killed }
+            o => self.struck("Attack--HIT!!!", o),
+        }
+    }
+
+    /// Shared report for A)ttack and F)ire hits, including Minax (SPEC §27).
+    fn struck(&mut self, head: &str, o: AttackOutcome) -> TurnResult {
+        self.message = format!("{head}{}", o.text().replace('\r', " "));
+        match o {
+            AttackOutcome::Miss => TurnResult::Combat { dealt: 0, killed: false },
+            AttackOutcome::Hit { damage, killed, .. } => TurnResult::Combat { dealt: damage, killed },
+            AttackOutcome::MinaxFled => TurnResult::Combat { dealt: 0, killed: false },
+            AttackOutcome::MinaxSlain => {
+                self.ending = Some(crate::ending::Ending::start());
+                TurnResult::Won
             }
         }
+    }
+
+    /// F)ire (0x37C1): only a ship fires; anything else prints " what?".
+    pub fn fire(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        self.movement_phase = false;
+        if self.in_dungeon() || self.transport != TransportKind::Ship {
+            self.message = "Fire what?".into();
+            return TurnResult::Blocked;
+        }
+        self.pending = Some(PendingCmd::Fire);
+        self.message = "Fire Direct-".into();
+        TurnResult::NeedDirection
+    }
+    fn fire_at(&mut self, dx: i32, dy: i32) -> TurnResult {
+        let (x, y) = (self.player.x() as i32 + dx, self.player.y() as i32 + dy);
+        let o = battle::fire(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng);
+        self.struck("Fire", o)
     }
 
     /// Original T asks for a direction; no automatic adjacent target search.

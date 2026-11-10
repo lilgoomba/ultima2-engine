@@ -218,7 +218,7 @@ impl TurnOut {
 }
 
 /// x86 SBB then DAS with a borrow in; returns the result and the borrow out.
-fn sbb_das(a: u8, b: u8, cin: bool) -> (u8, bool) {
+pub(crate) fn sbb_das(a: u8, b: u8, cin: bool) -> (u8, bool) {
     let wide = a as i16 - b as i16 - cin as i16;
     let r = wide as u8;
     let cf = wide < 0;

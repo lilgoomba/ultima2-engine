@@ -54,8 +54,28 @@ impl CombatStatus {
 #[derive(Debug, PartialEq, Eq)]
 pub enum AttackOutcome {
     Miss,
-    UnsupportedMinax,
-    Hit { damage: u8, killed: bool, gold: u16, experience: u16 },
+    Hit {
+        damage: u8,
+        killed: bool,
+        gold: u16,
+        experience: u16,
+    },
+    /// A blow Minax survived: she moves to the transposed square (SPEC §27).
+    MinaxFled,
+    /// Minax's hits were exceeded: the caller runs the ending (SPEC §27).
+    MinaxSlain,
+}
+impl AttackOutcome {
+    /// The original's text after the target line: "--Miss" (0x3009), the
+    /// kill line, or "She's gone!!!" (CR is 0x8D).
+    pub fn text(&self) -> String {
+        match self {
+            AttackOutcome::Miss => "--Miss".into(),
+            AttackOutcome::Hit { killed: true, gold, experience, .. } => format!("\rKilled--Gold+{gold:02}--Exp.+{experience:02}"),
+            AttackOutcome::Hit { .. } | AttackOutcome::MinaxSlain => String::new(),
+            AttackOutcome::MinaxFled => "\rShe's gone!!!".into(),
+        }
+    }
 }
 #[derive(Debug, Default)]
 pub struct MonsterTurn {
@@ -89,20 +109,11 @@ pub struct Battlefield<'a> {
 
 pub fn attack(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng) -> AttackOutcome {
     let id = field.id;
-    let player = &mut *field.player;
-    let map = &mut *field.map;
-    let monsters = &mut *field.monsters;
-    let Some(i) = (1..32).rev().find(|&i| {
-        let s = monsters.slot(i);
-        s.cell != 0 && s.x as i32 == x && s.y as i32 == y
-    }) else {
+    let Some(i) = target(field.monsters, x, y) else {
         return AttackOutcome::Miss;
     };
-    let mut s = monsters.slot(i);
-    if s.cell == 0x40 {
-        return AttackOutcome::UnsupportedMinax;
-    }
-    if rng.byte() / 2 >= player.byte(off::AGI) {
+    let monsters = &mut *field.monsters;
+    if rng.byte() / 2 >= field.player.byte(off::AGI) {
         return AttackOutcome::Miss;
     }
     if id.ones() != 0 {
@@ -111,13 +122,53 @@ pub fn attack(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng) 
         }
         monsters.set_behavior(i, 1);
     }
-    let damage = player_damage(player);
+    let damage = player_damage(field.player);
+    strike(field, i, damage, rng)
+}
+
+/// F)ire (0x37C1): ship cannons. Same adjacent-target search as A)ttack but no
+/// paralysis check, no hit roll and no guard anger; damage is `rnd | 0x20`.
+/// The caller checks the craft (only tile 0x24 fires; others print " what?").
+pub fn fire(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng) -> AttackOutcome {
+    let Some(i) = target(field.monsters, x, y) else {
+        return AttackOutcome::Miss;
+    };
+    let damage = rng.byte() | 0x20;
+    strike(field, i, damage, rng)
+}
+
+fn target(monsters: &MapMonsters, x: i32, y: i32) -> Option<usize> {
+    (1..32).rev().find(|&i| {
+        let s = monsters.slot(i);
+        s.cell != 0 && s.x as i32 == x && s.y as i32 == y
+    })
+}
+
+/// The shared damage path (0x2E19).
+fn strike(field: &mut Battlefield<'_>, i: usize, damage: u8, rng: &mut CombatRng) -> AttackOutcome {
+    let player = &mut *field.player;
+    let map = &mut *field.map;
+    let monsters = &mut *field.monsters;
+    let mut s = monsters.slot(i);
     if damage <= s.hits {
         s.hits -= damage;
+        if s.cell != 0x40 {
+            monsters.set_slot(i, s);
+            return AttackOutcome::Hit { damage, killed: false, gold: 0, experience: 0 };
+        }
+        // 0x2E38: restore the square, then move to (y, x); the remembered
+        // terrain byte is kept and the new square's own terrain is overwritten.
+        map.set_cell(s.x as usize, s.y as usize, s.terrain);
+        (s.x, s.y) = (s.y, s.x);
+        map.set_cell(s.x as usize, s.y as usize, s.cell);
         monsters.set_slot(i, s);
-        return AttackOutcome::Hit { damage, killed: false, gold: 0, experience: 0 };
+        monsters.set_behavior(i, 0x84);
+        return AttackOutcome::MinaxFled;
     }
     map.set_cell(s.x as usize, s.y as usize, s.terrain);
+    if s.cell == 0x40 {
+        return AttackOutcome::MinaxSlain;
+    }
     match s.cell {
         0x60 => add_count(player, off::KEYS, 2),
         0xFC => {
@@ -217,74 +268,90 @@ pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip
     let mut aggregate = 0u8;
     let forest = map.cell(player.x() as usize, player.y() as usize) / 4 == 3;
     for i in (if town { 0 } else { 1 }..32).rev() {
-        let s = monsters.slot(i);
-        if s.cell == 0 || s.cell == 0x40 {
-            continue;
-        } // Minax encounter remains explicitly excluded.
-        if !town && transport == TransportKind::Horse && skip_horse && !matches!(s.cell, 0x48 | 0x3C | 0x2C) {
-            continue;
-        }
-        let mode = if town { monsters.behavior(i) } else { 1 };
-        if mode == 0 || mode >= 128 {
-            continue;
-        }
-        if mode >= 3 {
-            let (mut dx, mut dy) = monsters.wander(i);
-            if rng.byte() < 64 {
-                dx = (rng.byte() as i8).signum();
-                dy = (rng.byte() as i8).signum();
-                monsters.set_wander(i, dx, dy);
+        'act: {
+            let s = monsters.slot(i);
+            if s.cell == 0 {
+                break 'act;
+            }
+            if !town && transport == TransportKind::Horse && skip_horse && !matches!(s.cell, 0x48 | 0x3C | 0x2C) {
+                break 'act;
+            }
+            let mode = if town { monsters.behavior(i) } else { 1 };
+            if mode == 0 || mode >= 128 {
+                break 'act;
+            }
+            if mode >= 3 {
+                let (mut dx, mut dy) = monsters.wander(i);
+                if rng.byte() < 64 {
+                    dx = (rng.byte() as i8).signum();
+                    dy = (rng.byte() as i8).signum();
+                    monsters.set_wander(i, dx, dy);
+                }
+                let x = shifted(s.x, dx);
+                let y = shifted(s.y, dy);
+                if (4..60).contains(&x) && (4..60).contains(&y) && x != player.x() && y != player.y() && matches!(map.cell(x as usize, y as usize), 8 | 0x70) {
+                    relocate(monsters, map, i, x, y);
+                }
+                break 'act;
+            }
+            if mode == 1 && near(player.x(), s.x) && near(player.y(), s.y) && rng.byte() < 32 {
+                special(s.cell, player, status, rng, &mut aggregate, &mut result.events);
+            }
+            let mut dx = step(player.x(), s.x);
+            let mut dy = step(player.y(), s.y);
+            if mode == 1 && s.hits < 15 {
+                dx = -dx;
+                dy = -dy;
             }
             let x = shifted(s.x, dx);
             let y = shifted(s.y, dy);
-            if (4..60).contains(&x) && (4..60).contains(&y) && x != player.x() && y != player.y() && matches!(map.cell(x as usize, y as usize), 8 | 0x70) {
-                relocate(monsters, map, i, x, y);
+            if mode == 1 && (x, y) == (player.x(), player.y()) {
+                if s.cell == 0xFC && rng.byte() < 64 {
+                    let n = (rng.byte() & 15) as usize;
+                    if item(player, n) {
+                        player.set_byte(off::ITEMS + n, crate::items::bcd_dec(player.byte(off::ITEMS + n)));
+                        result.events.push("A thief stole an item".into());
+                    }
+                }
+                let roll = rng.byte();
+                if roll < 128 && (roll & 7) >= player.ready_armor() {
+                    aggregate = aggregate.wrapping_add((s.hits >> 2) + 1);
+                    if forest {
+                        aggregate = aggregate.wrapping_mul(2);
+                    }
+                }
+                break 'act;
             }
-            continue;
-        }
-        if mode == 1 && near(player.x(), s.x) && near(player.y(), s.y) && rng.byte() < 32 {
-            special(s.cell, player, status, rng, &mut aggregate, &mut result.events);
-        }
-        let mut dx = step(player.x(), s.x);
-        let mut dy = step(player.y(), s.y);
-        if mode == 1 && s.hits < 15 {
-            dx = -dx;
-            dy = -dy;
-        }
-        let x = shifted(s.x, dx);
-        let y = shifted(s.y, dy);
-        if mode == 1 && (x, y) == (player.x(), player.y()) {
-            if s.cell == 0xFC && rng.byte() < 64 {
-                let n = (rng.byte() & 15) as usize;
-                if item(player, n) {
-                    player.set_byte(off::ITEMS + n, crate::items::bcd_dec(player.byte(off::ITEMS + n)));
-                    result.events.push("A thief stole an item".into());
+            if s.hits < 16 {
+                let mut healed = s;
+                healed.hits += 1;
+                monsters.set_slot(i, healed);
+            }
+            for (x, y) in [(x, y), (s.x, y), (x, s.y)] {
+                // The original skips the Y-only attempt if its delta is zero.
+                if x == s.x && y == s.y {
+                    break 'act;
+                }
+                if passable(map.cell(x as usize, y as usize), s.cell, x, y, town, status.freeze != 0) {
+                    if (x, y) != (player.x(), player.y()) {
+                        relocate(monsters, map, i, x, y);
+                    }
+                    break;
                 }
             }
-            let roll = rng.byte();
-            if roll < 128 && (roll & 7) >= player.ready_armor() {
-                aggregate = aggregate.wrapping_add((s.hits >> 2) + 1);
-                if forest {
-                    aggregate = aggregate.wrapping_mul(2);
-                }
-            }
-            continue;
         }
-        if s.hits < 16 {
-            let mut healed = s;
-            healed.hits += 1;
-            monsters.set_slot(i, healed);
-        }
-        for (x, y) in [(x, y), (s.x, y), (x, s.y)] {
-            // The original skips the Y-only attempt if its delta is zero.
-            if x == s.x && y == s.y {
-                continue;
-            }
-            if passable(map.cell(x as usize, y as usize), s.cell, x, y, town, status.freeze != 0) {
-                if (x, y) != (player.x(), player.y()) {
-                    relocate(monsters, map, i, x, y);
-                }
-                break;
+        // Town loop 0x1240: after every slot's action, Minax strikes from
+        // within 3 squares (0x118E), 100 hits per cry.
+        let s = monsters.slot(i);
+        let close = |a: u8, b: u8| (a.wrapping_sub(b) as i8).unsigned_abs() < 4;
+        if town && s.cell == 0x40 && close(s.x, player.x()) && close(s.y, player.y()) {
+            result.events.push("Minax cries: Die fool!".into());
+            let (hi, borrow) = crate::crawl::sbb_das(player.byte(off::HITS), 1, false);
+            player.set_byte(off::HITS, hi);
+            if borrow {
+                die(player);
+                result.died = true;
+                return result;
             }
         }
     }
@@ -297,16 +364,20 @@ pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip
         // The town penalty is applied after base subtraction, in the high BCD byte.
         result.damage = base + if town { id.ones() as u16 * 100 } else { 0 };
         if player.hits() < result.damage {
-            player.set_hits(0);
-            player.set_food_hundredths(0);
-            player.set_gold(0);
-            player.set_experience(0);
+            die(player);
             result.died = true;
         } else {
             player.set_hits(player.hits() - result.damage);
         }
     }
     result
+}
+/// Death at 0xE62 clears hits, food, gold and experience.
+fn die(player: &mut PlayerRecord) {
+    player.set_hits(0);
+    player.set_food_hundredths(0);
+    player.set_gold(0);
+    player.set_experience(0);
 }
 fn spawn(player: &mut PlayerRecord, map: &mut WorldMap, monsters: &mut MapMonsters, rules: &OverheadRules, rng: &mut CombatRng) {
     let Some(i) = (1..32).rev().find(|&i| monsters.slot(i).cell == 0) else {
