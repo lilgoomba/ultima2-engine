@@ -29,8 +29,8 @@ the map cell suppress opening for that phase; the party alone does not.
 P lets you wait without food. Q preserves visited
 worlds, their monsters, craft and the remaining door clock across resume.
 Rocket launch and space travel work, and character generation and the
-original death behaviour now follow the original (see "Starting"). The Minax
-endgame is not integrated. No complete playthrough has been tested.
+original death behaviour now follow the original (see "Starting"). Slaying
+Minax runs the original ending. No complete playthrough has been tested.
 
 **Save compatibility warning:** engine builds through `f53da2f` wrote
 incompatible binary resource values and did not identify the saved map
@@ -145,7 +145,10 @@ From a source checkout you can also run a demo that needs no game files
 | A then a direction | Attack |
 | R then 0–9 | Ready weapon (0 = hands) |
 | W then 0–9 | Wear armour (0 or 7–9 = skin); W no longer moves west |
-| M then 0–9 | Ready a spell, without casting it |
+| M then 0–9 | Ready a spell |
+| C | Cast the ready spell (needs a wand or staff; only works below ground) |
+| F then a direction | Fire a ship's cannons at an adjacent creature (only aboard a ship) |
+| Z | Z)tats: the character screen; any key returns (a turn passes) |
 | K / D | Climb / descend a dungeon or tower ladder |
 | G | Get the sword or shield you stand on (a random weapon or armour, or Empty!); below ground, open a chest |
 | S then a direction | Steal across a shop counter; letters are ignored at the prompt |
@@ -304,11 +307,10 @@ intermediate prompts run none. Walk outside and Q to persist the results.
 
 ## 5. What is not here yet
 
-The Minax endgame, the title intro pictures and the D demonstration are missing. Dungeon
-combat, ship cannons, spellcasting and the Z)tats screen are not implemented.
-Space sound/graphics and the Ztats screen after an explosion are not reproduced; dungeon/tower
-rendering is a top-down diagnostic rather than the original first-person
-crawler. Sleep phases
+The title intro pictures and the D demonstration are missing. Space
+sound/graphics and the Ztats screen after an explosion are not reproduced.
+The ending's text appears in the window title, and the Z)tats screen uses a
+public-domain 8x8 font in place of the PC's ROM font. Sleep phases
 advance automatically without original presentation timing. See SPEC §§13–15
 for the specific stand-ins and verified overhead combat scope. Time-door travel
 and overhead combat are checked against the owned Upgrade executable, but the

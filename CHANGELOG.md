@@ -2,6 +2,24 @@
 
 No tagged releases yet; entries are by milestone.
 
+## C)ast, F)ire, Z)tats, Minax and the ending (2026-11-09)
+
+### Added, verified against original executions of the owned Upgrade
+- C)ast: wand/staff and count checks, overhead failure, and every spell
+  below ground (light, ladders via the stale scratch square, passwall,
+  surface, prayer, magic missile, blink, kill); 4,000 handler runs.
+- F)ire: ship-only cannons, adjacent target, rnd | 0x20 damage, shared kill
+  path; A)ttack and F)ire on Minax (transposed teleport, "She's gone!!!");
+  Minax's "Die fool!" in the castle phase; 4,000 runs.
+- The ending: 64 destruction frames, MAPX30, the closing text and the
+  endless rocket flyover; 200 runs to the first flyover frame.
+- Z)tats: the full character screen through a model of the text system
+  (margins, wrap, scroll); 1,500 runs, every character and attribute.
+
+### Provisional
+- Z)tats glyphs come from the public-domain font8x8_basic; ending text is
+  shown in the window title.
+
 ## Item commands milestone (2026-11-09)
 
 ### Added, verified against original executions of the owned Upgrade

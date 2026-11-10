@@ -26,24 +26,24 @@ playable progression. Never publish a release or change visibility without appro
 | Outdoor walking/pass/wait/passability/food | REFERENCE + TESTED; STAGED GUI | Natural low-resource/death playthrough; review transport-specific exceptions |
 | Settlement entry/exit and map/MON restoration | TESTED;12 original edge checks | Natural multi-place progression, exhaustion/death near transitions |
 | Earth time doors, routes/cadence/craft restrictions | REFERENCE + TESTED; STAGED GUI | Reach required eras through legitimate play; no map/start overrides |
-| Overhead A/combat/monster phases/equipment/rewards/statuses/spawns | REFERENCE + TESTED; STAGED GUI | Survival/economy progression; Minax explicitly excluded; RNG clock timing not identical |
-| R/W/M selection, ownership, thresholds, costs/persistence | REFERENCE + TESTED; STAGED GUI | Natural acquisition of required equipment; M is ready, not cast |
+| Overhead A/combat/monster phases/equipment/rewards/statuses/spawns | REFERENCE + TESTED; STAGED GUI | Survival/economy progression; RNG clock timing not identical (Minax now covered, below) |
+| R/W/M selection, ownership, thresholds, costs/persistence | REFERENCE + TESTED; STAGED GUI | Natural acquisition of required equipment |
 | Retail prices, stock, payment, delivery/overflow, class gates | REFERENCE + TESTED; STAGED GUI | Natural economy route; no invented service fallbacks |
 | Pub/oracle/tribute/O/hotel training | REFERENCE + TESTED; STAGED GUI | Long clues must be readable; original sound/pacing not implemented |
 | NPC TLK binding/fixed responses | REFERENCE + TESTED on owned NPCs | Missing/invalid selectors fail closed, not unchecked original reads; visual wrapping/pacing not parity tested |
 | Ring flag, ring/quest-sword/weapon-gift reward transactions | REFERENCE + TESTED, staged persistence | Legitimately reach/earn prerequisites and obtain rewards without state edits |
 | Ground B/X and horse/ship/plane/rocket movement | REFERENCE + TESTED; STAGED GUI | Natural required-item acquisition; original invalid seam coordinates normalized to equivalent bounded tile |
 | L plane launch / modal flight / landing | REFERENCE + TESTED per poll; STAGED GUI; pacing derived from original routines + U2.CFG (§22) | Measure against real DOS/DOSBox wall clock and keyboard repeat; review normal-desktop presentation; natural route |
-| Ship cannons | **MISSING** | Original targeting/range/damage/costs/integration |
+| F)ire ship cannons | REFERENCE + TESTED (part of 4,000 original runs, §27); STAGED GUI (refusal on foot) | Packaged ship firing not smoke-driven; idle-direction timeout unimplemented |
 | Rocket L, space navigation, off-course/Sun/explosion, landing scan, planet/Earth arrivals, saves | REFERENCE + TESTED (1,094 original end-to-end trips); owned trip/resume tests; STAGED GUI | Natural route (legitimate fuel/armour/ankh, ring quest planets); abort Ztats screen, sound and starfield visuals not reproduced; desktop review |
 | Dungeons/towers: entry, Advance/Retreat/turns, traps/tools, A, K/D, sleep, spawn/pursuit/creature attacks, torch, food, first-person lines | REFERENCE + TESTED (4,000 original turns, §25); STAGED GUI | Monster picture output not fixture-compared; view scaled into the play window; other letters below ground; natural progression through required dungeons |
-| Casting/spells | **MISSING** | Original class/location/ownership/target/consumption/effects/invalid cases |
+| C)ast spells | REFERENCE + TESTED (4,000 original handler runs + crawl turns, §26) | Packaged cast not smoke-driven; natural acquisition of wand/staff and spells |
 | Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout unimplemented |
 | Item commands G, S, U (incl. below ground), V, I, N, H, J, Y | REFERENCE + TESTED (7,600 original handler executions, 1,024 driver plots); STAGED GUI | G/I below ground are compared through the dungeon turn (§25); other letters below ground provisional; out-of-buffer S reads; CGA view colours; original text panel |
-| Z)tats, C)ast, F)ire | **MISSING** | Separate milestones |
+| Z)tats screen | REFERENCE + TESTED (1,500 original runs: every character, position, attribute; §28); STAGED GUI | Glyphs are a public-domain 8x8 font, not the BIOS font; screen scaled into the window; scroll path unit-tested only |
 | Title menu P/C, no-character/replace prompts, player generation, start record, world reset | REFERENCE + TESTED (4,000 original sessions, screens before every read); STAGED GUI | Title intro pictures and D demonstration missing; text screen shown in window title (no original font); natural playthrough from a fresh character |
 | Death, Alt-R/Alt-M/Alt-X recovery | REFERENCE + TESTED (500 death executions; all engine death paths use 0x0E62 rules); STAGED GUI | Message-area scrolling/presentation; natural death during real play |
-| Minax fight, counters/teleports, ending and win state | **MISSING** | Original prerequisites and encounter/ending behavior |
+| Minax: castle cries, teleport on hit, slaying, ending (destruction, MAPX30, endless flyover) | REFERENCE + TESTED (fire.tsv A/T rows; 200 ending runs to the first flyover frame; §27); owned host test; STAGED GUI (Minax hits cut in a temp copy) | Natural route to Minax (prerequisites to enter/survive the castle) unverified; ending text in the window title; flyover timing per §22 not measured |
 | Fresh-character-to-Minax packaged run | **UNTESTED, blocked** | Complete the mandatory run below, without cheats |
 
 ## Regression scenarios per milestone
@@ -187,6 +187,9 @@ transport 13,312; shop 5,888 + dispatch 2,304; service 11,056; NPC 576;
 space 1,094; generation 4,000 sessions; death 500; items 7,600; view driver
 1,024), and the full suite passes against them. The dungeon fixture adds
 4,000 original turns (`gen_dungeon.py`, `U2_DUNGEON_REFERENCE`).
+The C)ast (4,000), F)ire/Minax (4,000), ending (200) and Z)tats (1,500)
+fixtures follow the same process (`gen_cast.py`, `gen_fire.py`,
+`gen_ending.py`, `gen_ztats.py`; SPEC §26–§28).
 Record exact comparison counts and CI/artifact URLs/hashes in milestone reports.
 CI must be observed green for the pushed commit; Linux/Windows green does not
 mean owned-data/reference tests ran there. Compare owned-file and draft hashes
@@ -195,8 +198,13 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-Z)tats, C)ast and F)ire (spells and ship cannons) from the command table, with
-original-execution fixtures, then Minax and the ending. Also open: a fixture
-for the dungeon monster picture (driver 0x24), the remaining letters below
-ground, the title intro pictures, the D demonstration, a readable text screen
-and plane/space pacing measurement on DOSBox. Keep every step evidence-backed.
+The uncheated full playthrough, prepared in bounded steps: (1) a route study
+from the original data (what Minax's castle requires: time-door eras, the
+quest items, ring/blue tassles, ship/plane/rocket legs, money and equipment
+checkpoints), written as a checklist; (2) a scripted packaged run driver that
+plays from a fresh character using only legitimate commands, saving and
+resuming at each checkpoint; (3) close the gaps that run exposes (remaining
+letters below ground, the dungeon monster picture fixture, direction idle
+timeouts, message presentation). The title intro pictures, the D
+demonstration and DOSBox pacing measurement remain open. Keep every step
+evidence-backed.
