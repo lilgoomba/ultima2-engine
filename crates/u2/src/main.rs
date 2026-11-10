@@ -609,10 +609,6 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
                 return;
             }
         }
-        TurnResult::MissingTransportItem { index } => match g.load_exe() {
-            Ok(exe) => st.message = format!("{} required (not consumed).", exe.item_name(index)),
-            Err(error) => st.message = format!("Missing item {index}; EXE name unavailable: {error}"),
-        },
         TurnResult::NeedDirection
         | TurnResult::HelmView
         | TurnResult::Shop { .. }

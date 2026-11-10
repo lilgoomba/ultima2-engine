@@ -610,18 +610,24 @@ impl PlayState {
             return self.launch_rocket();
         }
         match crate::flight::launch(&self.player, self.transport) {
+            // 0x3AB0: "Launch what?" / "Launch--Plane" then the button check
+            // (0x0C30) or the flight prompt.
             crate::flight::Launch::Started(f) => {
                 self.flight = Some(f);
-                self.message = "Plane airborne: North; arrows change heading, L lands on grass.".into();
+                self.message.clear();
+                self.printed.extend([crate::items::Out::Msg(board_msg::LAUNCH_PLANE), crate::items::Out::Msg(board_msg::FLIGHT_CMD)]);
                 TurnResult::FlightStarted
             }
             crate::flight::Launch::MissingButton => {
                 self.consume_food(0);
+                self.message.clear();
+                self.printed.extend([crate::items::Out::Msg(board_msg::LAUNCH_PLANE), crate::items::Out::Msg(board_msg::NO_BUTTON), crate::items::Out::Char(0x0D)]);
                 TurnResult::MissingTransportItem { index: 11 }
             }
             crate::flight::Launch::NotPlane => {
                 self.consume_food(0);
-                self.message = "Launch what?".into();
+                self.message.clear();
+                self.printed.extend([crate::items::Out::Msg(board_msg::LAUNCH_WHAT), crate::items::Out::Char(0x0D)]);
                 TurnResult::Blocked
             }
         }
@@ -738,11 +744,28 @@ impl PlayState {
         let interior = !self.outdoors();
         let Some(f) = self.flight.as_mut() else { return TurnResult::Unsupported };
         let poll = f.poll(&mut self.player, &self.map, interior, input);
+        // 0x3C5F reads the key first: a heading prints its name and the prompt,
+        // L prints "Land plane." or the refusal and the prompt. Leaving a
+        // town's edge (0x263E) happens after that text.
+        use crate::items::Out;
+        self.message.clear();
+        match input {
+            crate::flight::FlightInput::Heading(h) => self.printed.push(Out::Msg(match h {
+                crate::flight::Heading::North => board_msg::NORTH,
+                crate::flight::Heading::South => board_msg::SOUTH,
+                crate::flight::Heading::East => board_msg::EAST,
+                crate::flight::Heading::West => board_msg::WEST,
+            })),
+            crate::flight::FlightInput::Land if poll == crate::flight::Poll::Landed => {
+                self.printed.extend([Out::Msg(board_msg::LAND_PLANE), Out::Char(0x0D)]);
+            }
+            crate::flight::FlightInput::Land => self.printed.push(Out::Msg(board_msg::LAND_NOT_HERE)),
+            crate::flight::FlightInput::Continue => {}
+        }
         match poll {
             crate::flight::Poll::Landed => {
                 self.flight = None;
                 self.consume_food(0);
-                self.message = "Plane landed; still aboard. X deposits the plane.".into();
                 TurnResult::Passed
             }
             crate::flight::Poll::ExitInterior => {
@@ -750,14 +773,7 @@ impl PlayState {
                 self.consume_food(0);
                 TurnResult::NeedPlace { dest: self.map_id.planet() }
             }
-            crate::flight::Poll::Flying { landing_rejected } => {
-                self.message = if landing_rejected {
-                    "Land rejected: exact grass required; flight continues.".into()
-                } else {
-                    format!("Plane airborne: {:?}; L lands on grass. Q/Escape do not save/quit this modal command.", self.flight.unwrap().heading)
-                };
-                TurnResult::FlightContinuing
-            }
+            crate::flight::Poll::Flying { .. } => TurnResult::FlightContinuing,
         }
     }
 
@@ -768,21 +784,49 @@ impl PlayState {
         self.consume_food(0);
         self.pending = None;
         self.movement_phase = false;
-        match transport::board(&mut self.player, &mut self.map, self.map_id, self.transport) {
+        // 0x316F prints "Board", then one of the 0x3172.. inline strings; every
+        // refusal leaves through 0x0C30 (beep), success through 0x0C33. Both print CR.
+        use crate::items::Out;
+        self.message.clear();
+        self.printed.push(Out::Msg(board_msg::BOARD));
+        let craft = (self.map.cell(self.player.x() as usize, self.player.y() as usize) & 0xfc) as usize;
+        let r = match transport::board(&mut self.player, &mut self.map, self.map_id, self.transport) {
             Boarding::Boarded(kind) => {
                 self.transport = kind;
-                self.message = format!("Boarded {kind:?} (ground craft; L launches planes, rocket space remains missing).");
+                self.printed.push(Out::Msg(match kind {
+                    TransportKind::Horse => board_msg::HORSE,
+                    TransportKind::Ship => board_msg::FRIGATE,
+                    TransportKind::Plane => board_msg::PLANE,
+                    _ => board_msg::ROCKET,
+                }));
                 TurnResult::Boarded(kind)
             }
             Boarding::MissingItem(index) => {
-                self.message = format!("A required inventory item ({index}) is missing.");
+                // The rocket names itself before the Ankh check; ship and plane after.
+                if craft == 80 {
+                    self.printed.push(Out::Msg(board_msg::ROCKET));
+                }
+                self.printed.push(Out::Msg(match craft {
+                    72 => board_msg::SHIP_REFUSED,
+                    76 => board_msg::PLANE_REFUSED,
+                    _ => board_msg::NO_ANKH,
+                }));
                 TurnResult::MissingTransportItem { index }
             }
-            other => {
-                self.message = format!("Cannot board: {other:?}. Stand on a craft, not next to it.");
+            Boarding::NoCraft => {
+                self.printed.push(Out::Msg(board_msg::WHAT));
                 TurnResult::Blocked
             }
-        }
+            Boarding::WrongContext | Boarding::AlreadyRiding => {
+                self.printed.push(Out::Msg(board_msg::THINK_AGAIN));
+                // The name prints byte by byte up to its NUL (no length cap).
+                let name: Vec<u8> = self.player.raw.iter().take_while(|&&b| b != 0).copied().collect();
+                self.printed.extend(name.into_iter().map(Out::Char));
+                TurnResult::Blocked
+            }
+        };
+        self.printed.push(Out::Char(0x0D));
+        r
     }
 
     pub fn exit_craft(&mut self) -> TurnResult {
@@ -792,14 +836,22 @@ impl PlayState {
         self.consume_food(0);
         self.pending = None;
         self.movement_phase = false;
-        if transport::dismount(&mut self.player, &mut self.map, self.transport) {
+        // 0x46D4: "X-it", then " what?" on foot or "-Not here!" off grass (ship: water too).
+        use crate::items::Out;
+        self.message.clear();
+        self.printed.push(Out::Msg(board_msg::XIT));
+        let r = if self.transport == TransportKind::Foot {
+            self.printed.push(Out::Msg(board_msg::XIT_WHAT));
+            TurnResult::Blocked
+        } else if transport::dismount(&mut self.player, &mut self.map, self.transport) {
             self.transport = TransportKind::Foot;
-            self.message = "Craft deposited here; now on foot.".into();
             TurnResult::Dismounted
         } else {
-            self.message = "Cannot exit here: grass required (ship also permits water).".into();
+            self.printed.push(Out::Msg(board_msg::NOT_HERE));
             TurnResult::Blocked
-        }
+        };
+        self.printed.push(Out::Char(0x0D));
+        r
     }
 
     pub fn start_attack(&mut self) -> TurnResult {
@@ -1155,6 +1207,33 @@ impl PlayState {
 /// Original E)nter village/town/castle routines all set DS:0/1 to (31,62).
 fn entry_square(_map: &WorldMap) -> (u8, u8) {
     (31, 62)
+}
+
+/// Inline strings of B (0x316F) and X (0x46D4) in the owned EXE.
+mod board_msg {
+    pub const BOARD: u16 = 0x3172;
+    pub const THINK_AGAIN: u16 = 0x3182;
+    pub const WHAT: u16 = 0x31C3;
+    pub const HORSE: u16 = 0x31D9;
+    pub const SHIP_REFUSED: u16 = 0x3201;
+    pub const FRIGATE: u16 = 0x323C;
+    pub const PLANE_REFUSED: u16 = 0x3264;
+    pub const PLANE: u16 = 0x328C;
+    pub const ROCKET: u16 = 0x32AD;
+    pub const NO_ANKH: u16 = 0x32BF;
+    pub const XIT: u16 = 0x46D7;
+    pub const XIT_WHAT: u16 = 0x46E6;
+    pub const NOT_HERE: u16 = 0x4715;
+    pub const LAUNCH_WHAT: u16 = 0x3AC2;
+    pub const LAUNCH_PLANE: u16 = 0x3BFD;
+    pub const NO_BUTTON: u16 = 0x3C15;
+    pub const FLIGHT_CMD: u16 = 0x3C53;
+    pub const NORTH: u16 = 0x3CE8;
+    pub const SOUTH: u16 = 0x3D03;
+    pub const EAST: u16 = 0x3D1E;
+    pub const WEST: u16 = 0x3D39;
+    pub const LAND_PLANE: u16 = 0x3D5D;
+    pub const LAND_NOT_HERE: u16 = 0x3D75;
 }
 
 #[cfg(test)]

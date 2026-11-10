@@ -95,3 +95,71 @@ fn original_horizontal_unlock_costs_inventory_and_replacement_terrain_match() {
     }
     assert!(count > 0);
 }
+
+fn render(exe: &[u8], out: &[u2_assets::items::Out]) -> Vec<u8> {
+    let mut printed = Vec::new();
+    for o in out {
+        match *o {
+            u2_assets::items::Out::Msg(m) => printed.extend(exe[m as usize..].iter().take_while(|&&b| b != 0)),
+            u2_assets::items::Out::Char(c) => printed.push(c),
+        }
+    }
+    printed
+}
+
+/// L (0x3AB0) and the flight modal (0x3C5F) print the original strings. A
+/// started flight continues past 0x3C50 into "\rCmd: "; 0x0C30/0x0C33 print CR.
+#[test]
+fn original_launch_and_flight_print_the_same_text() {
+    use u2_assets::map::{MapGroup, MapId};
+    use u2_assets::overworld::PlayState;
+    let Some(path) = std::env::var_os("U2_FLIGHT_REFERENCE") else { return };
+    let dir = std::env::var_os("U2_GAME_DIR").expect("printed text comparison requires U2_GAME_DIR");
+    let exe = u2_assets::gamedir::GameDir::new(dir).unwrap().read("ULTIMAII.EXE").unwrap();
+    let rows = std::fs::read_to_string(path).unwrap();
+    let mut count = 0;
+    for (n, row) in rows.lines().enumerate() {
+        let f: Vec<_> = row.split('\t').collect();
+        let p = PlayerRecord::parse(&hex(f[1])).unwrap();
+        let boundary: u16 = f[9].parse().unwrap();
+        let id = MapId { group: MapGroup::X, number: p.byte(0x13) * 10 + p.byte(0x14) };
+        let mut map = WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap();
+        let mut expected = hex(f[10]);
+        let mut st;
+        if f[0] == "Launch" {
+            st = PlayState::new(p, map, id);
+            st.transport = match f[2].parse::<u8>().unwrap() {
+                0x22 => TransportKind::Horse,
+                0x24 => TransportKind::Ship,
+                0x26 => TransportKind::Plane,
+                _ => TransportKind::Foot,
+            };
+            st.launch();
+            if boundary == 0x3c50 {
+                expected.extend(b"\rCmd: ");
+            }
+        } else {
+            let raw: u8 = f[4].parse().unwrap();
+            map.set_cell(p.x() as usize, p.y() as usize, raw);
+            let input = match f[5].parse::<i16>().unwrap() {
+                78 => FlightInput::Heading(Heading::North),
+                83 => FlightInput::Heading(Heading::South),
+                69 => FlightInput::Heading(Heading::East),
+                87 => FlightInput::Heading(Heading::West),
+                76 => FlightInput::Land,
+                _ => FlightInput::Continue,
+            };
+            st = PlayState::new(p, map, id);
+            st.transport = TransportKind::Plane;
+            st.flight = Some(PlaneFlight { heading: heading(&hex(f[3])) });
+            st.flight_poll(input);
+        }
+        if boundary == 0xc30 || boundary == 0xc33 {
+            expected.push(0x0D);
+        }
+        let got = render(&exe, &st.printed);
+        assert_eq!(got, expected, "case {n} {} printed {:?}", f[0], String::from_utf8_lossy(&got));
+        count += 1;
+    }
+    assert!(count > 0);
+}

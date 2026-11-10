@@ -103,3 +103,52 @@ fn original_transport_full_playstate_dispatch_matches_resources_cells_and_live_p
     }
     assert!(count > 0);
 }
+
+fn owned_exe() -> Option<Vec<u8>> {
+    let dir = std::env::var_os("U2_GAME_DIR")?;
+    u2_assets::gamedir::GameDir::new(dir).ok()?.read("ULTIMAII.EXE").ok()
+}
+
+fn render(exe: &[u8], out: &[u2_assets::items::Out]) -> Vec<u8> {
+    let mut printed = Vec::new();
+    for o in out {
+        match *o {
+            u2_assets::items::Out::Msg(m) => printed.extend(exe[m as usize..].iter().take_while(|&&b| b != 0)),
+            u2_assets::items::Out::Char(c) => printed.push(c),
+        }
+    }
+    printed
+}
+
+/// B (0x316F) and X (0x46D4) print the original inline strings; 0x0C30 and
+/// 0x0C33 both end the line with CR.
+#[test]
+fn original_board_and_exit_print_the_same_text() {
+    use u2_assets::overworld::PlayState;
+    let Some(path) = std::env::var_os("U2_TRANSPORT_REFERENCE") else { return };
+    let exe = owned_exe().expect("printed text comparison requires U2_GAME_DIR");
+    let cases = std::fs::read_to_string(path).unwrap();
+    let mut count = 0;
+    for (n, line) in cases.lines().enumerate() {
+        let f: Vec<_> = line.split('\t').collect();
+        if f[0] == "Move" {
+            continue;
+        }
+        let p = PlayerRecord::parse(&hex(f[4])).unwrap();
+        let id = MapId { group: MapGroup::X, number: p.byte(0x13) * 10 + p.byte(0x14) };
+        let mut map = WorldMap::parse_named(&vec![8; 4096], Some(id)).unwrap();
+        map.set_cell(p.x() as usize, p.y() as usize, f[1].parse().unwrap());
+        let mut st = PlayState::new(p, map, id);
+        if f[0] == "Board" {
+            st.board();
+        } else {
+            st.exit_craft();
+        }
+        let mut expected = hex(f[10]);
+        expected.push(0x0D);
+        let got = render(&exe, &st.printed);
+        assert_eq!(got, expected, "case {n} {} printed {:?}", f[0], String::from_utf8_lossy(&got));
+        count += 1;
+    }
+    assert!(count > 0);
+}
