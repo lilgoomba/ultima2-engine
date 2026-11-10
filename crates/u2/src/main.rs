@@ -47,12 +47,13 @@ Overhead combat, shops, NPC/services and dungeon turns are trace-verified.
 T then direction transacts across a counter; digit selects stock, Y confirms.
 Pub/oracle/king services work. O + direction offers gold; hotel may ask attribute.
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
-Cannons, spellcasting and Minax are missing;
-see SPEC. Earth time doors support era travel; L launches a boarded rocket
+C casts the ready spell; F fires a ship's cannons. Slaying Minax (MAPX03)
+runs the original ending (SPEC §27); Z)tats is not yet shown. See SPEC.
+Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
 shows the title menu: P plays the saved game, C generates a character (D, the
 demonstration, is not implemented). Alt-R restarts from the save, Alt-M returns
-to the title, Alt-X quits. The endgame is not implemented. Step into a door;
+to the title, Alt-X quits. Step into a door;
 P waits without food cost.
 --preview opens the scrollable map viewer. For a demo without game files:
     cargo run -p u2view -- --demo
@@ -73,7 +74,7 @@ KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
 R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignored).
     Space waits (0.10 food), P passes (no food overhead), E enter/leave,
     B board, X X-it, T then direction transact (stock digit, then Y), A attack,
-    K climb, D descend, G get, C cast the ready spell, Q save (outdoors), Esc or Alt-X quits.
+    K climb, D descend, G get, C cast the ready spell, F fire (ship), Q save (outdoors), Esc or Alt-X quits.
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
@@ -470,6 +471,26 @@ fn pick_planet(g: &GameDir, wanted: Option<&str>, player: &PlayerRecord) -> Resu
     Ok(id)
 }
 
+/// One ending frame (SPEC §27): destruction on the current map, then the
+/// Earth of 2112 (MAPX30) replaces the map cells, then the endless flyover.
+fn ending_frame(g: &GameDir, st: &mut PlayState) {
+    let Some(mut e) = st.ending.take() else { return };
+    e.frame(&mut st.map, &mut st.combat_rng);
+    if e.stage == u2_assets::ending::Stage::NeedEarth {
+        let earth = MapId { group: u2_assets::map::MapGroup::X, number: 30 };
+        match g.load_play_map(earth) {
+            Ok(AnyMap::World(w)) => {
+                st.map.cells = w.cells;
+                e.loaded();
+            }
+            Ok(_) => st.message = format!("{earth} is not a world map"),
+            Err(err) => st.message = format!("{earth}: {err}"),
+        }
+    }
+    st.message = e.last_lines(5).join(" | ");
+    st.ending = Some(e);
+}
+
 fn load_place(g: &GameDir, st: &mut PlayState, dest: MapId) {
     match dest.kind() {
         Some(MapKind::Dungeon) | Some(MapKind::Tower) => match g.load_play_map(dest) {
@@ -588,6 +609,7 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
         | TurnResult::FlightContinuing
         | TurnResult::SpaceStarted
         | TurnResult::SpaceContinuing
+        | TurnResult::Won
         | TurnResult::Unsupported => return,
         _ => {}
     }
@@ -925,6 +947,20 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
             (0, 0, render_space(space, fb_w as usize, fb_h as usize))
         } else if st.in_dungeon() {
             (0, 0, crawl_frame(st.crawl_view.as_ref(), st.crawl_tables.as_ref(), &palette, fb_w as usize, fb_h as usize))
+        } else if let Some(u2_assets::ending::Stage::Flyover { x, y }) = st.ending.as_ref().map(|e| e.stage.clone()) {
+            // SPEC §27: the flyover renders MAPX30 as a wrapping world (DS 0x12 =
+            // 0xFF) with the rocket (DS 0x13 = 0x28) at the centre.
+            let mut view = st.map.clone();
+            for ry in 0..64usize {
+                for rx in 0..64usize {
+                    view.cells[ry * 64 + rx] = st.map.cells[((ry + y as usize + 32) & 63) * 64 + ((rx + x as usize + 32) & 63)];
+                }
+            }
+            let left = 32 - a.cols as isize / 2;
+            let top = 32 - a.rows as isize / 2;
+            let mut fb = render_world(&view, &tiles, &palette, left, top, a.cols, a.rows);
+            overlay_tile(&mut fb, view.width, view.height, &tiles, &palette, left, top, a.cols, a.rows, 32, 32, (u2_assets::ending::ACTOR / 2) as usize);
+            (left, top, fb)
         } else {
             let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (st.map.width as isize - a.cols as isize).max(0));
             let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (st.map.height as isize - a.rows as isize).max(0));
@@ -1009,6 +1045,14 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                         Some(u2_assets::generation::Hotkey::Reload) => return Ok(PlayEnd::Reload),
                         Some(u2_assets::generation::Hotkey::Restart) => return Ok(PlayEnd::Title),
                         None => {}
+                    }
+                    if st.ending.is_some() {
+                        // The ending never returns to the command loop; only the
+                        // hot keys (and the engine's Escape) still act.
+                        if k == Keycode::Escape {
+                            return Ok(PlayEnd::Quit);
+                        }
+                        continue;
                     }
                     if !st.alive() {
                         // After death the original only reads keys; the engine
@@ -1188,6 +1232,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                             let r = st.view();
                             apply_result(g, &mut st, r);
                         }
+                        Keycode::F => {
+                            let r = st.fire();
+                            apply_result(g, &mut st, r);
+                        }
                         Keycode::C => {
                             let r = st.cast();
                             apply_result(g, &mut st, r);
@@ -1223,6 +1271,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
             }
         }
         let now = std::time::Instant::now();
+        if st.ending.is_some() && now >= next_flight_poll {
+            ending_frame(g, &mut st);
+            next_flight_poll = now + flight_pace.period;
+        }
         if st.flight.is_some() && (now >= next_flight_poll || (flight_pace.key_interrupts && !flight_keys.is_empty())) {
             let input = flight_keys.pop_front().unwrap_or(u2_assets::flight::FlightInput::Continue);
             let r = st.flight_poll(input);
@@ -1609,6 +1661,69 @@ mod tests {
         assert_eq!(st.message, "Cannot save after death.");
         assert_eq!(g.load_player().unwrap(), saved);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn owned_minax_flees_then_falls_and_the_ending_reaches_the_flyover() {
+        use u2_assets::battle::CombatRng;
+        use u2_assets::ending::Stage;
+        use u2_assets::map::AnyMap;
+        use u2_assets::save::off;
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let g = GameDir::new(root).unwrap();
+        let id = MapId::parse("MAPX03").unwrap();
+        let AnyMap::World(castle) = g.load_play_map(id).unwrap() else { panic!("castle") };
+        let mon = g.load_play_monsters(id).unwrap();
+        let minax = mon.slot(31);
+        assert_eq!((minax.cell, minax.x, minax.y, minax.hits), (0x40, 60, 3, 255));
+        let mut p = g.load_player().unwrap();
+        p.set_map_id(id).unwrap();
+        p.set_pos(59, 3);
+        p.set_hits(4000);
+        p.set_byte(off::STR, 0x99);
+        p.set_byte(off::AGI, 0x99);
+        let mut st = PlayState::new(p, castle, id);
+        st.monsters = mon;
+        st.combat_rules = Some(g.load_exe().unwrap().overhead_combat().unwrap());
+        st.combat_rng = CombatRng::seeded(0);
+        assert_eq!(st.fire(), TurnResult::Blocked);
+        assert_eq!(st.message, "Fire what?");
+        // A survived blow sends her to the transposed square.
+        let mut tries = 0;
+        while st.monsters.slot(31).x == 60 {
+            assert_eq!(st.start_attack(), TurnResult::NeedDirection);
+            let _ = st.direction(1, 0);
+            tries += 1;
+            assert!(tries < 50);
+        }
+        let fled = st.monsters.slot(31);
+        assert_eq!((fled.x, fled.y, st.monsters.behavior(31)), (3, 60, 0x84));
+        assert_eq!(st.map.cell(3, 60), 0x40);
+        assert!(st.message.ends_with("She's gone!!!"), "{}", st.message);
+        // Weakened and adjacent again, the next hit slays her.
+        st.player.set_pos(4, 60);
+        let mut weak = fled;
+        weak.hits = 1;
+        st.monsters.set_slot(31, weak);
+        let r = loop {
+            assert_eq!(st.start_attack(), TurnResult::NeedDirection);
+            let r = st.direction(-1, 0);
+            if r == TurnResult::Won {
+                break r;
+            }
+        };
+        apply_result(&g, &mut st, r);
+        assert!(st.modal_active());
+        assert_eq!(st.map.cell(3, 60), fled.terrain);
+        for _ in 0..u2_assets::ending::ROUNDS {
+            ending_frame(&g, &mut st);
+        }
+        let AnyMap::World(earth) = g.load_play_map(MapId::parse("MAPX30").unwrap()).unwrap() else { panic!("earth") };
+        assert_eq!(st.map.cells, earth.cells);
+        ending_frame(&g, &mut st);
+        assert_eq!(st.ending.as_ref().unwrap().stage, Stage::Flyover { x: 0, y: 1 });
+        assert!(st.message.contains("Found in Ultima ]I[-D ]II[-P!"));
+        st.finish_turn();
+        assert!(st.alive());
     }
     #[test]
     fn equipment_keys_are_modal_digits_not_directions_or_escape() {

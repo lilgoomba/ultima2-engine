@@ -242,7 +242,7 @@ impl PlayState {
 
     /// Plane flight, space or the landing scan: no overhead phases or saves.
     pub fn modal_active(&self) -> bool {
-        self.flight.is_some() || self.space.is_some() || self.landing.is_some()
+        self.flight.is_some() || self.space.is_some() || self.landing.is_some() || self.ending.is_some()
     }
 
     pub fn in_dungeon(&self) -> bool {

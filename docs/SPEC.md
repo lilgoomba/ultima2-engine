@@ -1687,3 +1687,74 @@ D and A use the overhead item handlers plus the phase, without their own
 below-ground reference. An idle timeout ("Pass") is not reproduced. Whether
 E's own command turn draws the first picture is unverified (the engine shows
 the dark view).
+
+## 26. C)ast (owned Upgrade study, 2026-11-09)
+
+**Prefix (0x330B).** Prints "Cast-" and the ready spell's name (PLAYER 0x2D,
+name index spell + 0x24). If the wand (PLAYER 0xA1) plus staff (0xA2) is 0
+as a byte: "Need wand or staff!" and no turn. Spell 0 ends the command. A
+count (PLAYER 0x80 + n) of 0 prints "No spell!"; otherwise one is removed in
+BCD. On overhead maps (map type < 4) every spell then prints "-Failed!".
+
+**Below ground.** 1 Light sets the light to 0x96. Ladder spells (2 in
+dungeons, 3 in towers go down; the other goes up) move one level only if the
+cell at the stale scratch square (DS 0x23/0x24) on the target level is 0; up
+from level 0 surfaces. 4 Passwall: the square ahead (masked, both coordinates
+nonzero) must have bit 7 set, and becomes 0. 5 surfaces. 6 Prayer: rnd bit 7
+fails, otherwise kills the creature ahead. 7 Magic missile: damage =
+(2·PLAYER 0x20 + 0x1E) with carries as the original; a borrow kills. 8 Blink:
+x and y = (rnd & 15) | 1, teleport if that cell is 0. 9 and above kill the
+creature ahead or fail. A kill zeroes the slot, clears the cell's low nibble
+and prints "Killed--Gold+" (rnd & 0x17 | 1) "--Exp.+" (rnd & 7).
+
+**Scratch square.** Attacks, kills, spawns and creature steps write DS
+0x23/0x24, and every picture leaves it on the square behind the party; the
+ladder spells read that stale value.
+
+**Reference.** 4,000 original handler runs (U2_CAST_REFERENCE) match PLAYER,
+cells, MON, RNG, scratch, light, level and printed text, including 206
+surface exits. The crawl reference also covers C below ground.
+
+## 27. F)ire, Minax and the ending (owned Upgrade study, 2026-11-09)
+
+**F)ire (0x37C1).** Prints "Fire"; unless the craft tile (DS 0x13) is 0x24
+(ship) it adds " what?" and ends without a turn. Otherwise " Direct-" and a
+direction. The target is the creature on the adjacent square (slots 31..1);
+none prints "--Miss". Damage is rnd | 0x20 with no hit roll, no paralysis
+check and no guard anger, then the A)ttack damage path (0x2E19).
+
+**Damage path.** If hits < damage the creature dies (terrain restored, loot,
+gold and experience as §15); otherwise hits are reduced. A surviving Minax
+(cell 0x40) restores her square, moves to the transposed square (new x = old
+y, new y = old x) keeping her remembered terrain byte, overwrites that square
+with her cell, sets behaviour 0x84 and prints "She's gone!!!".
+
+**Minax in the castle phase.** She starts in MONX03 slot 31 at (60,3) with
+255 hits and behaviour 0x84. In town maps every slot's action ends at 0x1240:
+if that slot is Minax and both distances (8-bit, absolute) are below 4, she
+prints "Minax cries: Die fool!" and the hits' high BCD byte drops by one
+(100 hits); a borrow is immediate death.
+
+**Ending (0x74A0).** Slaying Minax restores her square and never returns to
+the command loop. It prints "Minax is dead!! / All her works shall die!",
+then 64 frames: each writes cell 0x74 at 64 random squares (x = rnd & 63,
+then y) and renders. Then "You feel a strange force!", the 4096 cells of
+MAPX30 replace the map, and the closing lines ("You have saved the universe,
+… Found in Ultima ]I[-D ]II[-P!"). The view becomes the wrapping world
+renderer (DS 0x12 = 0xFF) with the rocket tile (DS 0x13 = 0x28), the
+position starts at (0,0), and an endless loop advances y by one per frame
+and x by one when the new y is a multiple of 4. Keys are only read for hot
+keys. Frames are paced like the render poll (§22).
+
+**Reference.** 4,000 original runs (U2_FIRE_REFERENCE): F on ship and other
+crafts, A on Minax (teleports and slayings, stopping at 0x74A0) and castle
+monster phases with one or two Minax slots; PLAYER, cells, MON, RNG,
+boundary, death and printed text match. 200 ending runs
+(U2_ENDING_REFERENCE) match the destroyed cells, RNG, first flyover position,
+view bytes, margin and all printed text up to the first flyover frame (the
+MAPX30 load is skipped in the harness and done by the engine).
+
+**Provisional.** The castle reference uses valid BCD hits only. The ending's
+text is shown in the status line rather than the original text window; the
+monster picture during destruction is the normal overhead view. Hot keys are
+honoured throughout the ending (the original reads them only in the flyover).
