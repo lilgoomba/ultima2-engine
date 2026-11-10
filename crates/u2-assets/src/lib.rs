@@ -60,4 +60,6 @@ pub mod cadence;
 pub mod crawl;
 pub mod doors;
 pub mod ending;
+pub mod font8x8;
 pub mod rocket;
+pub mod text;

@@ -1026,6 +1026,16 @@ impl PlayState {
         self.finish_item(s)
     }
 
+    /// Z)tats (0x4768): the screen's driver output; `None` without the EXE
+    /// tables. Showing it takes no turn; [`PlayState::end_ztats`] does.
+    pub fn ztats(&self) -> Option<Vec<crate::text::TextOp>> {
+        self.crawl_tables.as_ref().map(|t| crate::text::ztats(&self.player, &t.name_strings))
+    }
+    /// After the key that closes Z)tats: 0x0C33 and the phase (SPEC §28).
+    pub fn end_ztats(&mut self) -> TurnResult {
+        self.item_command(|_| crate::items::End::Turn)
+    }
+
     /// G)et (0x383B): sword/shield items overhead, chests below ground.
     pub fn get(&mut self) -> TurnResult {
         self.item_command(|s| s.get())

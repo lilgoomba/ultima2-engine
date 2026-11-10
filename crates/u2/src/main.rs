@@ -48,7 +48,7 @@ T then direction transacts across a counter; digit selects stock, Y confirms.
 Pub/oracle/king services work. O + direction offers gold; hotel may ask attribute.
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 C casts the ready spell; F fires a ship's cannons. Slaying Minax (MAPX03)
-runs the original ending (SPEC §27); Z)tats is not yet shown. See SPEC.
+runs the original ending (SPEC §27). Z shows the Z)tats screen. See SPEC.
 Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
 shows the title menu: P plays the saved game, C generates a character (D, the
@@ -74,7 +74,7 @@ KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
 R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignored).
     Space waits (0.10 food), P passes (no food overhead), E enter/leave,
     B board, X X-it, T then direction transact (stock digit, then Y), A attack,
-    K climb, D descend, G get, C cast the ready spell, F fire (ship), Q save (outdoors), Esc or Alt-X quits.
+    K climb, D descend, G get, C cast the ready spell, F fire (ship), Z stats, Q save (outdoors), Esc or Alt-X quits.
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
@@ -798,6 +798,19 @@ fn crawl_frame(view: Option<&u2_assets::crawl::TurnOut>, tables: Option<&u2_asse
     out
 }
 
+/// The Z)tats text screen (SPEC §28) scaled into the play framebuffer.
+fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
+    let frame = u2_assets::text::render(ops, colours);
+    let mut out = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let v = frame[(y * 200 / h) * 320 + x * 320 / w] as usize;
+            out[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&palette[v & 15]);
+        }
+    }
+    out
+}
+
 fn helm_view_frame(plots: &[(u8, u8, u8)], colours: Option<&[u8; 11]>, palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
     use u2_assets::items::{view_frame, VIEW_HEIGHT, VIEW_WIDTH};
     let frame = colours.map(|c| view_frame(c, plots)).unwrap_or_else(|| vec![0; VIEW_WIDTH * VIEW_HEIGHT]);
@@ -926,6 +939,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
     let mut yelling = false;
+    let mut ztats_screen: Option<Vec<u2_assets::text::TextOp>> = None;
+    let text_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or([11, 13, 15, 13, 12, 12, 9, 15]);
 
     let mut flight_keys = std::collections::VecDeque::new();
     let mut next_flight_poll = std::time::Instant::now();
@@ -941,7 +956,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut line_open = false;
     loop {
         drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
-        let (fb_left, fb_top, fb) = if let Some(plots) = st.helm_view.as_ref() {
+        let (fb_left, fb_top, fb) = if let Some(ops) = ztats_screen.as_ref() {
+            (0, 0, text_frame(ops, &text_colours, &palette, fb_w as usize, fb_h as usize))
+        } else if let Some(plots) = st.helm_view.as_ref() {
             (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, fb_w as usize, fb_h as usize))
         } else if let Some(space) = st.space.as_ref() {
             (0, 0, render_space(space, fb_w as usize, fb_h as usize))
@@ -1045,6 +1062,15 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                         Some(u2_assets::generation::Hotkey::Reload) => return Ok(PlayEnd::Reload),
                         Some(u2_assets::generation::Hotkey::Restart) => return Ok(PlayEnd::Title),
                         None => {}
+                    }
+                    if ztats_screen.is_some() {
+                        // 0x4ABC waits for any key, then restores the view.
+                        if bios.is_some() {
+                            ztats_screen = None;
+                            let r = st.end_ztats();
+                            apply_result(g, &mut st, r);
+                        }
+                        continue;
                     }
                     if st.ending.is_some() {
                         // The ending never returns to the command loop; only the
@@ -1232,6 +1258,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                             let r = st.view();
                             apply_result(g, &mut st, r);
                         }
+                        Keycode::Z => match st.ztats() {
+                            Some(ops) => ztats_screen = Some(ops),
+                            None => st.message = "Z)tats needs the EXE name tables.".into(),
+                        },
                         Keycode::F => {
                             let r = st.fire();
                             apply_result(g, &mut st, r);
@@ -1724,6 +1754,29 @@ mod tests {
         assert!(st.message.contains("Found in Ultima ]I[-D ]II[-P!"));
         st.finish_turn();
         assert!(st.alive());
+    }
+    #[test]
+    fn owned_ztats_screen_draws_the_saved_character_and_closing_takes_the_phase() {
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let g = GameDir::new(root).unwrap();
+        let exe = g.load_exe().unwrap();
+        let p = g.load_player().unwrap();
+        let id = p.map_id().unwrap();
+        let AnyMap::World(map) = g.load_play_map(id).unwrap() else { panic!("saved game below ground") };
+        let mut st = PlayState::new(p, map, id);
+        assert!(st.ztats().is_none());
+        st.crawl_tables = u2_assets::crawl::Tables::from_exe(exe.raw());
+        let ops = st.ztats().unwrap();
+        let name: Vec<u8> =
+            ops.iter().take_while(|o| matches!(o, u2_assets::text::TextOp::Put { row: 0, .. })).map(|o| if let u2_assets::text::TextOp::Put { ch, .. } = o { *ch } else { 0 }).collect();
+        assert_eq!(String::from_utf8(name).unwrap(), st.player.name());
+        let colours = u2_assets::text::text_colours(&g.read("ega.drv").unwrap()).unwrap();
+        let fb = text_frame(&ops, &colours, &[[0; 3], [1; 3], [2; 3], [3; 3], [4; 3], [5; 3], [6; 3], [7; 3], [8; 3], [9; 3], [10; 3], [11; 3], [12; 3], [13; 3], [14; 3], [15; 3]], 320, 200);
+        assert!(fb.chunks(3).any(|c| c[0] == colours[2]));
+        let before = st.player.clone();
+        let r = st.end_ztats();
+        assert_ne!(r, TurnResult::Dead);
+        assert_eq!(st.player.food(), before.food());
     }
     #[test]
     fn equipment_keys_are_modal_digits_not_directions_or_escape() {

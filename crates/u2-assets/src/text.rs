@@ -1,0 +1,245 @@
+//! The original text window (0x5203) and the Z)tats screen (0x4768),
+//! independently implemented from docs/SPEC.md §28.
+use crate::save::PlayerRecord;
+
+/// One driver call made by the text system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextOp {
+    /// Driver 0x30: draw `ch` at (col, row) with attribute `attr`.
+    Put { col: u8, row: u8, ch: u8, attr: u8 },
+    /// Driver 0x33: scroll rows 20..=23, columns 0..=right, up one line.
+    Scroll { right: u8 },
+}
+
+/// The text cursor and window registers (DS 0x2E col, 0x2F row, 0x31 right
+/// margin, 0x54F left margin, 0x23E attribute).
+#[derive(Debug, Clone)]
+pub struct TextWriter {
+    pub col: u8,
+    pub row: u8,
+    pub right: u8,
+    pub left: u8,
+    pub attr: u8,
+    pub ops: Vec<TextOp>,
+}
+
+impl TextWriter {
+    pub fn new() -> Self {
+        TextWriter { col: 0, row: 0, right: 0x28, left: 0, attr: 0, ops: Vec::new() }
+    }
+    fn newline(&mut self) {
+        self.row = self.row.wrapping_add(1);
+        if self.row == 0x18 {
+            self.ops.push(TextOp::Scroll { right: self.right });
+            self.row -= 1;
+        }
+    }
+    /// 0x5203: CR returns to the left margin and advances; LF advances;
+    /// anything else is drawn and wraps past the right margin.
+    pub fn put(&mut self, ch: u8) {
+        match ch & 0x7F {
+            0x0D => {
+                self.col = self.left;
+                self.newline();
+            }
+            0x0A => self.newline(),
+            c => {
+                self.ops.push(TextOp::Put { col: self.col, row: self.row, ch: c, attr: self.attr });
+                self.col = self.col.wrapping_add(1);
+                if self.right < self.col {
+                    self.col = self.left;
+                    self.newline();
+                }
+            }
+        }
+    }
+    pub fn text(&mut self, s: &[u8]) {
+        for &c in s {
+            self.put(c);
+        }
+    }
+    /// 0x55B5: two BCD digits.
+    pub fn bcd(&mut self, v: u8) {
+        self.put((v >> 4) | 0x30);
+        self.put((v & 15) | 0x30);
+    }
+    /// 0x53EB: move the cursor.
+    pub fn at(&mut self, col: u8, row: u8) {
+        self.col = col;
+        self.row = row;
+    }
+}
+
+impl Default for TextWriter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The 256 strings printed by 0x528C (index n: the text after the n-th NUL
+/// from file offset 0x4E60; index 0 is left empty).
+pub fn name_strings(exe: &[u8]) -> Vec<Vec<u8>> {
+    let names = crate::crawl::table_names(exe);
+    names
+        .iter()
+        .map(|&o| {
+            let start = o as usize;
+            if start == 0 || start >= exe.len() {
+                return Vec::new();
+            }
+            let end = exe[start..].iter().position(|&b| b == 0).map_or(exe.len(), |e| start + e);
+            exe[start..end].to_vec()
+        })
+        .collect()
+}
+
+/// Z)tats: every driver character/scroll of the screen, from the clear
+/// (0x4C1C) to the key wait. The caller restores the view afterwards.
+pub fn ztats(p: &PlayerRecord, names: &[Vec<u8>]) -> Vec<TextOp> {
+    let b = |o: usize| p.byte(o);
+    let mut w = TextWriter::new();
+    let nm = |w: &mut TextWriter, n: u8| {
+        let s = names.get(n as usize).cloned().unwrap_or_default();
+        w.text(&s);
+    };
+    w.left = 1;
+    w.col = 1;
+    w.right = 0x26;
+    // Name (attribute 2), then the level line in the same attribute.
+    w.attr = 2;
+    let n = p.raw.iter().position(|&c| c == 0).unwrap_or(p.raw.len());
+    let own = p.raw[..n].to_vec();
+    w.text(&own);
+    w.text(b"\rA Level ");
+    w.bcd(b(0x20));
+    w.put(b' ');
+    w.text(if b(0x10) == b'M' { b"Male" } else { b"Female" });
+    w.put(b' ');
+    nm(&mut w, b(0x12).wrapping_add(0x44));
+    w.put(b' ');
+    nm(&mut w, b(0x11).wrapping_add(0x48));
+    w.text(b"\r\r");
+    // Labelled fields: label in attribute 0, a name in 5 or a count in 6,
+    // then the cursor moves to the next field's position.
+    let label = |w: &mut TextWriter, s: &[u8]| {
+        w.attr = 0;
+        w.text(s);
+    };
+    let count = |w: &mut TextWriter, v: u8| {
+        w.attr = 6;
+        w.bcd(v);
+    };
+    label(&mut w, b"  WEAPON-");
+    w.attr = 5;
+    nm(&mut w, b(0x2B).wrapping_add(0x13));
+    w.at(0x1D, 3);
+    label(&mut w, b"Torches-");
+    count(&mut w, b(0x2E));
+    w.at(1, 4);
+    label(&mut w, b"  ARMOUR-");
+    w.attr = 5;
+    nm(&mut w, b(0x2C).wrapping_add(0x1D));
+    w.at(0x20, 4);
+    label(&mut w, b"Keys-");
+    count(&mut w, b(0x2F));
+    w.at(4, 5);
+    label(&mut w, b"SPELL-");
+    w.attr = 5;
+    nm(&mut w, b(0x2D).wrapping_add(0x24));
+    w.at(0x1F, 5);
+    label(&mut w, b"Tools-");
+    count(&mut w, b(0x30));
+    // Attributes: name (attribute 0), '-', BCD value, then the next position.
+    for (index, value, col, row) in [(0x3E, 0x15, 2, 7), (0x3F, 0x16, 0x10, 6), (0x40, 0x17, 0x0F, 7), (0x41, 0x18, 0x1E, 6), (0x42, 0x19, 0x1D, 7), (0x43, 0x1A, 1, 9)] {
+        if index == 0x3E {
+            w.at(1, 6);
+        }
+        w.attr = 0;
+        nm(&mut w, index);
+        w.put(b'-');
+        count(&mut w, b(value));
+        w.at(col, row);
+    }
+    // Owned lists in attribute 3 headings.
+    let list = |w: &mut TextWriter, head: &[u8], base: usize, range: std::ops::Range<u8>, offset: u8, suffix: &dyn Fn(u8) -> &'static [u8]| {
+        w.attr = 3;
+        w.text(head);
+        for i in range {
+            let v = b(base + i as usize);
+            if v == 0 {
+                continue;
+            }
+            w.attr = 0;
+            nm(w, i.wrapping_add(offset));
+            w.text(suffix(i));
+            count(w, v);
+            w.put(b' ');
+        }
+    };
+    list(&mut w, b"Weapons: ", 0x40, 1..10, 0x13, &|_| b"s-");
+    w.at(1, 0x0C);
+    list(&mut w, b"Armour: ", 0x60, 1..7, 0x1D, &|_| b"-");
+    w.at(1, 0x0E);
+    list(&mut w, b"Spells: ", 0x80, 1..10, 0x24, &|_| b"s-");
+    w.at(1, 0x12);
+    list(&mut w, b"Items: ", 0xA0, 0..16, 0x2E, &|i| if i == 3 { b"-" } else { b"s-" });
+    w.ops
+}
+
+/// The driver's attribute-to-colour table for text (EGA driver offset 0xF9).
+pub fn text_colours(driver: &[u8]) -> Option<[u8; 8]> {
+    driver.get(0xF9..0x101).map(|c| c.try_into().unwrap())
+}
+
+/// Text screen pixels (320×200 palette indices): the ops applied in order to
+/// a cleared screen; scrolls move rows 20..=23 up within columns 0..=right.
+pub fn render(ops: &[TextOp], colours: &[u8; 8]) -> Vec<u8> {
+    const W: usize = 320;
+    let mut px = vec![0u8; W * 200];
+    for op in ops {
+        match *op {
+            TextOp::Put { col, row, ch, attr } => {
+                let (x0, y0) = (col as usize * 8, row as usize * 8);
+                if x0 + 8 > W || y0 + 8 > 200 {
+                    continue;
+                }
+                let glyph = crate::font8x8::FONT8X8[(ch & 0x7F) as usize];
+                let c = colours[attr as usize & 7];
+                for (dy, bits) in glyph.iter().enumerate() {
+                    for dx in 0..8 {
+                        px[(y0 + dy) * W + x0 + dx] = if bits >> dx & 1 != 0 { c } else { 0 };
+                    }
+                }
+            }
+            TextOp::Scroll { right } => {
+                let x1 = ((right as usize + 1) * 8).min(W);
+                for y in 160..184 {
+                    px.copy_within((y + 8) * W..(y + 8) * W + x1, y * W);
+                }
+                for y in 184..192 {
+                    px[y * W..y * W + x1].fill(0);
+                }
+            }
+        }
+    }
+    px
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn writer_wraps_at_the_right_margin_and_scrolls_the_bottom_window() {
+        let mut w = TextWriter::new();
+        w.left = 1;
+        w.right = 3;
+        w.at(1, 0x17);
+        w.text(b"abcd");
+        assert_eq!(w.ops[3], TextOp::Scroll { right: 3 });
+        assert_eq!(w.ops[4], TextOp::Put { col: 1, row: 0x17, ch: b'd', attr: 0 });
+        assert!(w.ops.contains(&TextOp::Scroll { right: 3 }));
+        assert_eq!((w.col, w.row), (2, 0x17));
+        let px = render(&w.ops, &[15; 8]);
+        assert!(px.contains(&15));
+    }
+}

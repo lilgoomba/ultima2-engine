@@ -903,6 +903,8 @@ pub struct Tables {
     pub monster_colours: [u8; 8],
     /// Strings printed by 0x528C (spell names for C)ast).
     pub names: [u16; 256],
+    /// The same strings' bytes (for Z)tats, SPEC §28).
+    pub name_strings: Vec<Vec<u8>>,
 }
 
 pub const TABLE_CS: u16 = 0x620D;
@@ -912,7 +914,7 @@ impl Tables {
     pub fn from_exe(exe: &[u8]) -> Option<Self> {
         let start = TABLE_CS as usize + 0x200;
         let raw = exe.get(start..start + TABLE_LEN)?.to_vec();
-        Some(Tables { raw, monster: vec![Vec::new(); 8], monster_colours: [15, 2, 4, 12, 9, 0, 0, 0], names: table_names(exe) })
+        Some(Tables { raw, monster: vec![Vec::new(); 8], monster_colours: [15, 2, 4, 12, 9, 0, 0, 0], names: table_names(exe), name_strings: crate::text::name_strings(exe) })
     }
 
     /// Driver 0x24 (owned `ega.drv`): distance 1 starts at MONSTERS offset 0,

@@ -1758,3 +1758,36 @@ MAPX30 load is skipped in the harness and done by the engine).
 text is shown in the status line rather than the original text window; the
 monster picture during destruction is the normal overhead view. Hot keys are
 honoured throughout the ending (the original reads them only in the flyover).
+
+## 28. Z)tats and the text window (owned Upgrade study, 2026-11-09)
+
+**Text system (0x5203).** Characters are masked to 7 bits. CR (0x0D) sets the
+column to the left margin (DS 0x54F) and advances a row; LF advances a row.
+Advancing to row 24 scrolls rows 20..23, columns 0..right margin, up one line
+(driver 0x33) and stays on row 23. Any other byte is drawn by driver 0x30
+with the current attribute (DS 0x23E) at (column, row); the column then
+advances, and past the right margin (DS 0x31) it wraps as a CR. The EGA
+driver maps attributes 0..7 through its table at offset 0xF9 (cyan, magenta,
+white, magenta, red, red, blue, white on the owned copy) and draws the BIOS
+ROM font; attribute 7 also inverts the cell. 0x53EB moves the cursor.
+
+**Z)tats (0x4768).** Clears the screen, sets left margin 1 and right margin
+38, and prints: the name (attribute 2); "A Level", PLAYER 0x20 as BCD, Male
+or Female (PLAYER 0x10 = 'M'), race name (0x12 + 0x44), class name (0x11 +
+0x48); then labels in attribute 0 with names in attribute 5 and BCD counts in
+attribute 6: WEAPON (0x2B + 0x13), Torches (0x2E), ARMOUR (0x2C + 0x1D),
+Keys (0x2F), SPELL (0x2D + 0x24), Tools (0x30), the six attributes (names
+0x3E..0x43, values 0x15..0x1A), each followed by a cursor move to the next
+field's fixed position. Then lists headed in attribute 3: "Weapons:" (owned
+counts 0x41..0x49, name + "s-"), "Armour:" (0x61..0x66, "-"), "Spells:"
+(0x81..0x89, "s-") and "Items:" (0xA0..0xAF, "s-", except item 3 with "-"),
+each entry followed by a space and wrapping at the margin. It waits for a
+key, restores the view, and ends at 0x0C33 (CR, then the monster phase).
+
+**Reference.** 1,500 original runs (U2_ZTATS_REFERENCE) with random names,
+sexes, races, classes, ready items, counts and inventories (one in eight
+fully stocked): every drawn character's column, row, code and attribute
+matches in order. No run reached the scroll; the scroll is unit-tested only.
+
+**Provisional.** The glyphs are a public-domain 8×8 font (font8x8_basic),
+not the BIOS font; the 320×200 text screen is scaled into the play window.
