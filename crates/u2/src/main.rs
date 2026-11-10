@@ -892,6 +892,84 @@ fn drain_exe_messages(st: &mut PlayState, exe: &Exe, log: &mut std::collections:
     st.message = log.iter().cloned().collect::<Vec<_>>().join(" | ");
 }
 
+/// Opt-in observation for automated play (U2_OBSERVE=<file>): the state the
+/// screen shows, written as one JSON object whenever it changes. Read-only:
+/// it never alters play and adds no command.
+struct Observer {
+    path: Option<std::path::PathBuf>,
+    last: u64,
+    seq: u64,
+}
+impl Observer {
+    fn from_env() -> Self {
+        Observer { path: std::env::var_os("U2_OBSERVE").map(Into::into), last: 0, seq: 0 }
+    }
+    fn write(&mut self, st: &PlayState, modal: &str) {
+        let Some(path) = self.path.as_ref() else { return };
+        use std::fmt::Write as _;
+        use std::hash::{Hash, Hasher};
+        let hex = |b: &[u8]| {
+            b.iter().fold(String::with_capacity(b.len() * 2), |mut s, x| {
+                let _ = write!(s, "{x:02x}");
+                s
+            })
+        };
+        let crawl = match st.crawl.as_ref() {
+            Some(c) => format!(
+                "{{\"x\":{},\"y\":{},\"dx\":{},\"dy\":{},\"level\":{},\"light\":{},\"map_type\":{},\"cells\":\"{}\",\"mons\":\"{}\"}}",
+                c.x,
+                c.y,
+                c.dx,
+                c.dy,
+                c.level,
+                c.light,
+                c.map_type,
+                hex(&c.cells),
+                hex(&c.mons)
+            ),
+            None => "null".into(),
+        };
+        let ending = match st.ending.as_ref().map(|e| &e.stage) {
+            Some(u2_assets::ending::Stage::Destroy { done }) => format!("\"destroy {done}\""),
+            Some(u2_assets::ending::Stage::NeedEarth) => "\"earth\"".into(),
+            Some(u2_assets::ending::Stage::Flyover { x, y }) => format!("\"flyover {x} {y}\""),
+            None => "null".into(),
+        };
+        let status = &st.combat_status;
+        let body = format!(
+            "\"turns\":{},\"map\":\"{}\",\"transport\":\"{:?}\",\"alive\":{},\"pending\":{},\"modal\":\"{}\",\"message\":{:?},\"status\":[{},{},{},{}],\"player\":\"{}\",\"monsters\":\"{}\",\"cells\":\"{}\",\"crawl\":{},\"ending\":{}",
+            st.turns,
+            st.map_id,
+            st.transport,
+            st.alive(),
+            st.pending.is_some(),
+            modal,
+            st.message,
+            status.freeze,
+            status.legs,
+            status.arms,
+            status.sleep,
+            hex(&st.player.raw),
+            hex(&st.monsters.raw),
+            hex(&st.map.cells),
+            crawl,
+            ending
+        );
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        body.hash(&mut h);
+        let digest = h.finish();
+        if digest == self.last {
+            return;
+        }
+        self.last = digest;
+        self.seq += 1;
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, format!("{{\"seq\":{},{body}}}\n", self.seq)).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
 fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> Result<PlayEnd, String> {
     // Game start (0x09E6): a zero calibration word becomes 0x00FF.
     if player.byte(0x3E) == 0 && player.byte(0x3F) == 0 {
@@ -955,8 +1033,33 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut was_landing = false;
     let mut log = std::collections::VecDeque::new();
     let mut line_open = false;
+    let mut observer = Observer::from_env();
     loop {
         drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
+        let modal = if ztats_screen.is_some() {
+            "ztats"
+        } else if shop.is_some() {
+            "shop"
+        } else if service.is_some() {
+            "service"
+        } else if equipment.is_some() {
+            "equipment"
+        } else if yelling {
+            "yell"
+        } else if st.helm_view.is_some() {
+            "view"
+        } else if st.flight.is_some() {
+            "flight"
+        } else if st.space.is_some() {
+            "space"
+        } else if st.landing.is_some() {
+            "landing"
+        } else if st.ending.is_some() {
+            "ending"
+        } else {
+            "none"
+        };
+        observer.write(&st, modal);
         let (fb_left, fb_top, fb) = if let Some(plots) = st.helm_view.as_ref() {
             (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, fb_w as usize, fb_h as usize))
         } else if let Some(space) = st.space.as_ref() {
