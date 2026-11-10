@@ -1,0 +1,1021 @@
+//! First-person dungeon and tower turns (SPEC §25), independently restated
+//! from the owned Upgrade study of the loop at 0x29C0, the dungeon phase at
+//! 0x135F, K/D/A below ground and the first-person view at 0x6200. No game
+//! data is embedded: perspective tables are read from the user's EXE and
+//! the monster picture from the user's MONSTERS file and driver at runtime.
+use crate::battle::CombatRng;
+use crate::items::Out;
+
+/// Inline string offsets (file offsets of the text after `call 0x51DF`).
+pub mod msg {
+    pub const CMD_SLEEP: u16 = 0x29CB;
+    pub const Z: u16 = 0x29D9;
+    pub const CMD: u16 = 0x29F5;
+    pub const PASS_IDLE: u16 = 0x2A2A;
+    pub const ADVANCE: u16 = 0x2A65;
+    pub const BLOCKED: u16 = 0x2A77;
+    pub const TRAP: u16 = 0x2ABD;
+    pub const ESCAPED: u16 = 0x2AE9;
+    pub const TURN_LEFT: u16 = 0x2B16;
+    pub const TURN_RIGHT: u16 = 0x2B48;
+    pub const RETREAT: u16 = 0x2B7B;
+    pub const RETREAT_BLOCKED: u16 = 0x2B8D;
+    pub const PASS: u16 = 0x2BBF;
+    pub const DARK: u16 = 0x149F;
+    pub const BURNED_OUT: u16 = 0x14B7;
+    pub const TORCH_BLOWN: u16 = 0x15B5;
+    pub const GREMLIN: u16 = 0x15DD;
+    pub const MAGIC: u16 = 0x1614;
+    pub const ATTACK: u16 = 0x2D92;
+    pub const HIT: u16 = 0x3091;
+    pub const KILLED: u16 = 0x3105;
+    pub const EXP: u16 = 0x3139;
+    pub const MISS: u16 = 0x3167;
+    pub const DESCEND: u16 = 0x3550;
+    pub const DESCEND_WHAT: u16 = 0x3566;
+    pub const KLIMB: u16 = 0x39F4;
+    pub const KLIMB_WHAT: u16 = 0x3A08;
+    pub const TO_LEVEL: u16 = 0x3A2D;
+    pub const ILLEGAL: u16 = 0x2478;
+}
+
+/// Offsets of the parallel 32-slot monster arrays in the MON buffer.
+mod mon {
+    pub const X: usize = 0;
+    pub const Y: usize = 32;
+    pub const HITS: usize = 64;
+    pub const TYPE: usize = 96;
+    pub const LEVEL: usize = 128;
+    pub const NEW_X: usize = 192;
+    pub const NEW_Y: usize = 224;
+}
+
+/// PLAYER offsets used here.
+mod p {
+    pub const STR: usize = 0x15;
+    pub const AGI: usize = 0x16;
+    pub const HITS: usize = 0x1B;
+    pub const FOOD: usize = 0x1D;
+    pub const EXP: usize = 0x20;
+    pub const GOLD: usize = 0x22;
+    pub const WEAPON: usize = 0x2B;
+    pub const ARMOUR: usize = 0x2C;
+    pub const TOOLS: usize = 0x30;
+}
+
+/// Driver function codes (BP for 0x7EE4) the dungeon turn issues, apart
+/// from text and pixels.
+pub mod drv {
+    pub const SOUND: u8 = 0x12;
+    /// Invert a 0x80-wide block (0x543E, around the hit sound).
+    pub const INVERT: u8 = 0x1E;
+    pub const CLEAR_VIEW: u8 = 0x15;
+    pub const MONSTER: u8 = 0x24;
+    pub const SHOW: u8 = 0x39;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// Up arrow (DS:0x26E).
+    Advance,
+    /// Down arrow.
+    Retreat,
+    /// Left arrow.
+    Left,
+    /// Right arrow.
+    Right,
+    /// Space.
+    Pass,
+    /// No key for the whole input wait (0x2A27).
+    Idle,
+}
+
+/// How the turn left the original code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// Back at 0x0A6F, ready for the next command.
+    Turn,
+    /// 0x0E62.
+    Death,
+    /// 0x3A44: climbed out above level 0 (tower: below level 0).
+    Surface,
+}
+
+/// Original data-segment state below ground.
+#[derive(Debug, Clone)]
+pub struct Crawl {
+    /// DS:[0x472]: sixteen 16×16 levels.
+    pub cells: Vec<u8>,
+    /// DS:0x137: the eight 32-slot arrays.
+    pub mons: Vec<u8>,
+    /// DS:0/1.
+    pub x: u8,
+    pub y: u8,
+    /// DS:2/3, facing.
+    pub dx: u8,
+    pub dy: u8,
+    /// DS:0x25.
+    pub level: u8,
+    /// DS:0x26: torch turns left.
+    pub light: u8,
+    /// DS:0x4A: 4 tower, 5 dungeon.
+    pub map_type: u8,
+    /// DS:0x14/0x15/0x16: cell under, ahead and behind, as of the last view.
+    pub view: [u8; 3],
+}
+
+/// Everything the turn emits, in order.
+#[derive(Debug, Clone, Default)]
+pub struct TurnOut {
+    pub out: Vec<Out>,
+    /// Driver calls other than text/pixels, with (distance, type) for monsters.
+    pub driver: Vec<(u8, u16, u8)>,
+    /// Line requests at 0x69B3: x1, y1, x2, y2.
+    pub lines: Vec<[u8; 4]>,
+    /// Pixels plotted through driver 0x18, in view coordinates.
+    pub plots: Vec<(u8, u8)>,
+}
+
+impl TurnOut {
+    fn say(&mut self, m: u16) {
+        self.out.push(Out::Msg(m));
+    }
+    fn char(&mut self, c: u8) {
+        self.out.push(Out::Char(c));
+    }
+    fn bcd(&mut self, v: u8) {
+        self.char(0x30 | (v >> 4));
+        self.char(0x30 | (v & 15));
+    }
+    fn drv(&mut self, code: u8) {
+        self.driver.push((code, 0, 0));
+    }
+}
+
+/// x86 SBB then DAS with a borrow in; returns the result and the borrow out.
+fn sbb_das(a: u8, b: u8, cin: bool) -> (u8, bool) {
+    let wide = a as i16 - b as i16 - cin as i16;
+    let r = wide as u8;
+    let cf = wide < 0;
+    let af = ((a & 15) as i16) - ((b & 15) as i16) - (cin as i16) < 0;
+    let mut al = r;
+    let mut carry = false;
+    if (r & 15) > 9 || af {
+        let (v, borrow) = al.overflowing_sub(6);
+        al = v;
+        carry = cf || borrow;
+    }
+    if r > 0x99 || cf {
+        al = al.wrapping_sub(0x60);
+        carry = true;
+    }
+    (al, carry)
+}
+
+/// x86 ADC then DAA with a carry in.
+fn adc_daa(a: u8, b: u8, cin: bool) -> (u8, bool) {
+    let sum = a as u16 + b as u16 + cin as u16;
+    let af = (a & 15) + (b & 15) + cin as u8 > 15;
+    let al = sum as u8;
+    let cf = sum > 255;
+    let mut r = al;
+    if (al & 15) > 9 || af {
+        r = r.wrapping_add(6);
+    }
+    if al > 0x99 || cf {
+        (r.wrapping_add(0x60), true)
+    } else {
+        (r, false)
+    }
+}
+
+/// Subtract `n` from a two-byte BCD value (high first) the original way;
+/// true when it borrowed (the caller's death branch).
+fn sub2(pl: &mut [u8], hi: usize, n: u8) -> bool {
+    let (lo, b) = sbb_das(pl[hi + 1], n, false);
+    let (h, b) = sbb_das(pl[hi], 0, b);
+    pl[hi + 1] = lo;
+    pl[hi] = h;
+    b
+}
+
+fn add2(pl: &mut [u8], hi: usize, n: u8) {
+    let (lo, c) = adc_daa(pl[hi + 1], n, false);
+    let (h, _) = adc_daa(pl[hi], 0, c);
+    pl[hi + 1] = lo;
+    pl[hi] = h;
+}
+
+/// 0x6AC0/0x164C: level·256 + the low byte of y·16 + x (bit 4 of y carries in).
+pub fn index(level: u8, x: u8, y: u8) -> usize {
+    let low = (((y << 4) as u16) + x as u16 + ((y >> 4) & 1) as u16) as u8;
+    level as usize * 256 + low as usize
+}
+
+fn sign(v: u8) -> u8 {
+    match v {
+        0 => 0,
+        1..=0x7F => 1,
+        _ => 0xFF,
+    }
+}
+
+impl Crawl {
+    /// E)nter (0x3707/0x3695): level 0, facing east, at (5,5). DS:0x26 was
+    /// cleared by the letter dispatch.
+    pub fn enter(cells: Vec<u8>, mons: Vec<u8>, map_type: u8) -> Self {
+        let mut c = Crawl { cells, mons, x: 5, y: 5, dx: 1, dy: 0, level: 0, light: 0, map_type, view: [0; 3] };
+        c.view_bytes();
+        c
+    }
+
+    pub fn cell(&self, level: u8, x: u8, y: u8) -> u8 {
+        self.cells.get(index(level, x, y)).copied().unwrap_or(0)
+    }
+
+    fn set_cell(&mut self, level: u8, x: u8, y: u8, v: u8) {
+        if let Some(c) = self.cells.get_mut(index(level, x, y)) {
+            *c = v;
+        }
+    }
+
+    fn m(&self, array: usize, slot: u8) -> u8 {
+        self.mons.get(array + slot as usize).copied().unwrap_or(0)
+    }
+
+    fn set_m(&mut self, array: usize, slot: u8, v: u8) {
+        if let Some(c) = self.mons.get_mut(array + slot as usize) {
+            *c = v;
+        }
+    }
+
+    /// The loop at 0x29C0 for one of its own keys, then the dungeon phase.
+    pub fn key(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, key: Key, t: &Tables) -> (End, TurnOut) {
+        let mut o = TurnOut::default();
+        if *sleep != 0 {
+            return self.sleeping(player, rng, sleep, t);
+        }
+        o.say(msg::CMD);
+        let beep = match key {
+            Key::Idle => {
+                o.say(msg::PASS_IDLE);
+                false
+            }
+            Key::Pass => {
+                o.say(msg::PASS);
+                false
+            }
+            Key::Left => {
+                o.say(msg::TURN_LEFT);
+                if self.dy != 0 {
+                    self.dx = self.dy;
+                    self.dy = 0;
+                } else {
+                    self.dy = 0u8.wrapping_sub(self.dx);
+                    self.dx = 0;
+                }
+                false
+            }
+            Key::Right => {
+                o.say(msg::TURN_RIGHT);
+                if self.dx != 0 {
+                    self.dy = self.dx;
+                    self.dx = 0;
+                } else {
+                    self.dx = 0u8.wrapping_sub(self.dy);
+                    self.dy = 0;
+                }
+                false
+            }
+            Key::Retreat => {
+                o.say(msg::RETREAT);
+                if self.view[2] & 0x8F != 0 {
+                    o.say(msg::RETREAT_BLOCKED);
+                    true
+                } else {
+                    self.x = self.x.wrapping_sub(self.dx) & 0x3F;
+                    self.y = self.y.wrapping_sub(self.dy) & 0x3F;
+                    false
+                }
+            }
+            Key::Advance => {
+                o.say(msg::ADVANCE);
+                let ahead = self.view[1];
+                if ahead & 0x0F != 0 || ahead == 0x80 {
+                    o.say(msg::BLOCKED);
+                    true
+                } else {
+                    self.x = self.x.wrapping_add(self.dx) & 0x3F;
+                    self.y = self.y.wrapping_add(self.dy) & 0x3F;
+                    if rng.byte() < self.level {
+                        o.drv(drv::CLEAR_VIEW);
+                        self.light = 0;
+                        o.say(msg::TRAP);
+                        if player[p::TOOLS] == 0 {
+                            return (End::Death, o);
+                        }
+                        o.say(msg::ESCAPED);
+                        player[p::TOOLS] = sbb_das(player[p::TOOLS], 1, false).0;
+                    }
+                    false
+                }
+            }
+        };
+        let end = self.finish(player, rng, sleep, beep, &mut o, t);
+        (end, o)
+    }
+
+    /// 0x29C1: asleep, twenty Z's and no key.
+    fn sleeping(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, t: &Tables) -> (End, TurnOut) {
+        let mut o = TurnOut::default();
+        o.say(msg::CMD_SLEEP);
+        for _ in 0..20 {
+            o.say(msg::Z);
+        }
+        *sleep -= 1;
+        let end = self.finish(player, rng, sleep, false, &mut o, t);
+        (end, o)
+    }
+
+    /// 0x0C30/0x0C33: optional beep, CR, then the dungeon phase.
+    pub fn finish(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, _beep: bool, o: &mut TurnOut, t: &Tables) -> End {
+        o.char(0x0D);
+        self.phase(player, rng, sleep, o, t)
+    }
+
+    /// Start of a letter command below ground: "Cmd: " is already printed by
+    /// the loop. Callers print the command's own text after this.
+    pub fn letter_prefix(o: &mut TurnOut) {
+        o.say(msg::CMD);
+    }
+
+    /// A)ttack below ground (0x3016): the cell ahead.
+    pub fn attack(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, t: &Tables) -> (End, TurnOut) {
+        let mut o = TurnOut::default();
+        o.say(msg::CMD);
+        o.say(msg::ATTACK);
+        let tx = self.x.wrapping_add(self.dx);
+        let ty = self.y.wrapping_add(self.dy);
+        let mut target = None;
+        if self.cell(self.level, tx, ty) & 7 != 0 {
+            let mut slot: u8 = 0x1F;
+            loop {
+                let mut al = self.m(mon::X, slot);
+                if al == tx {
+                    al = self.m(mon::Y, slot);
+                    if al == ty {
+                        al = self.m(mon::LEVEL, slot);
+                        if al == self.level {
+                            target = Some(slot);
+                            break;
+                        }
+                    }
+                }
+                slot = slot.wrapping_sub(1);
+                if al == 0 {
+                    break;
+                }
+            }
+        }
+        match target {
+            Some(slot) if (rng.byte() >> 1) < player[p::AGI] => {
+                o.say(msg::HIT);
+                o.drv(drv::INVERT);
+                o.drv(drv::INVERT);
+                let damage = ((player[p::WEAPON].wrapping_mul(8) as u16 + player[p::STR] as u16) as u8) >> 2;
+                let hits = self.m(mon::HITS, slot);
+                if damage <= hits {
+                    self.set_m(mon::HITS, slot, hits - damage);
+                } else {
+                    self.set_m(mon::HITS, slot, 0);
+                    self.set_m(mon::TYPE, slot, 0);
+                    self.set_m(mon::LEVEL, slot, 0);
+                    let (mx, my) = (self.m(mon::X, slot), self.m(mon::Y, slot));
+                    let c = self.cell(self.level, mx, my);
+                    self.set_cell(self.level, mx, my, c & 0xF0);
+                    o.say(msg::KILLED);
+                    let gold = (rng.byte() & 0x17) | 1;
+                    o.bcd(gold);
+                    add2(player, p::GOLD, gold);
+                    o.say(msg::EXP);
+                    let exp = rng.byte() & 7;
+                    o.bcd(exp);
+                    add2(player, p::EXP, exp);
+                }
+            }
+            _ => o.say(msg::MISS),
+        }
+        let end = self.finish(player, rng, sleep, false, &mut o, t);
+        (end, o)
+    }
+
+    /// A letter handled by the shared item code (G, I, U, ...) below ground,
+    /// then the end-of-command path and the dungeon phase. DS:0x26 is not
+    /// cleared: the dungeon loop dispatches past 0x0BF4.
+    pub fn item(
+        &mut self,
+        player: &mut Vec<u8>,
+        rng: &mut CombatRng,
+        sleep: &mut u8,
+        freeze: &mut u8,
+        t: &Tables,
+        f: impl FnOnce(&mut crate::items::ItemState) -> crate::items::End,
+    ) -> (End, TurnOut) {
+        let mut o = TurnOut::default();
+        o.say(msg::CMD);
+        let mut s = crate::items::ItemState {
+            player: std::mem::take(player),
+            cells: std::mem::take(&mut self.cells),
+            mons: std::mem::take(&mut self.mons),
+            rng: rng.clone(),
+            x: self.x,
+            y: self.y,
+            tile: self.view[0],
+            level: self.level,
+            freeze: *freeze,
+            light: self.light,
+            out: Vec::new(),
+        };
+        let e = f(&mut s);
+        *player = s.player;
+        self.cells = s.cells;
+        self.mons = s.mons;
+        *rng = s.rng;
+        *freeze = s.freeze;
+        self.light = s.light;
+        o.out.extend(s.out);
+        let end = self.finish(player, rng, sleep, e == crate::items::End::Beep, &mut o, t);
+        (end, o)
+    }
+
+    /// K)limb (0x39F1) and D)escend (0x354D). `up` is K.
+    pub fn ladder(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, up: bool, t: &Tables) -> (End, TurnOut) {
+        let mut o = TurnOut::default();
+        o.say(msg::CMD);
+        o.say(if up { msg::KLIMB } else { msg::DESCEND });
+        let bit = if up { 0x10 } else { 0x20 };
+        if self.view[0] & bit == 0 {
+            o.say(if up { msg::KLIMB_WHAT } else { msg::DESCEND_WHAT });
+            let end = self.finish(player, rng, sleep, !up, &mut o, t);
+            return (end, o);
+        }
+        // Map type 4 is a tower, counted from the ground: K adds a level.
+        // Map type 5 is a dungeon: K subtracts one, and below 0 is outside.
+        let deeper = up == (self.map_type == 4);
+        if deeper {
+            self.level = self.level.wrapping_add(1);
+        } else {
+            self.level = self.level.wrapping_sub(1);
+            if self.level & 0x80 != 0 {
+                return (End::Surface, o);
+            }
+        }
+        o.say(msg::TO_LEVEL);
+        let (v, c) = adc_daa(self.level, 0, false);
+        let _ = c;
+        o.bcd(v);
+        let end = self.finish(player, rng, sleep, false, &mut o, t);
+        (end, o)
+    }
+
+    /// 0x167F: every free slot 31..1 tries to place a creature on its level.
+    fn spawn(&mut self, rng: &mut CombatRng) {
+        for slot in (1..=31u8).rev() {
+            if self.m(mon::TYPE, slot) != 0 {
+                continue;
+            }
+            let x = ((rng.byte() & 7) << 1) | 1;
+            self.set_m(mon::X, slot, x);
+            let y = ((rng.byte() & 7) << 1) | 1;
+            self.set_m(mon::Y, slot, y);
+            let level = slot >> 1;
+            self.set_m(mon::LEVEL, slot, level);
+            if self.cell(level, x, y) != 0 {
+                continue;
+            }
+            let a = rng.byte() & 7;
+            if a == 7 || a * 2 > level {
+                continue;
+            }
+            let kind = a + 1;
+            self.set_m(mon::TYPE, slot, kind);
+            let hits = ((kind * 2).wrapping_add(level)).wrapping_mul(8) | 0x10;
+            self.set_m(mon::HITS, slot, hits);
+            let c = self.cell(level, x, y);
+            self.set_cell(level, x, y, c | kind);
+        }
+    }
+
+    /// 0x163C: the cell a monster would enter, or None (0xFF) off its level.
+    fn probe(&self, slot: u8, x: u8, y: u8) -> Option<u8> {
+        let level = self.m(mon::LEVEL, slot);
+        if level != self.level {
+            return None;
+        }
+        Some(self.cell(level, x, y))
+    }
+
+    /// 0x135F..0x14D8: spawn, monsters, torch, view, food.
+    fn phase(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, o: &mut TurnOut, t: &Tables) -> End {
+        self.spawn(rng);
+        for slot in (1..=31u8).rev() {
+            let kind = self.m(mon::TYPE, slot);
+            if kind == 0 {
+                continue;
+            }
+            let (mx, my) = (self.m(mon::X, slot), self.m(mon::Y, slot));
+            let mut sx = sign(self.x.wrapping_sub(mx));
+            let mut sy = sign(self.y.wrapping_sub(my));
+            if self.m(mon::HITS, slot) < 0x0F {
+                sx = 0u8.wrapping_sub(sx);
+                sy = 0u8.wrapping_sub(sy);
+            }
+            let mut dest = None;
+            for (nx, ny, d) in [(mx.wrapping_add(sx), my, sx), (mx, my.wrapping_add(sy), sy)] {
+                if d == 0 {
+                    continue;
+                }
+                if (nx, ny) == (self.x, self.y) {
+                    dest = Some(Err(()));
+                    break;
+                }
+                match self.probe(slot, nx, ny) {
+                    None => continue,
+                    Some(c) if c == 0 || (c != 0xFF && c & 0x7F != 0) => {
+                        dest = Some(Ok((nx, ny)));
+                        break;
+                    }
+                    Some(_) => continue,
+                }
+            }
+            match dest {
+                Some(Err(())) => {
+                    if self.monster_attack(player, rng, sleep, slot, o) {
+                        return End::Death;
+                    }
+                }
+                Some(Ok((nx, ny))) => {
+                    let level = self.m(mon::LEVEL, slot);
+                    if self.cell(level, nx, ny) & 7 != 0 {
+                        continue;
+                    }
+                    self.set_m(mon::NEW_X, slot, nx);
+                    self.set_m(mon::NEW_Y, slot, ny);
+                    let c = self.cell(level, mx, my);
+                    self.set_cell(level, mx, my, c & 0xF0);
+                    self.set_m(mon::X, slot, nx);
+                    self.set_m(mon::Y, slot, ny);
+                    let c = self.cell(level, nx, ny);
+                    self.set_cell(level, nx, ny, c | kind);
+                }
+                None => {}
+            }
+        }
+        if self.light == 0 {
+            o.drv(drv::CLEAR_VIEW);
+            o.say(msg::DARK);
+        } else {
+            self.light -= 1;
+            if self.light == 0 {
+                o.say(msg::BURNED_OUT);
+            }
+        }
+        self.render(o, t);
+        o.drv(drv::SHOW);
+        let (f, b) = sbb_das(player[p::FOOD + 2], 0x10, false);
+        player[p::FOOD + 2] = f;
+        let (f, b) = sbb_das(player[p::FOOD + 1], 0, b);
+        player[p::FOOD + 1] = f;
+        let (f, b) = sbb_das(player[p::FOOD], 0, b);
+        player[p::FOOD] = f;
+        if b {
+            return End::Death;
+        }
+        End::Turn
+    }
+
+    /// 0x1508. True when the party dies.
+    fn monster_attack(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, slot: u8, o: &mut TurnOut) -> bool {
+        let same = self.m(mon::LEVEL, slot) == self.level;
+        if rng.byte() < 0x40 {
+            if !same {
+                return false;
+            }
+            match self.m(mon::TYPE, slot) {
+                2 => {
+                    if self.light != 0 {
+                        o.say(msg::TORCH_BLOWN);
+                        self.light = 0;
+                    }
+                    return false;
+                }
+                5 => {
+                    o.say(msg::GREMLIN);
+                    let (f, b) = sbb_das(player[p::FOOD], 1, false);
+                    player[p::FOOD] = f;
+                    return b;
+                }
+                7 => {
+                    o.say(msg::MAGIC);
+                    *sleep = rng.byte() & 7;
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if !same {
+            return false;
+        }
+        let r = rng.byte();
+        if r & 0x80 != 0 || (r & 7) < player[p::ARMOUR] {
+            return false;
+        }
+        o.drv(drv::SOUND);
+        o.drv(drv::SOUND);
+        let damage = (self.level.wrapping_mul(4) & 0x77).wrapping_add(rng.byte() & 0x77);
+        sub2(player, p::HITS, damage)
+    }
+
+    /// 0x6200: the view bytes, and with a lit torch the picture.
+    pub fn render(&mut self, o: &mut TurnOut, t: &Tables) {
+        if self.light != 0 {
+            let rows = self.gather();
+            draw(&rows, o, t);
+        }
+        self.view_bytes();
+    }
+
+    pub fn view_bytes(&mut self) {
+        let l = self.level;
+        self.view = [self.cell(l, self.x, self.y), self.cell(l, self.x.wrapping_add(self.dx), self.y.wrapping_add(self.dy)), self.cell(l, self.x.wrapping_sub(self.dx), self.y.wrapping_sub(self.dy))];
+    }
+
+    /// 0x6278: eight rows of left/centre/right cells and the centre monsters.
+    pub fn gather(&self) -> Rows {
+        let (dx, dy, l) = (self.dx, self.dy, self.level);
+        let mut lp = (self.x.wrapping_add(dy), self.y.wrapping_sub(dx));
+        let mut cp = (self.x, self.y);
+        let mut rp = (self.x.wrapping_sub(dy), self.y.wrapping_add(dx));
+        let mut r = Rows::default();
+        for d in 0..8 {
+            let (x, y) = (lp.0 & 0x3F, lp.1 & 0x3F);
+            lp = (x.wrapping_add(dx), y.wrapping_add(dy));
+            r.left[d] = self.cell(l, x, y) & 0xF0;
+            let (x, y) = (cp.0 & 0x3F, cp.1 & 0x3F);
+            cp = (x.wrapping_add(dx), y.wrapping_add(dy));
+            let c = self.cell(l, x, y);
+            r.centre[d] = c & 0xF0;
+            r.monster[d] = c & 7;
+            let (x, y) = (rp.0 & 0x3F, rp.1 & 0x3F);
+            rp = (x.wrapping_add(dx), y.wrapping_add(dy));
+            r.right[d] = self.cell(l, x, y) & 0xF0;
+        }
+        r
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Rows {
+    pub left: [u8; 8],
+    pub centre: [u8; 8],
+    pub right: [u8; 8],
+    pub monster: [u8; 8],
+}
+
+/// The perspective tables read from the owned EXE (CS 0x620D..0x6290,
+/// file 0x640D..) and the monster picture (MONSTERS + driver offsets).
+#[derive(Debug, Clone)]
+pub struct Tables {
+    raw: Vec<u8>,
+    /// Point streams per distance 1..7: (x, y, colour index 0..7).
+    pub monster: Vec<Vec<(u8, u8, u8)>>,
+    /// Driver colour table for those indices.
+    pub monster_colours: [u8; 8],
+}
+
+pub const TABLE_CS: u16 = 0x620D;
+pub const TABLE_LEN: usize = 0x90;
+
+impl Tables {
+    pub fn from_exe(exe: &[u8]) -> Option<Self> {
+        let start = TABLE_CS as usize + 0x200;
+        let raw = exe.get(start..start + TABLE_LEN)?.to_vec();
+        Some(Tables { raw, monster: vec![Vec::new(); 8], monster_colours: [15, 2, 4, 12, 9, 0, 0, 0] })
+    }
+
+    /// Driver 0x24 (owned `ega.drv`): distance 1 starts at MONSTERS offset 0,
+    /// others at the driver byte table at 0xD6 + distance; each point is
+    /// x (0 ends), then colour<<5 | y, drawn as a 4×4 block at (4x, 4y).
+    pub fn with_monster(mut self, monsters: &[u8], driver: &[u8]) -> Self {
+        for d in 1..8usize {
+            let start = if d == 1 { 0 } else { driver.get(0xD6 + d).copied().unwrap_or(0) as usize };
+            let mut pts = Vec::new();
+            let mut i = start;
+            while let Some(&x) = monsters.get(i) {
+                if x == 0 {
+                    break;
+                }
+                let b = monsters.get(i + 1).copied().unwrap_or(0);
+                pts.push((x, b & 0x1F, b >> 5));
+                i += 2;
+            }
+            self.monster[d] = pts;
+        }
+        if let Some(c) = driver.get(0xF1..0xF9) {
+            self.monster_colours.copy_from_slice(c);
+        }
+        self
+    }
+
+    fn at(&self, cs: u16, d: u8) -> u8 {
+        self.raw.get((cs - TABLE_CS) as usize + d as usize).copied().unwrap_or(0)
+    }
+}
+
+/// The 0x69B3 pen: start (x1,y1) = DS:0x479/0x47A, end = 0x47B/0x47C.
+struct Pen<'a> {
+    x1: u8,
+    y1: u8,
+    x2: u8,
+    y2: u8,
+    o: &'a mut TurnOut,
+}
+
+impl Pen<'_> {
+    /// 0x69B3: the original stepping line. The start pixel is not plotted;
+    /// the pen ends on the last plotted pixel.
+    fn line(&mut self) {
+        self.o.lines.push([self.x1, self.y1, self.x2, self.y2]);
+        if self.x2 == self.x1 && self.y2 == self.y1 {
+            return;
+        }
+        let (adx, sx) = if self.x2 >= self.x1 { (self.x2 - self.x1, 1u8) } else { (self.x1 - self.x2, 0xFF) };
+        let (ady, sy) = if self.y2 >= self.y1 { (self.y2 - self.y1, 1u8) } else { (self.y1 - self.y2, 0xFF) };
+        let (major, minor, xmajor) = if adx >= ady { (adx, ady, true) } else { (ady, adx, false) };
+        let mut count = major;
+        let mut err = major >> 1;
+        loop {
+            err = err.wrapping_add(minor);
+            if err >= major {
+                err -= major;
+                if xmajor {
+                    self.y1 = self.y1.wrapping_add(sy);
+                } else {
+                    self.x1 = self.x1.wrapping_add(sx);
+                }
+            }
+            if xmajor {
+                self.x1 = self.x1.wrapping_add(sx);
+            } else {
+                self.y1 = self.y1.wrapping_add(sy);
+            }
+            self.o.plots.push((self.x1, self.y1));
+            count = count.wrapping_sub(1);
+            if count == 0 {
+                break;
+            }
+        }
+    }
+}
+
+/// 0x6344 and 0x6AED.
+fn draw(r: &Rows, o: &mut TurnOut, t: &Tables) {
+    o.drv(drv::CLEAR_VIEW);
+    let mut pen = Pen { x1: 0, y1: 0, x2: 0, y2: 0, o };
+    let mut d: u8 = 0;
+    front(&mut pen, t, d);
+    'rows: loop {
+        let c = r.centre[d as usize];
+        if c & 0x80 != 0 {
+            front(&mut pen, t, d);
+            if c & 0x40 == 0 || c & 0x20 != 0 {
+                break 'rows;
+            }
+            door_front(&mut pen, t, d);
+            if d != 0 {
+                break 'rows;
+            }
+            d += 1;
+            if d >= 8 {
+                break 'rows;
+            }
+            continue;
+        }
+        if c & 0x20 != 0 {
+            ladder_down(&mut pen, t, d);
+        }
+        if c & 0x10 != 0 {
+            ladder_up(&mut pen, t, d);
+        } else if c & 0x40 != 0 {
+            chest(&mut pen, t, d);
+        }
+        let l = r.left[d as usize];
+        if l & 0x80 == 0 {
+            left_open(&mut pen, t, d);
+        } else {
+            left_wall(&mut pen, t, d);
+            if l & 0x40 != 0 && l & 0x20 == 0 {
+                left_door(&mut pen, t, d);
+            }
+        }
+        let rr = r.right[d as usize];
+        if rr & 0x80 == 0 {
+            right_open(&mut pen, t, d);
+        } else {
+            right_wall(&mut pen, t, d);
+            if rr & 0x40 != 0 && rr & 0x20 == 0 {
+                right_door(&mut pen, t, d);
+            }
+        }
+        d += 1;
+        if d >= 7 {
+            break;
+        }
+    }
+    // 0x6AED: the nearest monster in front, distance 1 up to the last row drawn.
+    let limit = d.wrapping_add(1);
+    for di in 1..limit {
+        let kind = r.monster.get(di as usize).copied().unwrap_or(0);
+        if kind != 0 {
+            pen.o.driver.push((drv::MONSTER, di as u16, kind));
+            break;
+        }
+    }
+}
+
+macro_rules! seq {
+    ($pen:ident, $t:ident, $d:ident; $($f:ident = $cs:expr),* ) => {{
+        $( $pen.$f = $t.at($cs, $d); )*
+    }};
+}
+
+/// 0x6625: rectangle at depth d.
+fn front(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x620D, y1 = 0x6221, y2 = 0x6221, x2 = 0x6217);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6229);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x620D);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6221);
+    pen.line();
+}
+/// 0x668D.
+fn door_front(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x620E, x2 = 0x620E, y1 = 0x6229, y2 = 0x6222);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6218);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6229);
+    pen.line();
+}
+/// 0x6491.
+fn left_open(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x620D, x2 = 0x620D, y1 = 0x6221, y2 = 0x6229);
+    pen.line();
+    seq!(pen, t, d; y1 = 0x6222, y2 = 0x6222, x2 = 0x620E);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x622A);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x620D);
+    pen.line();
+}
+/// 0x6504.
+fn right_open(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x6217, x2 = 0x6217, y1 = 0x6221, y2 = 0x6229);
+    pen.line();
+    seq!(pen, t, d; y1 = 0x6222, y2 = 0x6222, x2 = 0x6218);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x622A);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6217);
+    pen.line();
+}
+/// 0x6577.
+fn left_wall(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x620D, x2 = 0x620E, y1 = 0x6221, y2 = 0x6222);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x620D, y2 = 0x6229, y1 = 0x622A);
+    pen.line();
+}
+/// 0x65CE.
+fn right_wall(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x6217, x2 = 0x6218, y1 = 0x6221, y2 = 0x6222);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6217, y2 = 0x6229, y1 = 0x622A);
+    pen.line();
+}
+/// 0x66E2.
+fn left_door(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x6231, x2 = 0x6231, y1 = 0x6251, y2 = 0x6222);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6239, y2 = 0x6261);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6259);
+    pen.line();
+}
+/// 0x673F.
+fn right_door(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x6241, x2 = 0x6241, y1 = 0x6251, y2 = 0x6222);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6249, y2 = 0x6261);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6259);
+    pen.line();
+}
+/// 0x6794.
+fn ladder_down(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x6232, x2 = 0x623A, y1 = 0x6279, y2 = 0x6281);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x624A);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6242, y2 = 0x6279);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6232);
+    pen.line();
+    rails(pen, t, d);
+}
+/// 0x680C.
+fn ladder_up(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x6232, x2 = 0x623A, y1 = 0x6269, y2 = 0x6271);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x624A);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6242, y2 = 0x6269);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6232);
+    pen.line();
+    rails(pen, t, d);
+}
+/// 0x6884: the two vertical rails at x 0x7F and 0x80.
+fn rails(pen: &mut Pen, t: &Tables, d: u8) {
+    for x in [0x7F, 0x80] {
+        pen.x1 = x;
+        pen.x2 = x;
+        seq!(pen, t, d; y1 = 0x6269, y2 = 0x6279);
+        pen.line();
+    }
+}
+/// 0x68CB.
+fn chest(pen: &mut Pen, t: &Tables, d: u8) {
+    seq!(pen, t, d; x1 = 0x620F, y1 = 0x6289, y2 = 0x6289, x2 = 0x621A);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6251);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x620F);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6289);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6210, y2 = 0x6259);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x6219);
+    pen.line();
+    seq!(pen, t, d; y2 = 0x6289);
+    pen.line();
+    seq!(pen, t, d; x2 = 0x621A, y2 = 0x6251);
+    pen.line();
+    seq!(pen, t, d; x1 = 0x621A, y1 = 0x6289, x2 = 0x6219, y2 = 0x6259);
+    pen.line();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quiet() -> (Crawl, Vec<u8>, CombatRng, Tables) {
+        let t = Tables::from_exe(&vec![0; TABLE_CS as usize + 0x200 + TABLE_LEN]).unwrap();
+        // Level 0 open floor, no monsters, a full larder.
+        let mut player = vec![0u8; 0x100];
+        player[p::FOOD] = 0x99;
+        (Crawl::enter(vec![0; 4096], vec![0; 256], 5), player, CombatRng { state: [0; 6] }, t)
+    }
+
+    #[test]
+    fn enter_faces_east_at_five_five() {
+        let (c, ..) = quiet();
+        assert_eq!((c.x, c.y, c.dx, c.dy, c.level), (5, 5, 1, 0, 0));
+    }
+
+    #[test]
+    fn turns_rotate_the_facing() {
+        let (mut c, mut player, mut rng, t) = quiet();
+        let mut sleep = 0;
+        c.key(&mut player, &mut rng, &mut sleep, Key::Left, &t);
+        assert_eq!((c.dx, c.dy), (0, 0xFF));
+        c.key(&mut player, &mut rng, &mut sleep, Key::Right, &t);
+        assert_eq!((c.dx, c.dy), (1, 0));
+        c.key(&mut player, &mut rng, &mut sleep, Key::Right, &t);
+        assert_eq!((c.dx, c.dy), (0, 1));
+    }
+
+    #[test]
+    fn klimb_from_level_zero_leaves_the_dungeon() {
+        let (mut c, mut player, mut rng, t) = quiet();
+        let i = index(0, 5, 5);
+        c.cells[i] = 0x10;
+        c.view_bytes();
+        let mut sleep = 0;
+        let (end, _) = c.ladder(&mut player, &mut rng, &mut sleep, true, &t);
+        assert_eq!(end, End::Surface);
+    }
+}

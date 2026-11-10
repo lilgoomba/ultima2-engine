@@ -57,5 +57,6 @@ pub mod generation;
 pub mod items;
 
 pub mod cadence;
+pub mod crawl;
 pub mod doors;
 pub mod rocket;
