@@ -959,8 +959,12 @@ space travel and Minax progression are still not established end-to-end.
   EXE NUL list at file0x1D6A. Zero is a real free clue, not cancellation.
 * O asks direction, chooses an active NPC slot31..1, then asks one digit and
   pays digit*100. Outdoors is not categorically excluded by O. No NPC means no
-  payment. A normal NPC only thanks the player. Special rewards require map
-  digits3/2 and an NPC behavior with its high bit set.0x81 requires>=500 and
+  payment. A normal NPC only thanks the player. Special rewards require the active map's tens digit to be3 and ones digit to be2
+  (MAPX32, the Aftermath town) and an NPC behavior with its high bit set. The same
+  high-bit clerks also stand in MAPX22 (New San Antonio,1990); an offer there only
+  thanks the player and keeps the gold. That is original behavior, confirmed by
+  replaying the official Hotel California keystrokes (O, direction, offer9, then
+  attribute1 or2, selectable mode on) in both the original and the engine. 0x81 requires>=500 and
   sets weapon9 count to1;0x82 requires>=500 and the quest flag, then sets ring
   count1 (the payment is retained even if the quest is not yet earned).0x83
   consumes a random byte and increments weapon1..8 modulo100, including for
@@ -1021,7 +1025,10 @@ PLAYER0x36 is DS0x6C minus buffer base0x36; NPC behavior is DS0x1D7+slot.
 Local original-execution comparisons cover11,056 service cases (full PLAYER,
 all six random-state bytes, input consumption, completion and reply selector),
 including every random byte for pub tips, all high-HP tribute tiers, and both
-hotel modes/attribute-cap paths.576 further original executions cover actual
+hotel modes/attribute-cap paths. A further209 original executions cover the
+selectable Hotel California path (including offer9 then attribute1 or2, and every
+offer/attribute digit pair) on both MAPX22 and MAPX32, plus the official run's
+pre-offer PLAYER loadout.576 further original executions cover actual
 owned NPC records/text plus explicit quest-flag gates. Their text comparison
 ignores whitespace/pacing; PLAYER comparison is exact. UI/delays are bypassed
 without bypassing payment/reward/attribute logic. T's saved-target precondition

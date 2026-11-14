@@ -376,6 +376,37 @@ mod tests {
         }
     }
     #[test]
+    fn special_offers_are_gated_to_the_aftermath_town() {
+        // Official Hotel California keystrokes: offer 9, then attribute 1 or 2.
+        // MAPX22 only thanks; MAPX32 trains. Matches the original executions.
+        let mut rng = CombatRng::seeded(1);
+        let mut p = player();
+        p.set_gold(3207);
+        p.set_byte(off::STR, 0x31);
+        p.set_byte(off::AGI, 0x44);
+        let mut s = ServiceSession::new(ServiceKind::Offer { behavior: 0x84 }, &mut p, MapId::parse("MAPX22").unwrap(), rules(true), None).unwrap();
+        assert_eq!(s.input(&mut p, b'9', &mut rng), Some(ServiceOutcome::ThankYou));
+        assert_eq!(p.gold(), 2307);
+        assert_eq!(p.byte(off::STR), 0x31);
+        assert_eq!(p.byte(off::AGI), 0x44);
+
+        let mut p = player();
+        p.set_gold(3207);
+        p.set_byte(off::STR, 0x31);
+        p.set_byte(off::AGI, 0x44);
+        let mut s = ServiceSession::new(ServiceKind::Offer { behavior: 0x84 }, &mut p, MapId::parse("MAPX32").unwrap(), rules(true), None).unwrap();
+        assert_eq!(s.input(&mut p, b'9', &mut rng), None);
+        assert_eq!(p.gold(), 2307);
+        assert_eq!(s.input(&mut p, b'1', &mut rng), Some(ServiceOutcome::Training));
+        assert_eq!(p.byte(off::STR), 0x67);
+        assert_eq!(p.byte(off::AGI), 0x44);
+        p.set_gold(3207);
+        let mut s = ServiceSession::new(ServiceKind::Offer { behavior: 0x84 }, &mut p, MapId::parse("MAPX32").unwrap(), rules(true), None).unwrap();
+        assert_eq!(s.input(&mut p, b'9', &mut rng), None);
+        assert_eq!(s.input(&mut p, b'2', &mut rng), Some(ServiceOutcome::Training));
+        assert_eq!(p.byte(off::AGI), 0x80);
+    }
+    #[test]
     fn quest_rewards_have_exact_gates_and_overwrite_not_increment() {
         let mut rng = CombatRng::seeded(1);
         for behavior in [0x81, 0x82] {
