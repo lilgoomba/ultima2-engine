@@ -441,6 +441,22 @@ a crash between renames can still leave mixed snapshots. Tests use synthetic
 folders and a temporary copy of the owned save; the owned original is never
 written by tests.
 
+**When PLAYER is written, and when it is not.** Mid-game writes go only
+through Q. In the owned Upgrade EXE the save routine (0x7D4E) has a single
+near-call, from the Q path (call at 0x404A), after the outdoors check and
+the "One moment please!" text. The other write is accepting a new
+character (Y): that path writes `PLAYER.U2/PLAYER` and resets the fourteen
+outdoor world snapshots, and is a separate routine. Death does not write
+(the death path clears hits, food, gold and experience in memory only; Q
+after death is refused). Esc and Alt-X quit without writing. Entering or
+leaving a settlement, dungeon or time door loads a map; it does not save.
+The packaged AppImage matches this: on a temporary copy of the game dir,
+walking leaves `PLAYER.U2/PLAYER` unchanged; Q updates it; SIGTERM, SIGKILL
+and Escape-to-quit leave it unchanged. There is no process-exit or
+signal-kill flush. A 14 Nov official-run overwrite at 15:39 PST was a Q
+(`Quit or save game.` / `One moment please!`) issued by the playthrough
+driver after a wipe, not an exit flush.
+
 Setters currently saturate resources at 9999 and counts at 99; this is a
 conservative engine policy, **not a verified universal original overflow
 rule**. Per-command decimal carry/wrap behavior still needs tracing.
