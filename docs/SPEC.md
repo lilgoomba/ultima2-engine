@@ -1190,6 +1190,40 @@ continuous flight, heading changes, failed/successful landing, modal Q/Escape,
 unchanged food/frozen door clock, landed save/resume and X on temporary copies.
 These are functional SDL tests under Xvfb, NOT normal-desktop readability proof.
 
+**Focused thief-economy audit (2026-11-14).** Hours of official-run surface
+hunting for Strange Coins and Tri-lithium had been net-zero or net-negative,
+which looked suspicious for a game that real players finish. The existing
+`combat.tsv` sample (4,000 original executions) still matches the engine in
+full, but it only contained eight thief kills and eleven steal-like inventory
+changes, so it did not systematically cover the economy. A focused outside-repo
+fixture (`u2-reference/fixtures/thief-economy.tsv`, 1,007 original executions)
+was generated for: every kill-reward index 0–15 (zero awards nothing, so no
+Ring drop), the independent tool roll, a packed-decimal wrap at 99, a steal
+from every Ztats item slot 0–15 including the Ring, empty-slot no-ops, fighter
+(0xF0) helm/torch and wizard (0xF8) wand/staff and guard (0x60) key rewards,
+and all nine outdoor spawn-counter branches. The engine matched the original
+on every comparison (full PLAYER, MAP, MON, RNG and status bytes), including
+the earlier 4,000-row suite. There is no steal, reward or spawn mismatch to
+fix.
+
+The observed drain is original behaviour plus route loadout, not a bug.
+A thief that reaches its normal-attack branch has a 1/4 chance to pick a
+random item index 0–15 and decrement it only if that Ztats byte is nonzero
+(tools, keys and torches sit outside that range and cannot be stolen). A
+thief kill makes an independent tool roll, then masks the next random byte
+to 0–15. The official character still had raw strength 0x31 and raw agility
+0x44 (never trained at Hotel California), so about half of attacks miss and
+a sword needs two or more hits, plus misses, to drop a 32-hit thief; with
+14 of 16 item slots filled, almost every successful steal roll takes
+something. Public walkthroughs treat dungeon and tower level-15 chests as
+the primary Tri-lithium source (thieves can drop it, but that is optional on
+Western ports) and Hotel California training as a normal mid-game step.
+Strange Coins have no shop or quest source; the usual advice is a controlled
+thief fight (for example the one just inside Le Jester) after attributes
+are raised. The official route now trains strength and agility at the hotel
+before any more coin or Tri hunting, then prefers a level-15 chest crawl
+for the four Tri-lithium.
+
 ## 21. Rocket launch, space navigation and landing (2026-11-09)
 
 Independently studied by executing owned Upgrade routines outside this
