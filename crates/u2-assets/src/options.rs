@@ -67,7 +67,7 @@ const WIDTH: usize = 36;
 /// headings, the labels, the selected value and the notes.
 const HEAD: u8 = 2;
 const LABEL: u8 = 0;
-const VALUE: u8 = 5;
+const VALUE: u8 = 2;
 const SELECTED: u8 = 4;
 const NOTE: u8 = 6;
 
