@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete**, dungeon/tower crawl milestone (2026-11-09).
+Status: **NO-GO / incomplete**, official packaged playthrough in progress (updated 2026-11-20, America/Los_Angeles). The dungeon/tower crawl and the natural route through Planet X and the Ring are done; the official Minax slay and ending have not been reached. Do not declare GO while stand-ins remain.
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -43,8 +43,8 @@ playable progression. Never publish a release or change visibility without appro
 | Z)tats screen | REFERENCE + TESTED (1,500 original runs: every character, position, attribute; §28); STAGED GUI | Glyphs are a public-domain 8x8 font, not the BIOS font; screen scaled into the window; scroll path unit-tested only |
 | Title menu P/C, no-character/replace prompts, player generation, start record, world reset | REFERENCE + TESTED (4,000 original sessions, screens before every read); STAGED GUI | Title intro pictures and D demonstration missing; text screen shown in window title (no original font); natural playthrough from a fresh character |
 | Death, Alt-R/Alt-M/Alt-X recovery | REFERENCE + TESTED (500 death executions; all engine death paths use 0x0E62 rules); STAGED GUI | Message-area scrolling/presentation; natural death during real play |
-| Minax: castle cries, teleport on hit, slaying, ending (destruction, MAPX30, endless flyover) | REFERENCE + TESTED (fire.tsv A/T rows; 200 ending runs to the first flyover frame; §27); owned host test; STAGED GUI (Minax hits cut in a temp copy) | Natural route to Minax (prerequisites to enter/survive the castle) unverified; ending text in the window title; flyover timing per §22 not measured |
-| Fresh-character-to-Minax packaged run | **UNTESTED, blocked** | Complete the mandatory run below, without cheats |
+| Minax: castle cries, teleport on hit, slaying, ending (destruction, MAPX30, endless flyover) | REFERENCE + TESTED (fire.tsv A/T rows; 200 ending runs to the first flyover frame; §27); owned host test; STAGED GUI (Minax hits cut in a temp copy). Official packaged run: first castle attempt 2026-11-14 died unsaved after one teleport (old driver fought packed 255-HP courtyard/throne guards and did not follow the verified x/y-swap). Driver reworked around the swap rule, multi-guard avoidance, and a full ending wait. Official CP7 (20:32:43 Pacific) archived a 9930/1021/42 Ring-in-hand state at the era-0 door. A later official Q on 2026-11-14 21:16:11 Pacific superseded it (not a rewind): MAPX30 (34,21) in the plane, 9907 hits, 840 food, 515 gold, Ring 1, coins 0. | Natural slay and ending on the official packaged AppImage still unverified. Ending text is in the window title; flyover timing per §22 is not measured. |
+| Fresh-character-to-Minax packaged run | **IN PROGRESS, not complete** (official AppImage `9884450`, SHA256 `00cd7d63c718a0f4f174cf3248110a6fbdff09ec8b4028ce5e6ecba0f93c659f` as recorded; engine HEAD still `613ede5`; Male Elf Fighter “Avatar”, trained STR 0x67 / AGI 0x80, ready 5/5). Checkpoints 01–07 exist under `u2-reference/playthrough/runs/run1/checkpoints/`. CP7 `07-minax-prep` (2026-11-14 20:32:43 Pacific, MAPX30 (55,48), 9930/1021/42, Ring 1, coins 0) is archived. The current official Q is later the same evening, 21:16:11 Pacific, MAPX30 (34,21) in the plane, 9907/840/515, Ring 1, coins 0 (hits/food a little lower, gold raised for a Ring re-offer reserve). Planet X was cleared with 3 coins + cap hits; the Ring was earned legitimately. The ending has not been reached. Official Minax attempts from CP7 on 2026-11-14 (20:35–20:56 Pacific) did not get a Ring-safe castle entry: the Pangea courtyard doors are 255-HP guards; a 0xfc thief can occupy the door on the same turn a guard is killed (try 32 killed a 0x34 at 9045 hits, then occ became 0xfc before the step); fighting that thief can steal Ztats slot 0, the Ring (original behavior per the 14 Nov thief-economy audit — kill-reward index 0 awards no Ring, but a steal can take slot 0). Try 8 entered MAPX03 at 7099 hits with ring 0 after four steals and was discarded unsaved. All four doors have four refill neighbours; north is still the shortest grass approach. The Ring can be re-earned for 500 gold at the MAPX32 0x82 clerk if quest flag 0x36 is set (the flag is not cleared by a steal; the reward overwrites item 0 to 1). Outdoor coin hunts after CP7 (including a 21:16 pad that lost the Ring unsaved, then a clean resume and Q of the 9907/840/515 state, and later hunts with 0 kills) have not yet produced a Strange Coin, so N)egate Time is not yet available for the gate. | Get 3–4 Strange Coins safely from the current official Q, then run the official Minax fight with N)egate Time at the north gate and the reworked driver; let destroy/Earth/flyover play fully, and keep evidence (ending screenshots, logs, all checkpoint saves). Then re-evaluate stand-ins before any GO. |
 
 ## Regression scenarios per milestone
 
@@ -136,19 +136,36 @@ Record artifact hash/commit, start settings, route/actions, checkpoints and
 outcomes in a dated playtest report outside copyrighted-data commits.
 
 - [x] Create character through UI; chosen stats/start record verified against original executions.
-- [ ] Survive, earn food/gold/equipment, transact and converse naturally.
-- [ ] Use time doors to reach required eras; save, exit/relaunch, resume en route.
-- [ ] Acquire required keys/tools/vehicle items legitimately; board/use/disembark.
-- [ ] Complete necessary dungeon/tower and spell/item progression authentically.
-- [ ] Launch, navigate to required planets, land, converse/earn prerequisite,
-  return; save/resume without losing craft, map mutations or quest state.
-- [ ] Obtain the ring and required weapon/other prerequisites by actual transactions.
-- [ ] Reach Minax; survive original encounter rules; trigger and verify ending.
-- [ ] Repeat critical checkpoints with save/relaunch/resume, including before ending.
+- [x] Survive, earn food/gold/equipment, transact and converse naturally.
+- [x] Use time doors to reach required eras; save, exit/relaunch, resume en route.
+- [x] Acquire required keys/tools/vehicle items legitimately; board/use/disembark.
+- [x] Complete necessary dungeon/tower and spell/item progression authentically. (Fighter: L15 crawl for Tri; no spells.)
+- [x] Launch, navigate to required planets, land, converse/earn prerequisite,
+  return; save/resume without losing craft, map mutations or quest state. (Planet X / Father Antos, official CP4.)
+- [x] Obtain the ring and required weapon/other prerequisites by actual transactions. (Official CP5.)
+- [ ] Reach Minax; survive original encounter rules; trigger and verify ending. (Castle entered once; first official attempt died unsaved. A second official attempt is prepared, but coins for a gate freeze have not been secured. Ending not reached.)
+- [ ] Repeat critical checkpoints with save/relaunch/resume, including before ending. (01–07 exist and have been resumed; a pre-ending Q after a successful Minax approach has not happened.)
 - [ ] Verify no original master files changed and no original data packaged.
 
 Only this completed run, together with passing regressions and no remaining
 progression-blocking stand-ins, permits “full working engine.” It has NOT happened.
+
+Remaining stand-ins and presentation gaps (none of these are waived):
+
+- Ending text is shown in the window title, not the original text panel.
+- Flyover timing versus DOS/DOSBox is not measured (§22).
+- Title intro pictures are missing.
+- The D demonstration is missing.
+- Sound is not implemented.
+- Glyphs use a public-domain 8×8 font, not the BIOS/CGA font.
+- Starfield visuals are not reproduced.
+- Message-area scrolling and long-clue presentation are not at parity.
+- Dungeon monster-picture output is not fixture-compared.
+- Direction idle timeouts are unimplemented.
+- Some letters below ground remain provisional.
+- CGA view colours and the original text panel are not at parity.
+- Windows/macOS packaged interactive play is not verified.
+- The official packaged Minax slay and ending have not been recorded yet.
 
 ## Reproducible quality gate
 
@@ -198,13 +215,19 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-The uncheated full playthrough, prepared in bounded steps: (1) a route study
-from the original data (what Minax's castle requires: time-door eras, the
-quest items, ring/blue tassles, ship/plane/rocket legs, money and equipment
-checkpoints), written as a checklist; (2) a scripted packaged run driver that
-plays from a fresh character using only legitimate commands, saving and
-resuming at each checkpoint; (3) close the gaps that run exposes (remaining
-letters below ground, the dungeon monster picture fixture, direction idle
-timeouts, message presentation). The title intro pictures, the D
-demonstration and DOSBox pacing measurement remain open. Keep every step
-evidence-backed.
+From the current official Q (2026-11-14 21:16:11 Pacific, MAPX30 (34,21),
+9907/840/515, Ring 1, coins 0), get 3–4 Strange Coins by a safe, isolated
+thief fight without Q-saving a ringless or worse-item state (re-earn the Ring
+at MAPX32 first if a steal happens and gold allows). Then run the official
+Minax fight on AppImage `9884450` with the reworked `minax()` driver, N)egating
+Time at the north gate so the door kill and step finish before a thief or
+guard walks onto the tile: follow her after each
+teleport by the verified swap rule (new position is the old x/y transposed),
+avoid multi-guard volleys, take the shortest safe path, and do not Q inside
+the castle. If a fidelity question comes up (teleport, castle volleys, aura),
+verify it against the original before blaming the driver. When she dies, let
+destroy / Earth / flyover play fully and keep screenshots under
+`runs/run1/ending/`, plus logs and all checkpoint saves. Then re-evaluate
+this document. The title intro pictures, the D demonstration, sound, fonts,
+and DOSBox pacing measurement remain open. Keep every step evidence-backed.
+Do not declare GO while stand-ins remain.
