@@ -1,6 +1,7 @@
 //! Ground craft only, independently implemented from SPEC §19.
 //! Launch/airborne/space rules are explicitly separate, not guessed here.
 use crate::map::{MapId, Terrain, WorldMap};
+use crate::qol::FoodMeter;
 use crate::rules::{can_step, TransportKind, FOOT_MOVE_HUNDREDTHS, HORSE_MOVE_HUNDREDTHS, PLANE_MOVE_HUNDREDTHS};
 use crate::save::PlayerRecord;
 
@@ -80,26 +81,40 @@ fn kill(p: &mut PlayerRecord) {
 /// Resolve hazards BEFORE paralysis, then food BEFORE passability. Position,
 /// era loading and the one AI phase are owned by PlayState/the binary.
 pub fn attempt(p: &mut PlayerRecord, kind: TransportKind, raw: u8, paralyzed: bool) -> GroundAttempt {
+    attempt_with(p, kind, raw, paralyzed, false, &mut FoodMeter::default())
+}
+
+/// [`attempt`] under the engine options (docs/ENHANCEMENTS.md): `god` keeps
+/// Hits from falling and turns starvation into an empty larder, and `food`
+/// decides what the step's food cost really is. With `god` off and the
+/// default meter this is exactly the original.
+pub fn attempt_with(p: &mut PlayerRecord, kind: TransportKind, raw: u8, paralyzed: bool, god: bool, food: &mut FoodMeter) -> GroundAttempt {
     let terrain = Terrain::from_tile_id(raw / 4);
     let damage = match terrain {
         Terrain::Swamp => 5,
         Terrain::Forcefield if p.item(0) == 0 => 1000,
         _ => 0,
     };
-    if p.hits() < damage {
-        kill(p);
-        return GroundAttempt::Dead;
+    if !god {
+        if p.hits() < damage {
+            kill(p);
+            return GroundAttempt::Dead;
+        }
+        p.set_hits(p.hits() - damage);
     }
-    p.set_hits(p.hits() - damage);
     if paralyzed || kind == TransportKind::Rocket {
         return GroundAttempt::Blocked;
     }
-    let cost = movement_cost(kind);
+    let cost = food.charge(movement_cost(kind));
     if p.food_hundredths() < cost {
-        kill(p);
-        return GroundAttempt::Dead;
+        if !god {
+            kill(p);
+            return GroundAttempt::Dead;
+        }
+        p.set_food_hundredths(0);
+    } else {
+        p.set_food_hundredths(p.food_hundredths() - cost);
     }
-    p.set_food_hundredths(p.food_hundredths() - cost);
     if !can_step(terrain, kind) {
         return GroundAttempt::Blocked;
     }

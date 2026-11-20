@@ -8,12 +8,15 @@ use sdl2::pixels::PixelFormatEnum;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
+use u2_assets::config::{self, Config};
 use u2_assets::equipment::{EquipmentKind, Selection};
 use u2_assets::exe::Exe;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
 use u2_assets::map::{AnyMap, MapId, MapKind};
+use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
+use u2_assets::qol::{Qol, Wait};
 use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
@@ -29,6 +32,8 @@ struct Args {
     screenshot: Option<PathBuf>,
     map: Option<String>,
     preview: bool,
+    /// `--god`: God mode for this run (as the Ultima I engine's `--god`).
+    god: bool,
 }
 
 const USAGE: &str = "\
@@ -49,6 +54,10 @@ Pub/oracle/king services work. O + direction offers gold; hotel may ask attribut
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 C casts the ready spell; F fires a ship's cannons. Slaying Minax (MAPX03)
 runs the original ending (SPEC §27). Z shows the Z)tats screen. See SPEC.
+F1 opens the engine options (Gameplay: food use, God mode; Speed: turbo,
+message delay), none of them original behaviour and every default the
+original game; F4 toggles turbo. They are kept in
+~/.config/ultima2-engine/config.toml, never in PLAYER (see ENHANCEMENTS.md).
 Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
 shows the title menu: P plays the saved game, C generates a character (D, the
@@ -67,7 +76,8 @@ OPTIONS:
     --cols <n>            Visible columns (default 20)
     --rows <n>            Visible rows (default 10)
     --start <x,y>         Initial top-left cell
-    --screenshot <file>   Render one frame to a PNG and exit
+    --screenshot <file>   Render one frame to a PNG and exit (ignores the config)
+    --god                 God mode for this run (testing cheat; F1 > Gameplay)
     -h, --help            Show this help
 
 KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
@@ -78,7 +88,7 @@ R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignore
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false };
+    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false, god: false };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -99,6 +109,7 @@ fn parse_args() -> Result<Args, String> {
             "--screenshot" => a.screenshot = Some(val("--screenshot")?.into()),
             "--map" => a.map = Some(val("--map")?),
             "--preview" => a.preview = true,
+            "--god" => a.god = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -383,23 +394,132 @@ enum PlayEnd {
     Title,
 }
 
+/// The engine options of this run (docs/ENHANCEMENTS.md) and the config
+/// file they are kept in. Screenshot runs never read or write the file, so a
+/// rendered frame is always the original's.
+struct Settings {
+    qol: Qol,
+    path: Option<PathBuf>,
+}
+
+impl Settings {
+    fn load(a: &Args) -> Self {
+        let path = if a.screenshot.is_some() { None } else { config::default_path() };
+        let cfg = path.as_deref().map(Config::load).unwrap_or_default();
+        for w in &cfg.warnings {
+            eprintln!("config: {w}");
+        }
+        let mut qol = cfg.qol;
+        if a.god {
+            qol.god_mode = true;
+        }
+        Settings { qol, path }
+    }
+
+    /// Rewrite our keys in the file, keeping every other line it has.
+    fn save(&self) {
+        let Some(p) = &self.path else { return };
+        if p.exists() && std::fs::read_to_string(p).is_err() {
+            eprintln!("{}: not saved (the file cannot be read)", p.display());
+            return;
+        }
+        let mut c = Config::load(p);
+        c.qol = self.qol;
+        c.warnings.clear();
+        if let Err(e) = c.save(p) {
+            eprintln!("{}: {e}", p.display());
+        }
+    }
+
+    /// F4 (a key the original never reads): turbo on or off, saved at once.
+    fn toggle_turbo(&mut self) -> &'static str {
+        self.qol.turbo ^= true;
+        self.save();
+        if self.qol.turbo {
+            "Turbo on (F4)"
+        } else {
+            "Turbo off (F4)"
+        }
+    }
+}
+
+/// An SDL key as the options menu reads it.
+fn menu_key(k: Keycode) -> Option<u8> {
+    use u2_assets::options::keys;
+    Some(match k {
+        Keycode::Up | Keycode::Kp8 => keys::UP,
+        Keycode::Down | Keycode::Kp2 => keys::DOWN,
+        Keycode::Left | Keycode::Kp4 => keys::LEFT,
+        Keycode::Right | Keycode::Kp6 => keys::RIGHT,
+        Keycode::PageUp => keys::PGUP,
+        Keycode::PageDown => keys::PGDN,
+        Keycode::Tab => keys::TAB,
+        Keycode::Return | Keycode::KpEnter => keys::ENTER,
+        Keycode::Escape => keys::ESC,
+        _ => {
+            let c = k.into_i32();
+            if (0x20..0x7F).contains(&c) {
+                c as u8
+            } else {
+                return None;
+            }
+        }
+    })
+}
+
+/// One key while the options menu is open: false when it closes (F1, Enter
+/// or Esc). Every change is applied and saved at once, as in Ultima I.
+fn menu_event(menu: &mut OptionsMenu, settings: &mut Settings, k: Keycode) -> bool {
+    if k == Keycode::F1 {
+        return false;
+    }
+    let Some(key) = menu_key(k) else { return true };
+    match menu.key(key) {
+        MenuKey::Changed => {
+            settings.qol = menu.qol;
+            settings.save();
+            true
+        }
+        MenuKey::Close => false,
+        MenuKey::Stay => true,
+    }
+}
+
 /// Title menu / generation screen loop. The text screen is shown in the
 /// window title (presentation stand-in: no original font is available).
-fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd) -> Result<u2_assets::generation::Outcome, String> {
+fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd, settings: &mut Settings) -> Result<u2_assets::generation::Outcome, String> {
     use u2_assets::generation::Outcome;
     let blank = vec![0u8; (ui.fb_w * ui.fb_h * 3) as usize];
     let tc = ui.canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, ui.fb_w, ui.fb_h).map_err(|e| e.to_string())?;
+    let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
+    let mut menu: Option<OptionsMenu> = None;
     loop {
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-        tex.update(None, &blank, ui.fb_w as usize * 3).map_err(|e| e.to_string())?;
         ui.canvas.clear();
-        ui.canvas.copy(&tex, None, None)?;
+        if let Some(m) = menu.as_ref() {
+            text_tex.update(None, &text_frame(&m.draw(), &DEFAULT_TEXT_COLOURS, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            ui.canvas.copy(&text_tex, None, None)?;
+        } else {
+            tex.update(None, &blank, ui.fb_w as usize * 3).map_err(|e| e.to_string())?;
+            ui.canvas.copy(&tex, None, None)?;
+        }
         ui.canvas.present();
-        ui.canvas.window_mut().set_title(&format!("ultima2-engine  {}", text.join(" | "))).map_err(|e| e.to_string())?;
+        let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
+        ui.canvas.window_mut().set_title(&format!("ultima2-engine  {shown}")).map_err(|e| e.to_string())?;
         for ev in ui.events.poll_iter() {
             match ev {
                 Event::Quit { .. } => return Ok(Outcome::Exit),
+                Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
+                    if !menu_event(menu.as_mut().expect("open"), settings, k) {
+                        menu = None;
+                    }
+                }
+                // The engine's own keys, which the original never reads.
+                Event::KeyDown { keycode: Some(Keycode::F1), .. } => menu = Some(OptionsMenu::new(settings.qol)),
+                Event::KeyDown { keycode: Some(Keycode::F4), .. } => {
+                    settings.toggle_turbo();
+                }
                 Event::KeyDown { keycode: Some(k), keymod, .. } => {
                     let Some(key) = bios_key(k, keymod) else { continue };
                     let out = fe.key(t, key);
@@ -422,6 +542,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let texts = Texts::from_exe_bytes(&g.read("ULTIMAII.EXE").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32, a.scale)?;
+    let mut settings = Settings::load(a);
     // Testing overrides (--map, --start, --screenshot) go straight to play.
     let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
     loop {
@@ -432,7 +553,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
                 None => {
                     let player = PlayerRecord::parse(&saved).map_err(|e| e.to_string())?;
                     player.validate_for_play().map_err(|e| e.to_string())?;
-                    match run_outdoor(g, a, player, &mut ui)? {
+                    match run_outdoor(g, a, player, &mut ui, &mut settings)? {
                         PlayEnd::Quit => return Ok(()),
                         PlayEnd::Reload => continue,
                         PlayEnd::Title => {
@@ -445,7 +566,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
         } else {
             FrontEnd::title(&texts, &saved, &template)
         };
-        match front_end(&mut ui, &texts, &mut fe)? {
+        match front_end(&mut ui, &texts, &mut fe, &mut settings)? {
             Outcome::Exit => return Ok(()),
             Outcome::Created => {
                 g.write_new_character(&fe.record).map_err(|e| e.to_string())?;
@@ -807,6 +928,9 @@ fn crawl_frame(view: Option<&u2_assets::crawl::TurnOut>, tables: Option<&u2_asse
 }
 
 /// The Z)tats text screen (SPEC §28) as RGB at w×h (320×200 is exact).
+/// The text attributes' colours when the driver table is not at hand.
+const DEFAULT_TEXT_COLOURS: [u8; 8] = [11, 13, 15, 13, 12, 12, 9, 15];
+
 fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
     let frame = u2_assets::text::render(ops, colours);
     let mut out = vec![0u8; w * h * 3];
@@ -978,7 +1102,32 @@ impl Observer {
     }
 }
 
-fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> Result<PlayEnd, String> {
+/// How a space frame's wait is classed for the speed options: steering
+/// (it reads keys) is a poll, the launch and hyperwarp passages are
+/// text-and-animation waits.
+fn space_wait(st: &PlayState) -> Wait {
+    if st.space.as_ref().is_some_and(|s| s.reads_key()) {
+        Wait::Poll
+    } else {
+        Wait::Message
+    }
+}
+
+/// The ending's destruction is a text-and-animation wait; the endless
+/// flyover is paced like plane flight.
+fn ending_wait(st: &PlayState) -> Wait {
+    match st.ending.as_ref().map(|e| &e.stage) {
+        Some(u2_assets::ending::Stage::Flyover { .. }) => Wait::Poll,
+        _ => Wait::Message,
+    }
+}
+
+/// Frames run back to back in one host pass when a wait is scaled to zero
+/// (message delay None); with any non-zero period exactly one runs, as the
+/// original pacing has it.
+const ZERO_WAIT_BATCH: u32 = 32;
+
+fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, settings: &mut Settings) -> Result<PlayEnd, String> {
     // Game start (0x09E6): a zero calibration word becomes 0x00FF.
     if player.byte(0x3E) == 0 && player.byte(0x3F) == 0 {
         player.set_byte(0x3E, 0xFF);
@@ -1027,7 +1176,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut equipment: Option<EquipmentKind> = None;
     let mut yelling = false;
     let mut ztats_screen: Option<Vec<u2_assets::text::TextOp>> = None;
-    let text_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or([11, 13, 15, 13, 12, 12, 9, 15]);
+    let text_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
 
     let mut flight_keys = std::collections::VecDeque::new();
     let mut next_flight_poll = std::time::Instant::now();
@@ -1042,9 +1191,18 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
     let mut log = std::collections::VecDeque::new();
     let mut line_open = false;
     let mut observer = Observer::from_env();
+    // The options menu (F1): open over the game, which waits meanwhile.
+    let mut menu: Option<OptionsMenu> = None;
+    let mut menu_opened = std::time::Instant::now();
     loop {
+        // The engine options the game honours (docs/ENHANCEMENTS.md).
+        let q = settings.qol;
+        st.god_mode = q.god_mode;
+        st.food.mode = q.food_use;
         drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
-        let modal = if ztats_screen.is_some() {
+        let modal = if menu.is_some() {
+            "options"
+        } else if ztats_screen.is_some() {
             "ztats"
         } else if shop.is_some() {
             "shop"
@@ -1097,7 +1255,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
         };
         let _ = (fb_left, fb_top);
         canvas.clear();
-        if let Some(ops) = ztats_screen.as_ref() {
+        if let Some(m) = menu.as_ref() {
+            text_tex.update(None, &text_frame(&m.draw(), &text_colours, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            canvas.copy(&text_tex, None, None)?;
+        } else if let Some(ops) = ztats_screen.as_ref() {
             // The 320x200 text screen gets its own texture so SDL upscales it
             // without dropping glyph rows.
             text_tex.update(None, &text_frame(ops, &text_colours, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
@@ -1139,18 +1300,19 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
         let status = format!("{title}  {}  Hits:{} Food:{} Gold:{}  {place}  {}  {}", st.player.name(), st.player.hits(), st.player.food(), st.player.gold(), era, st.message);
         // Packaged SDL/X11 builds were observed to keep a stale title when it
         // contains non-ASCII text, so the status line is kept ASCII.
+        let status = if menu.is_some() { format!("{title}  Options (F1)  the game is paused") } else { status };
         let status: String = status.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect();
         canvas.window_mut().set_title(&status).map_err(|e| e.to_string())?;
 
-        if st.in_dungeon() && st.alive() && st.combat_status.sleep != 0 {
+        if menu.is_none() && st.in_dungeon() && st.alive() && st.combat_status.sleep != 0 {
             // 0x29C0: asleep below ground, each loop prints the Z line and
             // runs the dungeon phase without reading a key.
-            std::thread::sleep(Duration::from_millis(16));
+            std::thread::sleep(q.scaled(Duration::from_millis(16), Wait::Message));
             let r = st.crawl_key(u2_assets::crawl::Key::Pass);
             apply_result(g, &mut st, r);
             continue;
         }
-        if !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {
+        if menu.is_none() && !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {
             st.pending = None;
             st.movement_phase = false;
             st.message = "Asleep".into();
@@ -1160,6 +1322,22 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
         for ev in events.poll_iter() {
             match ev {
                 Event::Quit { .. } => return Ok(PlayEnd::Quit),
+                Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
+                    if !menu_event(menu.as_mut().expect("open"), settings, k) {
+                        menu = None;
+                        // Timed waits resume with the time they had left.
+                        let paused = menu_opened.elapsed();
+                        next_flight_poll += paused;
+                        next_space_poll += paused;
+                    }
+                }
+                // F1 and F4 are the engine's: the original never reads a
+                // function key, so no game key or prompt is affected.
+                Event::KeyDown { keycode: Some(Keycode::F1), .. } => {
+                    menu = Some(OptionsMenu::new(settings.qol));
+                    menu_opened = std::time::Instant::now();
+                }
+                Event::KeyDown { keycode: Some(Keycode::F4), .. } => st.message = settings.toggle_turbo().into(),
                 Event::KeyDown { keycode: Some(k), keymod, .. } => {
                     let bios = bios_key(k, keymod);
                     // Y reads raw keys (0x7DE6): no hot keys, echoed until Return.
@@ -1325,11 +1503,11 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                             let r = st.launch();
                             if r == TurnResult::FlightStarted {
                                 flight_keys.clear();
-                                next_flight_poll = std::time::Instant::now() + flight_pace.period;
+                                next_flight_poll = std::time::Instant::now() + q.scaled(flight_pace.period, Wait::Poll);
                             }
                             if r == TurnResult::SpaceStarted {
                                 space_keys.clear();
-                                next_space_poll = std::time::Instant::now() + space_pace.period;
+                                next_space_poll = std::time::Instant::now() + q.scaled(space_pace.period, space_wait(&st));
                             }
                             apply_result(g, &mut st, r);
                         }
@@ -1417,16 +1595,27 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                 _ => {}
             }
         }
+        if menu.is_some() {
+            // Paused: no poll, frame or turn runs until the menu closes.
+            std::thread::sleep(Duration::from_millis(16));
+            continue;
+        }
         let now = std::time::Instant::now();
-        if st.ending.is_some() && now >= next_flight_poll {
+        let mut batch = ZERO_WAIT_BATCH;
+        while st.ending.is_some() && now >= next_flight_poll && batch > 0 {
             ending_frame(g, &mut st);
-            next_flight_poll = now + flight_pace.period;
+            let period = q.scaled(flight_pace.period, ending_wait(&st));
+            next_flight_poll = now + period;
+            batch -= 1;
+            if !period.is_zero() {
+                break;
+            }
         }
         if st.flight.is_some() && (now >= next_flight_poll || (flight_pace.key_interrupts && !flight_keys.is_empty())) {
             let input = flight_keys.pop_front().unwrap_or(u2_assets::flight::FlightInput::Continue);
             let r = st.flight_poll(input);
             apply_result(g, &mut st, r);
-            next_flight_poll = now + flight_pace.period;
+            next_flight_poll = now + q.scaled(flight_pace.period, Wait::Poll);
             if st.flight.is_none() {
                 flight_keys.clear();
             }
@@ -1435,18 +1624,23 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
         // keyboard-reading iterations consume the buffer.
         // A late host frame is not caught up: the original waits for the next
         // clock change after each frame.
-        if st.space.is_some() && now >= next_space_poll {
+        let mut batch = ZERO_WAIT_BATCH;
+        while st.space.is_some() && now >= next_space_poll && batch > 0 {
             let key = if st.space.as_ref().is_some_and(|s| s.reads_key()) { space_keys.pop_front() } else { None };
             let r = st.space_poll(key);
             apply_result(g, &mut st, r);
-            next_space_poll += space_pace.period;
+            let period = q.scaled(space_pace.period, space_wait(&st));
+            next_space_poll += period;
             if next_space_poll <= now {
-                next_space_poll = now + space_pace.period;
+                next_space_poll = now + period;
             }
+            batch -= 1;
+            // With a non-zero period next_space_poll is now in the future and
+            // the loop ends after one frame, as before.
         }
         if st.landing.is_some() {
             if !was_landing {
-                next_space_poll = now + flight_pace.period;
+                next_space_poll = now + q.scaled(flight_pace.period, Wait::Poll);
             }
             if std::time::Instant::now() >= next_space_poll || (flight_pace.key_interrupts && !space_keys.is_empty()) {
                 if space_keys.pop_front().is_some() {
@@ -1456,14 +1650,16 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui) -> 
                 } else {
                     st.landing_step();
                 }
-                next_space_poll = std::time::Instant::now() + flight_pace.period;
+                next_space_poll = std::time::Instant::now() + q.scaled(flight_pace.period, Wait::Poll);
             }
         }
         was_landing = st.landing.is_some();
         if st.space.is_none() && st.landing.is_none() {
             space_keys.clear();
         }
-        std::thread::sleep(Duration::from_millis(if st.space.is_some() { 4 } else { 16 }));
+        let base = if st.space.is_some() { 4 } else { 16 };
+        // Faster settings shorten the host pass so scaled waits are kept.
+        std::thread::sleep(Duration::from_millis(if q.faster() { base.min(4) } else { base }));
     }
 }
 
@@ -2799,6 +2995,39 @@ mod tests {
         assert!(!st.alive());
         assert_eq!((st.player.hits(), st.player.food_hundredths(), st.player.gold(), st.player.experience()), (0, 0, 0, 0));
         // Owned directory is read-only here: no save attempt.
+    }
+
+    #[test]
+    fn f1_menu_keys_change_options_and_save_only_the_config() {
+        use u2_assets::qol::FoodUse;
+        let dir = std::env::temp_dir().join(format!("u2-menu-test-{}", std::process::id()));
+        let path = dir.join("ultima2-engine").join("config.toml");
+        let mut s = Settings { qol: Qol::default(), path: Some(path.clone()) };
+        let mut m = OptionsMenu::new(s.qol);
+        assert!(menu_event(&mut m, &mut s, Keycode::Right));
+        assert_eq!(s.qol.food_use, FoodUse::Half);
+        assert!(menu_event(&mut m, &mut s, Keycode::Down));
+        assert!(menu_event(&mut m, &mut s, Keycode::Space));
+        assert!(s.qol.god_mode);
+        assert!(menu_event(&mut m, &mut s, Keycode::Tab));
+        assert!(menu_event(&mut m, &mut s, Keycode::Down));
+        assert!(menu_event(&mut m, &mut s, Keycode::Left));
+        assert_eq!(s.qol.message_delay, 0);
+        assert!(!menu_event(&mut m, &mut s, Keycode::F1), "F1 closes");
+        assert!(!menu_event(&mut m, &mut s, Keycode::Escape), "so does Esc");
+        assert_eq!(s.toggle_turbo(), "Turbo on (F4)");
+        let saved = Config::load(&path).qol;
+        assert_eq!(saved, Qol { turbo: true, message_delay: 0, food_use: FoodUse::Half, god_mode: true });
+        // R on the Speed page and O put the original back; the file then holds none of our keys.
+        assert!(menu_event(&mut m, &mut s, Keycode::O));
+        assert_eq!(s.qol, Qol::default());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.lines().any(|l| l.contains('=') && !l.starts_with('#')), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        // A run without a config path (screenshots) never writes one.
+        let mut none = Settings { qol: Qol::default(), path: None };
+        none.toggle_turbo();
+        assert!(none.qol.turbo);
     }
 
     #[test]

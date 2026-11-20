@@ -36,7 +36,7 @@ fn cast_matches_original_executions() {
         let n = |i: usize| f[i].parse::<u8>().unwrap();
         let mt = n(3);
         let sc = hex(f[10]);
-        let mut c = Crawl { cells, mons: hex(f[12]), x: n(5), y: n(6), dx: n(7), dy: n(8), level: n(4), light: n(9), map_type: mt, view: [0; 3], scratch: [sc[0], sc[1]] };
+        let mut c = Crawl { cells, mons: hex(f[12]), x: n(5), y: n(6), dx: n(7), dy: n(8), level: n(4), light: n(9), map_type: mt, view: [0; 3], scratch: [sc[0], sc[1]], opts: Default::default() };
         if mt < 4 {
             // The overhead letter dispatch (0x0BF4) clears DS:0x26 first.
             c.light = 0;

@@ -136,6 +136,14 @@ pub struct PlayState {
     pub printed: Vec<crate::items::Out>,
     /// The helm view's plots (x, y, cell) while it is on screen.
     pub helm_view: Option<Vec<(u8, u8, u8)>>,
+    /// Engine option (docs/ENHANCEMENTS.md), set by the host from the
+    /// config: Hits never fall, combat, traps and starvation never kill, a
+    /// landed blow kills. Story deaths (a crash landing, the Sun, open
+    /// space) still end the game. Never stored in PLAYER. Off by default.
+    pub god_mode: bool,
+    /// Engine option: the food clock under the food-use setting (the
+    /// default is the original rate). Its carry is engine state only.
+    pub food: crate::qol::FoodMeter,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -173,6 +181,8 @@ impl PlayState {
             game_over: false,
             printed: Vec::new(),
             helm_view: None,
+            god_mode: false,
+            food: crate::qol::FoodMeter::default(),
         }
     }
 
@@ -189,7 +199,12 @@ impl PlayState {
             return;
         }
         if let Some(rules) = &self.combat_rules {
-            let report = battle::monsters_turn(
+            // God mode: the phase runs exactly as the original's (the same
+            // random draws), then any Hits it took are given back and a
+            // death it caused (which zeroes hits, food, gold and experience)
+            // is undone.
+            let kept = (self.player.hits(), self.player.food_hundredths(), self.player.gold(), self.player.experience());
+            let mut report = battle::monsters_turn(
                 &mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id },
                 self.transport,
                 self.movement_phase,
@@ -197,6 +212,17 @@ impl PlayState {
                 rules,
                 &mut self.combat_rng,
             );
+            if self.god_mode {
+                if report.died {
+                    report.died = false;
+                    self.player.set_food_hundredths(kept.1);
+                    self.player.set_gold(kept.2);
+                    self.player.set_experience(kept.3);
+                }
+                if self.player.hits() < kept.0 {
+                    self.player.set_hits(kept.0);
+                }
+            }
             if report.died {
                 self.die();
                 return;
@@ -282,10 +308,16 @@ impl PlayState {
     fn consume_food(&mut self, hundredths: u32) -> TurnResult {
         self.turns = self.turns.saturating_add(1);
         let food = self.player.food_hundredths();
+        // The food-use option decides what the charge really costs (the
+        // original's by default).
+        let hundredths = self.food.charge(hundredths);
         // The original starves on subtraction borrow, not merely when the
         // displayed integer reaches zero. A balance of exactly zero remains
         // alive until the next positive cost cannot be paid.
-        if food < hundredths {
+        if food < hundredths && self.god_mode {
+            self.player.set_food_hundredths(0);
+            TurnResult::Passed
+        } else if food < hundredths {
             self.die();
             TurnResult::Starved
         } else {
@@ -380,7 +412,8 @@ impl PlayState {
         // Use a copy so validated time-door loads remain transactional. The
         // successful load path pays precisely this cost in pay_door_food.
         let mut next = self.player.clone();
-        let result = transport::attempt(&mut next, self.transport, raw, self.combat_status.legs != 0);
+        let mut food = self.food;
+        let result = transport::attempt_with(&mut next, self.transport, raw, self.combat_status.legs != 0, self.god_mode, &mut food);
         if result == GroundAttempt::Door && self.outdoors() && self.player.byte(crate::save::off::PLANET_STATE) == 0 {
             if let Some(table) = &self.time_doors {
                 let slot = self.player.byte(crate::save::off::DOOR_INDEX) / 2;
@@ -392,6 +425,7 @@ impl PlayState {
             }
         }
         self.player = next;
+        self.food = food;
         self.turns = self.turns.saturating_add(1);
         match result {
             GroundAttempt::Dead => {
@@ -536,6 +570,16 @@ impl PlayState {
         player[crate::save::off::MAP_ONES] = self.map_type();
         let mut sleep = self.combat_status.sleep;
         let mut freeze = self.combat_status.freeze;
+        // Engine options for this turn. The dungeon's 0.10 halves exactly to
+        // 0.05, so the Half carry is never touched here.
+        c.opts = crate::crawl::CrawlOpts {
+            god: self.god_mode,
+            food_cost: match self.food.mode {
+                crate::qol::FoodUse::Original => 0x10,
+                crate::qol::FoodUse::Half => 0x05,
+                crate::qol::FoodUse::Off => 0x00,
+            },
+        };
         let (end, out) = f(&mut c, &mut player, &mut self.combat_rng, &mut sleep, &mut freeze, &tables);
         self.crawl_tables = Some(tables);
         let ones = self.player.byte(crate::save::off::MAP_ONES);
@@ -899,7 +943,7 @@ impl PlayState {
     }
 
     fn attack_at(&mut self, x: i32, y: i32) -> TurnResult {
-        match battle::attack(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng) {
+        match battle::attack_as(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng, self.god_mode) {
             AttackOutcome::Miss => {
                 self.message = "Attack--Miss".into();
                 TurnResult::Combat { dealt: 0, killed: false }
@@ -938,7 +982,7 @@ impl PlayState {
     }
     fn fire_at(&mut self, dx: i32, dy: i32) -> TurnResult {
         let (x, y) = (self.player.x() as i32 + dx, self.player.y() as i32 + dy);
-        let o = battle::fire(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng);
+        let o = battle::fire_as(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng, self.god_mode);
         self.struck("Fire", o)
     }
 
@@ -1474,6 +1518,107 @@ mod tests {
         assert_eq!(st.exe_messages, vec![crate::rocket::msg::IS_DEAD]);
         assert_eq!((st.player.food(), st.player.gold(), st.player.experience()), (0, 0, 0));
     }
+    #[test]
+    fn god_mode_keeps_hits_and_life_with_the_same_random_draws() {
+        let (mut p, mut map) = grass_world();
+        p.set_pos(10, 10);
+        p.set_hits(9999);
+        map.set_cell(11, 10, 48);
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        enable_synthetic_combat(&mut st);
+        st.monsters.set_slot(31, MonsterSlot { x: 11, y: 10, hits: 16, cell: 48, terrain: 8 });
+        let mut trial = st.clone();
+        trial.finish_turn();
+        let damage = 9999 - trial.player.hits();
+        assert!(damage > 0);
+        // A blow that would kill: undone, and the RNG moved exactly as without God mode.
+        st.player.set_hits(damage - 1);
+        let mut plain = st.clone();
+        st.god_mode = true;
+        st.finish_turn();
+        plain.finish_turn();
+        assert!(!plain.alive() && st.alive());
+        assert_eq!(st.combat_rng.state, plain.combat_rng.state, "same random sequence");
+        assert_eq!(st.player.hits(), damage - 1, "Hits never fall");
+        assert_eq!((st.player.food(), st.player.gold()), (10, 200), "death's zeroing undone");
+        assert!(st.exe_messages.is_empty());
+        // Swamp and force field cost no Hits; starvation empties the larder instead of killing.
+        st.map.set_cell(10, 9, 4); // swamp
+        st.monsters = MapMonsters::empty();
+        assert_eq!(st.try_move(0, -1), TurnResult::Moved);
+        assert_eq!(st.player.hits(), damage - 1);
+        st.player.set_food_hundredths(9);
+        assert_eq!(st.wait(), TurnResult::Passed);
+        assert_eq!(st.player.food_hundredths(), 0);
+        assert_eq!(st.try_move(0, 1), TurnResult::Moved);
+        assert!(st.alive());
+        // Off again: the original rules.
+        st.god_mode = false;
+        assert_eq!(st.try_move(0, 1), TurnResult::Dead);
+    }
+
+    #[test]
+    fn god_mode_blow_that_lands_kills_and_misses_still_miss() {
+        let (mut p, mut map) = grass_world();
+        p.set_pos(10, 10);
+        p.set_byte(off::AGI, 0x80); // every hit roll succeeds
+        map.set_cell(11, 10, 48);
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        enable_synthetic_combat(&mut st);
+        st.monsters.set_slot(31, MonsterSlot { x: 11, y: 10, hits: 250, cell: 48, terrain: 8 });
+        let mut plain = st.clone();
+        plain.start_attack();
+        assert_eq!(plain.direction(1, 0), TurnResult::Combat { dealt: battle::player_damage(&plain.player), killed: false });
+        st.god_mode = true;
+        st.start_attack();
+        assert!(matches!(st.direction(1, 0), TurnResult::Combat { killed: true, .. }));
+        assert_eq!(st.monsters.slot(31).cell, 0);
+        // AGI 0: the roll fails, God mode or not.
+        st.monsters.set_slot(30, MonsterSlot { x: 11, y: 10, hits: 10, cell: 48, terrain: 8 });
+        st.player.set_byte(off::AGI, 0);
+        st.start_attack();
+        assert_eq!(st.direction(1, 0), TurnResult::Combat { dealt: 0, killed: false });
+    }
+
+    #[test]
+    fn food_use_full_half_and_off() {
+        let walk = |mode: crate::qol::FoodUse, steps: usize| {
+            let (p, map) = grass_world();
+            let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+            st.food = crate::qol::FoodMeter::new(mode);
+            for i in 0..steps {
+                st.player.set_pos(5, 5);
+                assert_eq!(st.try_move(0, if i % 2 == 0 { -1 } else { 1 }), TurnResult::Moved);
+                st.wait();
+            }
+            st.player.food_hundredths()
+        };
+        use crate::qol::FoodUse;
+        // Each round: a 0.19 step and a 0.10 wait.
+        assert_eq!(walk(FoodUse::Original, 10), 1000 - 290);
+        assert_eq!(walk(FoodUse::Half, 10), 1000 - 145);
+        assert_eq!(walk(FoodUse::Off, 10), 1000);
+        // Half runs out at twice the distance; Off never does.
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.food = crate::qol::FoodMeter::new(FoodUse::Half);
+        st.player.set_food_hundredths(10);
+        assert_eq!(st.wait(), TurnResult::Passed);
+        assert_eq!(st.wait(), TurnResult::Passed);
+        assert_eq!(st.player.food_hundredths(), 0);
+        assert_eq!(st.wait(), TurnResult::Starved);
+    }
+
+    #[test]
+    fn default_options_are_the_original_engine() {
+        let (p, map) = grass_world();
+        let st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        assert!(!st.god_mode);
+        assert_eq!(st.food, crate::qol::FoodMeter::default());
+        assert_eq!(st.food.mode, crate::qol::FoodUse::Original);
+        assert_eq!(crate::crawl::CrawlOpts::default(), crate::crawl::CrawlOpts { god: false, food_cost: 0x10 });
+    }
+
     #[test]
     fn monster_moves_before_door_rotation_and_suppresses_opening() {
         let (mut p, mut map) = grass_world();

@@ -108,6 +108,13 @@ pub struct Battlefield<'a> {
 }
 
 pub fn attack(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng) -> AttackOutcome {
+    attack_as(field, x, y, rng, false)
+}
+
+/// [`attack`]; with `sure_kill` (God mode, docs/ENHANCEMENTS.md) a blow that
+/// lands kills, Minax included. Misses, the hit roll and every random draw
+/// are unchanged.
+pub fn attack_as(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng, sure_kill: bool) -> AttackOutcome {
     let id = field.id;
     let Some(i) = target(field.monsters, x, y) else {
         return AttackOutcome::Miss;
@@ -123,18 +130,23 @@ pub fn attack(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng) 
         monsters.set_behavior(i, 1);
     }
     let damage = player_damage(field.player);
-    strike(field, i, damage, rng)
+    strike(field, i, damage, rng, sure_kill)
 }
 
 /// F)ire (0x37C1): ship cannons. Same adjacent-target search as A)ttack but no
 /// paralysis check, no hit roll and no guard anger; damage is `rnd | 0x20`.
 /// The caller checks the craft (only tile 0x24 fires; others print " what?").
 pub fn fire(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng) -> AttackOutcome {
+    fire_as(field, x, y, rng, false)
+}
+
+/// [`fire`]; with `sure_kill` (God mode) the shot kills.
+pub fn fire_as(field: &mut Battlefield<'_>, x: i32, y: i32, rng: &mut CombatRng, sure_kill: bool) -> AttackOutcome {
     let Some(i) = target(field.monsters, x, y) else {
         return AttackOutcome::Miss;
     };
     let damage = rng.byte() | 0x20;
-    strike(field, i, damage, rng)
+    strike(field, i, damage, rng, sure_kill)
 }
 
 fn target(monsters: &MapMonsters, x: i32, y: i32) -> Option<usize> {
@@ -145,12 +157,12 @@ fn target(monsters: &MapMonsters, x: i32, y: i32) -> Option<usize> {
 }
 
 /// The shared damage path (0x2E19).
-fn strike(field: &mut Battlefield<'_>, i: usize, damage: u8, rng: &mut CombatRng) -> AttackOutcome {
+fn strike(field: &mut Battlefield<'_>, i: usize, damage: u8, rng: &mut CombatRng, sure_kill: bool) -> AttackOutcome {
     let player = &mut *field.player;
     let map = &mut *field.map;
     let monsters = &mut *field.monsters;
     let mut s = monsters.slot(i);
-    if damage <= s.hits {
+    if damage <= s.hits && !sure_kill {
         s.hits -= damage;
         if s.cell != 0x40 {
             monsters.set_slot(i, s);

@@ -133,6 +133,26 @@ pub struct Crawl {
     /// DS:0x23/0x24: the last square the code looked up. The ladder spells
     /// test this left-over square, so it is part of the state.
     pub scratch: [u8; 2],
+    /// Engine options for the next turns (not original state; the default
+    /// is the original game). Set by `PlayState` before each turn.
+    pub opts: CrawlOpts,
+}
+
+/// The engine options a dungeon turn honours (docs/ENHANCEMENTS.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrawlOpts {
+    /// God mode: monster blows and traps never hurt or kill, starvation
+    /// leaves the larder empty instead of killing, a landed blow kills.
+    pub god: bool,
+    /// The food a dungeon turn costs, in packed-BCD hundredths: 0x10 is the
+    /// original 0.10; food use Half makes it 0x05 and Off 0x00.
+    pub food_cost: u8,
+}
+
+impl Default for CrawlOpts {
+    fn default() -> Self {
+        CrawlOpts { god: false, food_cost: 0x10 }
+    }
 }
 
 /// How the C)ast handler (0x330B) left: through 0x0C33 or to the surface.
@@ -294,7 +314,7 @@ impl Crawl {
     /// E)nter (0x3707/0x3695): level 0, facing east, at (5,5). DS:0x26 was
     /// cleared by the letter dispatch.
     pub fn enter(cells: Vec<u8>, mons: Vec<u8>, map_type: u8) -> Self {
-        let mut c = Crawl { cells, mons, x: 5, y: 5, dx: 1, dy: 0, level: 0, light: 0, map_type, view: [0; 3], scratch: [0; 2] };
+        let mut c = Crawl { cells, mons, x: 5, y: 5, dx: 1, dy: 0, level: 0, light: 0, map_type, view: [0; 3], scratch: [0; 2], opts: CrawlOpts::default() };
         c.view_bytes();
         c
     }
@@ -382,10 +402,13 @@ impl Crawl {
                         self.light = 0;
                         o.say(msg::TRAP);
                         if player[p::TOOLS] == 0 {
-                            return (End::Death, o);
+                            if !self.opts.god {
+                                return (End::Death, o);
+                            }
+                        } else {
+                            o.say(msg::ESCAPED);
+                            player[p::TOOLS] = sbb_das(player[p::TOOLS], 1, false).0;
                         }
-                        o.say(msg::ESCAPED);
-                        player[p::TOOLS] = sbb_das(player[p::TOOLS], 1, false).0;
                     }
                     false
                 }
@@ -455,7 +478,7 @@ impl Crawl {
                 o.drv(drv::INVERT);
                 let damage = ((player[p::WEAPON].wrapping_mul(8) as u16 + player[p::STR] as u16) as u8) >> 2;
                 let hits = self.m(mon::HITS, slot);
-                if damage <= hits {
+                if damage <= hits && !self.opts.god {
                     self.set_m(mon::HITS, slot, hits - damage);
                 } else {
                     self.kill(slot, player, rng, &mut o.out);
@@ -790,14 +813,17 @@ impl Crawl {
         }
         self.render(o, t);
         o.drv(drv::SHOW);
-        let (f, b) = sbb_das(player[p::FOOD + 2], 0x10, false);
+        let (f, b) = sbb_das(player[p::FOOD + 2], self.opts.food_cost, false);
         player[p::FOOD + 2] = f;
         let (f, b) = sbb_das(player[p::FOOD + 1], 0, b);
         player[p::FOOD + 1] = f;
         let (f, b) = sbb_das(player[p::FOOD], 0, b);
         player[p::FOOD] = f;
         if b {
-            return End::Death;
+            if !self.opts.god {
+                return End::Death;
+            }
+            player[p::FOOD..p::FOOD + 3].fill(0);
         }
         End::Turn
     }
@@ -821,6 +847,10 @@ impl Crawl {
                     o.say(msg::GREMLIN);
                     let (f, b) = sbb_das(player[p::FOOD], 1, false);
                     player[p::FOOD] = f;
+                    if b && self.opts.god {
+                        player[p::FOOD..p::FOOD + 3].fill(0);
+                        return false;
+                    }
                     return b;
                 }
                 7 => {
@@ -841,6 +871,9 @@ impl Crawl {
         o.drv(drv::SOUND);
         o.drv(drv::SOUND);
         let damage = (self.level.wrapping_mul(4) & 0x77).wrapping_add(rng.byte() & 0x77);
+        if self.opts.god {
+            return false;
+        }
         sub2(player, p::HITS, damage)
     }
 
@@ -1240,6 +1273,30 @@ mod tests {
         assert_eq!(cast_prefix(&mut player, 0, &mut out, &names), None);
         assert_eq!(player[p::SPELLS + 1], 0x08);
         assert_eq!(out.last(), Some(&Out::Msg(msg::FAILED)));
+    }
+
+    #[test]
+    fn food_use_and_god_mode_options_below_ground() {
+        // Full (default) costs 0.10 a turn, Half 0.05, Off nothing.
+        for (cost, after) in [(0x10u8, [0x00, 0x00, 0x90]), (0x05, [0x00, 0x00, 0x95]), (0x00, [0x00, 0x01, 0x00])] {
+            let (mut c, mut player, mut rng, t) = quiet();
+            player[p::FOOD..p::FOOD + 3].copy_from_slice(&[0x00, 0x01, 0x00]);
+            c.opts.food_cost = cost;
+            let mut sleep = 0;
+            assert_eq!(c.key(&mut player, &mut rng, &mut sleep, Key::Pass, &t).0, End::Turn);
+            assert_eq!(player[p::FOOD..p::FOOD + 3], after);
+        }
+        // Starving: death by default; God mode empties the larder instead.
+        let (mut c, mut player, mut rng, t) = quiet();
+        player[p::FOOD..p::FOOD + 3].copy_from_slice(&[0, 0, 0x05]);
+        let mut sleep = 0;
+        let mut god = c.clone();
+        let (mut gp, mut grng) = (player.clone(), rng.clone());
+        assert_eq!(c.key(&mut player, &mut rng, &mut sleep, Key::Pass, &t).0, End::Death);
+        god.opts.god = true;
+        assert_eq!(god.key(&mut gp, &mut grng, &mut sleep, Key::Pass, &t).0, End::Turn);
+        assert_eq!(gp[p::FOOD..p::FOOD + 3], [0, 0, 0]);
+        assert_eq!(grng.state, rng.state, "same random draws");
     }
 
     #[test]

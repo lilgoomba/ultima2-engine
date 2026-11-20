@@ -41,7 +41,7 @@ fn dungeon_turns_match_original_executions() {
         let original = cells.clone();
         let n = |i: usize| f[i].parse::<u8>().unwrap();
         let map_type = f[1].as_bytes()[5] - b'0';
-        let mut c = Crawl { cells, mons: hex(f[12]), x: n(4), y: n(5), dx: n(6), dy: n(7), level: n(3), light: n(8), map_type, view: [0; 3], scratch: [0; 2] };
+        let mut c = Crawl { cells, mons: hex(f[12]), x: n(4), y: n(5), dx: n(6), dy: n(7), level: n(3), light: n(8), map_type, view: [0; 3], scratch: [0; 2], opts: Default::default() };
         let sc = hex(f[31]);
         c.scratch = [sc[0], sc[1]];
         c.view = [c.cell(c.level, c.x, c.y), c.cell(c.level, c.x.wrapping_add(c.dx), c.y.wrapping_add(c.dy)), c.cell(c.level, c.x.wrapping_sub(c.dx), c.y.wrapping_sub(c.dy))];

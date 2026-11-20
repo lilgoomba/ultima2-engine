@@ -63,3 +63,9 @@ pub mod ending;
 pub mod font8x8;
 pub mod rocket;
 pub mod text;
+
+/// Engine options (not original behaviour; every default is the original):
+/// the settings, their config file and the F1 menu (docs/ENHANCEMENTS.md).
+pub mod config;
+pub mod options;
+pub mod qol;
