@@ -38,6 +38,13 @@ with SDL2, from a written specification. Linux first.
   (ship cannons), Z)tats, Minax and the ending match original executions. R/W/M now select a weapon,
   armour or spell by digit, with verified ownership/attribute rules and saves. This is not a
   complete faithful game. `--preview` is the scrollable map viewer.
+* **Engine options (F1), not original behaviour.** As in the Ultima I
+  engine, F1 opens an options menu (the game pauses): *Gameplay*: Food use
+  (Full, Half, Off) and God mode (a testing cheat, also `--god`); *Speed*:
+  Turbo (also F4) and Msg delay. Every default is the original game, none
+  is stored in `PLAYER`, and they are kept in
+  `~/.config/ultima2-engine/config.toml`. See
+  [`docs/ENHANCEMENTS.md`](docs/ENHANCEMENTS.md).
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,
   in conflict, or unknown.

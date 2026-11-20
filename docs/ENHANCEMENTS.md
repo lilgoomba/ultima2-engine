@@ -1,0 +1,160 @@
+# Engine options (enhancements, not original behaviour)
+
+Everything on this page is an **engine option**, not part of Origin's
+*Ultima II*. The options follow the design of the Ultima I engine
+(`lilgoomba/ultima1-engine`, its options menu, `qol.rs` settings and
+`config.toml`), written independently for this engine.
+
+The rules are the same as there:
+
+* **Every default is the original game.** With all options at their
+  defaults the engine shows the same screens, keeps the same timing,
+  draws the same random numbers and writes the same `PLAYER` bytes as
+  without them. The reference fixtures and smoke tests run at the
+  defaults and pass unchanged.
+* **None is saved in the game.** Options live in the engine's own config
+  file. Q still writes the original 0x100-byte `PLAYER` record in the
+  original format; nothing about an option is ever stored there.
+* **Only keys the original never reads.** F1 and F4. The original reads no
+  function key, so no command, prompt or Alt hot key is affected.
+
+## The options menu (F1)
+
+F1 opens the menu almost anywhere: on the title and generation screens,
+outdoors, in towns, below ground, in shops and prompts, during plane flight,
+space, the landing scan, the ending, after death. (While the party sleeps
+below ground the original reads no keys; the few asleep turns run first and
+the key is read when they wake.) F1 and F4 are taken by the engine and never
+reach the game's key buffer. It is drawn as the original's own 40×25 text screen
+(the screen Z)tats uses, in the driver's text colours), so the look stays
+the original's.
+
+* **The game is paused** while it is open: no key reaches the game, no turn
+  passes, no monster moves, no flight poll or space frame runs. Timed waits
+  (plane polls, space frames, the landing scan, the ending) resume with
+  the time they had left.
+* **Pages** (tabs): `1 Gameplay` and `2 Speed`. Tab, PgDn or `]` turns to
+  the next page; PgUp or `[` the previous; `1` and `2` jump to a page.
+* **Rows**: Up/Down choose a row; Left/Right or Space change its value; the
+  line under the rows says what the chosen setting does.
+* **R** puts the shown page back to the original game, **O** every page.
+* **F1, Enter or Esc** close it and resume the game.
+* Every change is applied at once and saved at once.
+
+| Page | Row | Values (default first) | Config key |
+|---|---|---|---|
+| Gameplay | Food use | **Full**, Half, Off | `food_use = "original" \| "half" \| "off"` |
+| Gameplay | God mode | **Off**, On | `god_mode = false \| true` |
+| Speed | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
+| Speed | Msg delay | **Original**, 50%, 25%, None | `message_delay = 100 \| 50 \| 25 \| 0` |
+
+F4 toggles Turbo from anywhere, without opening the menu, and saves it.
+
+## What each option does
+
+### Food use (Gameplay)
+
+A rule change, as in Ultima I.
+
+* **Full**: the original's costs (SPEC §12): 0.19 a step on foot, 0.38 on a
+  horse or a grounded plane, 0.10 a Space wait, 0.10 a dungeon turn, P free.
+* **Half**: every cost the food clock charges is halved exactly. The engine
+  adds the charge to a carry of half-hundredths, pays half and keeps the
+  odd half-hundredth for the next charge, so walking costs 0.09, 0.10, 0.09,
+  0.10, ... and any number of charges costs exactly half the original
+  (rounded down by at most 0.005 at any moment). Food therefore lasts twice
+  as long. The carry is engine state only, starting at zero each run; it is
+  never written to `PLAYER`. Below ground the 0.10 turn halves to exactly 0.05.
+* **Off**: the food clock never eats. Food still changes the other ways the
+  game changes it: buying it, stealing it, gremlins eating it below ground.
+
+Starvation works as in the original in Full and Half: death comes on a
+charge that cannot be paid (a subtraction borrow), not when the display
+reaches zero.
+
+### God mode (Gameplay)
+
+A clearly labelled **testing cheat**, off by default, never stored in the
+save, matching the Ultima I engine's God mode ("Hits stay up; your hits kill
+at once"). Also `--god` on the command line for one run.
+
+* **Hits never fall** from combat, terrain or traps: overhead monster blows
+  and specials, swamp and force fields, monster blows below ground. A
+  monster phase that would have killed the party is undone (death's zeroing
+  of hits, food, gold and experience is given back).
+* **Starvation never kills**: a charge that cannot be paid empties the
+  larder (food 0.00) and play goes on. Food is still eaten at the rate the
+  Food use option says, as in Ultima I.
+* **A dungeon trap** without tools does not kill.
+* **A blow that lands kills**: A)ttack overhead and below ground, F)ire from
+  a ship. That includes Minax, who dies to the first blow that lands instead
+  of fleeing. Misses still miss (the hit roll is unchanged), and every
+  random draw happens exactly as without God mode; kills still give their
+  normal rewards.
+* **Unchanged**, as in Ultima I: thieves still steal, gremlins still eat food,
+  monsters still move and attack (they just do no harm), and story deaths
+  still end the game: a crash landing, the rocket exploding, the Sun, open
+  space. (Ultima I keeps its docking story death the same way.)
+
+### Turbo (Speed)
+
+As in Ultima I: every timed wait is four times shorter (also F4). In this
+engine the timed waits are the modal loops' pacing (SPEC §22): plane-flight
+polls, the landing scan, space frames (including the launch and hyperwarp
+passages), the ending's frames and the asleep-below-ground turns. Walking,
+commands and dungeon moves already happen at once in the original Upgrade
+(its calibrated delays are zero), so they are unaffected. Game logic, the
+order of every poll and frame, and the random sequence are untouched: only
+the wall-clock time between them changes.
+
+### Msg delay (Speed)
+
+As Ultima I's message delay: the text-and-animation waits run at 50%, 25%
+or no delay. Here those are the waits that only show text or an animation
+and read no key: the launch and hyperwarp passages in space, the ending's
+destruction text, and the asleep-below-ground turns. At **None** they run
+back to back (up to 32 frames per host pass). Polls that read keys (flying,
+steering, the landing scan, the flyover) keep the Turbo pacing only.
+
+## The config file
+
+`$XDG_CONFIG_HOME/ultima2-engine/config.toml`, else
+`~/.config/ultima2-engine/config.toml`, created the first time an option is
+changed. Like Ultima I's:
+
+* plain `key = value` lines, quotes optional, `#` comments;
+* each key is written only when it differs from the original default, so a
+  file at the defaults holds only its two header comments;
+* comments, unknown keys and tables are kept and written back unchanged;
+  an unusable line is reported on the terminal and skipped, never fatal;
+* written through a temporary file and renamed.
+
+Example:
+
+```toml
+# ultima2-engine options, written by the in-game options menu (F1).
+# None of these are original game behaviour; all defaults are the original.
+turbo = true   # every timed wait 4x shorter (also F4)
+food_use = "half"   # original | half | off
+```
+
+`--screenshot` runs never read or write the file, so a rendered frame is
+always the original's. `--god` turns God mode on for the run.
+
+## Differences from the Ultima I engine
+
+* Only the four options above exist so far, on two pages (Gameplay, Speed).
+  Ultima I has six pages; it lists Turbo, Msg delay and Food use under
+  Gameplay and God mode under Controls. Here the speed settings get their
+  own page and God mode sits with Food use, since this engine has no video,
+  sound or controls options yet.
+* Ultima I draws its menu as the shop window over the map; Ultima II has no
+  such box, so the menu uses Ultima II's full text screen (the Z)tats screen).
+* The Food use values read "Full, Half, Off" (Ultima I: "Original, Half,
+  Off"); the config values are the same words as Ultima I's.
+* Ultima I's Half keeps every other whole food unit its clock eats; Ultima
+  II's costs are in hundredths (0.19, 0.38, 0.10), so Half halves each
+  charge with a half-hundredth carry instead. Both are exactly half.
+* Ultima I's message delay scales the pauses after messages. The Ultima II
+  Upgrade has no such pauses (its calibrated delays are zero, SPEC §22), so
+  the option scales the text-and-animation waits listed above.

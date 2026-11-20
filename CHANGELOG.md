@@ -2,6 +2,21 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Engine options: F1 menu, food use, God mode, turbo, message delay (2026-11-20)
+
+### Added (engine options, not original behaviour; every default is the original)
+- F1 options menu modelled on the Ultima I engine's, drawn as the original
+  40x25 text screen, with the game paused; pages Gameplay and Speed; R/O
+  reset; changes saved at once to `~/.config/ultima2-engine/config.toml`
+  (never to `PLAYER`; unknown lines kept; screenshot runs ignore it).
+- Food use: Full, Half (exact, with a half-hundredth carry), Off.
+- God mode (also `--god`): Hits never fall; combat, traps and starvation
+  never kill; landed blows kill. Same random draws; story deaths kept.
+- Turbo (also F4): every modal timed wait 4x shorter.
+- Msg delay: text-and-animation waits at 100/50/25/0 per cent.
+- docs/ENHANCEMENTS.md; unit tests for the Half accumulator, God mode,
+  the config round trip and the defaults.
+
 ## C)ast, F)ire, Z)tats, Minax and the ending (2026-11-09)
 
 ### Added, verified against original executions of the owned Upgrade

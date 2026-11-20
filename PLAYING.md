@@ -161,6 +161,8 @@ From a source checkout you can also run a demo that needs no game files
 | Esc / Alt-X | Quit |
 | Alt-R / Alt-M | Restart from the last save / return to the title |
 | Ctrl-Left / Ctrl-Right | Original speed adjustment (stored in the save; pacing ignores it) |
+| F1 | Engine options (not original), in two pages (Gameplay: Food use, God mode; Speed: Turbo, Msg delay). The game is paused while it is open. Tab or PgUp/PgDn turn pages, Up/Down choose, Left/Right/Space change, R resets the page, O resets everything; F1, Enter or Esc resume. Every default is the original game. See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md). |
+| F4 | Turbo on/off: every timed wait (flight, space, landing, ending) 4x shorter |
 | `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
 | `--preview`: `[` / `]` | Previous / next map |
 | `--preview`: Home | Recentre |
@@ -304,6 +306,25 @@ Numeric service prompts and T/O direction prompts ignore Escape/non-digits.
 0 is often a real free transaction, not a universal cancel key. Each finished
 service, failed payment or invalid choice runs one overhead phase with no food;
 intermediate prompts run none. Walk outside and Q to persist the results.
+
+### Engine options (F1; not original behaviour)
+
+Every default is the original game, and none is saved in `PLAYER`: they are kept in
+`~/.config/ultima2-engine/config.toml` (`$XDG_CONFIG_HOME` is honoured).
+
+* **Food use**: Full (the original's 0.19 a step, 0.10 a wait, ...), Half
+  (every charge exactly halved; food lasts twice as long) or Off (the clock
+  never eats; buying, stealing and gremlins still change food).
+* **God mode** (also `--god`): a testing cheat. Hits never fall, combat,
+  traps and starvation never kill, and any blow that lands kills (Minax
+  too). Story deaths (crash landing, the Sun, open space) still end the
+  game; thieves still steal.
+* **Turbo** (also F4): flight polls, space frames, the landing scan and the
+  ending run four times as fast. Game logic and random numbers are unchanged.
+* **Msg delay**: the text-only waits (launch and hyperwarp passages, the
+  ending's text, sleeping below ground) at 50%, 25% or none.
+
+Details: [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
 
 ## 5. What is not here yet
 
