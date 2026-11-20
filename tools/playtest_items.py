@@ -117,7 +117,7 @@ def run(app, original):
         keys('Left')
         says('No luck!')
         keys('q')
-        says('Saved to')
+        says('One moment please!')
         subprocess.check_call(['xdotool', 'keydown', '--window', wid, 'Escape'])
         assert proc.wait(timeout=5) == 0
         subprocess.run(['xdotool', 'keyup', 'Escape'], capture_output=True)

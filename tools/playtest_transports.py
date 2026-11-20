@@ -78,7 +78,7 @@ def run(app, original, gates):
 
     def board(name):
         keys('b')
-        until(lambda: ('Boarded ' + name) in title())
+        until(lambda: ('Board ' + name) in title())
 
     def check_position(x, y):
         until(lambda: f'({x},{y})' in title())
@@ -91,19 +91,19 @@ def run(app, original, gates):
         keys('p')
         until(lambda: 'Hits:' in title())
         keys('b')
-        until(lambda: 'Stand on a craft' in title())
+        until(lambda: 'Board what?' in title())
         check_position(10, 10)
         keys('Right')
         board('Horse')
         if not gates:
             keys('x', 'Right', 'Right', 'b')
-            until(lambda: 'required (not consumed)' in title())
+            until(lambda: "can't get in" in title())
             check_position(13, 10)
             keys('Right', 'Right', 'b')
-            until(lambda: 'required (not consumed)' in title())
+            until(lambda: 'will not let you board' in title())
             check_position(15, 10)
             keys('Right', 'Right', 'Right', 'b')
-            until(lambda: 'required (not consumed)' in title())
+            until(lambda: 'must have an Ankh' in title())
             check_position(18, 10)
         else:
             keys('Right', 'x', 'Right')
@@ -112,12 +112,12 @@ def run(app, original, gates):
             until(lambda: 'Invalid move!' in title())
             check_position(13, 10)
             keys('Right', 'x', 'Right')
-            board('Ship')
+            board('Frigate')
             keys('Right')
             until(lambda: 'Invalid move!' in title())
             check_position(15, 10)
             keys('Down', 'x')
-            until(lambda: 'now on foot' in title())
+            until(lambda: title().rstrip().endswith('X-it'))
             check_position(15, 11)  # X never teleports to adjacent land.
             keys('Right', 'Right', 'Up', 'Right')
             board('Rocket')
@@ -125,9 +125,9 @@ def run(app, original, gates):
             until(lambda: 'Invalid move!' in title())
             check_position(18, 10)
             keys('x')
-            until(lambda: 'now on foot' in title())
+            until(lambda: title().rstrip().endswith('X-it'))
         keys('q')
-        until(lambda: 'Saved to' in title())
+        until(lambda: 'One moment please!' in title())
         subprocess.check_call(['xdotool', 'keydown', '--window', wid, 'Escape'])
         assert proc.wait(timeout=5) == 0
         after = (save / 'PLAYER').read_bytes()

@@ -164,7 +164,7 @@ def run(app, original):
         keys(*(['Up'] * 32))
         until(lambda: 'MAPX30' in title())
         keys('q')
-        until(lambda: 'Saved to' in title())
+        until(lambda: 'One moment please!' in title())
         subprocess.check_call(['xdotool', 'keydown', '--window', wid, 'Escape'])
         assert proc.wait(timeout=5) == 0
         after = (save / 'PLAYER').read_bytes()

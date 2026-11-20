@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete**, official packaged playthrough in progress (updated 2026-11-20, America/Los_Angeles). The dungeon/tower crawl and the natural route through Planet X and the Ring are done; the official Minax slay and ending have not been reached. Do not declare GO while stand-ins remain.
+Status: **NO-GO / incomplete** (updated 2026-11-20 afternoon, America/Los_Angeles). The official character is Minax-ready (checkpoint 11). The ending sequence was reached on a *copy* of that save with God mode, turbo and 0% message delay, including a Q/relaunch/resume at the castle grass. A God-off attempt with turbo and fast messages only (faithful combat rules) landed one blow and died on the return walk; the uncheated packaged ending is still unverified. Do not declare GO while stand-ins remain.
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -43,8 +43,8 @@ playable progression. Never publish a release or change visibility without appro
 | Z)tats screen | REFERENCE + TESTED (1,500 original runs: every character, position, attribute; §28); STAGED GUI | Glyphs are a public-domain 8x8 font, not the BIOS font; screen scaled into the window; scroll path unit-tested only |
 | Title menu P/C, no-character/replace prompts, player generation, start record, world reset | REFERENCE + TESTED (4,000 original sessions, screens before every read); STAGED GUI | Title intro pictures and D demonstration missing; text screen shown in window title (no original font); natural playthrough from a fresh character |
 | Death, Alt-R/Alt-M/Alt-X recovery | REFERENCE + TESTED (500 death executions; all engine death paths use 0x0E62 rules); STAGED GUI | Message-area scrolling/presentation; natural death during real play |
-| Minax: castle cries, teleport on hit, slaying, ending (destruction, MAPX30, endless flyover) | REFERENCE + TESTED (fire.tsv A/T rows; 200 ending runs to the first flyover frame; §27); owned host test; STAGED GUI (Minax hits cut in a temp copy). Official packaged run: first castle attempt 2026-11-14 died unsaved after one teleport (old driver fought packed 255-HP courtyard/throne guards and did not follow the verified x/y-swap). Driver reworked around the swap rule, multi-guard avoidance, and a full ending wait. Official CP7 (20:32:43 Pacific) archived a 9930/1021/42 Ring-in-hand state at the era-0 door. A later official Q on 2026-11-14 21:16:11 Pacific superseded it (not a rewind): MAPX30 (34,21) in the plane, 9907 hits, 840 food, 515 gold, Ring 1, coins 0. | Natural slay and ending on the official packaged AppImage still unverified. Ending text is in the window title; flyover timing per §22 is not measured. |
-| Fresh-character-to-Minax packaged run | **IN PROGRESS, not complete** (official AppImage `9884450`, SHA256 `00cd7d63c718a0f4f174cf3248110a6fbdff09ec8b4028ce5e6ecba0f93c659f` as recorded; engine HEAD still `613ede5`; Male Elf Fighter “Avatar”, trained STR 0x67 / AGI 0x80, ready 5/5). Checkpoints 01–07 exist under `u2-reference/playthrough/runs/run1/checkpoints/`. CP7 `07-minax-prep` (2026-11-14 20:32:43 Pacific, MAPX30 (55,48), 9930/1021/42, Ring 1, coins 0) is archived. The current official Q is later the same evening, 21:16:11 Pacific, MAPX30 (34,21) in the plane, 9907/840/515, Ring 1, coins 0 (hits/food a little lower, gold raised for a Ring re-offer reserve). Planet X was cleared with 3 coins + cap hits; the Ring was earned legitimately. The ending has not been reached. Official Minax attempts from CP7 on 2026-11-14 (20:35–20:56 Pacific) did not get a Ring-safe castle entry: the Pangea courtyard doors are 255-HP guards; a 0xfc thief can occupy the door on the same turn a guard is killed (try 32 killed a 0x34 at 9045 hits, then occ became 0xfc before the step); fighting that thief can steal Ztats slot 0, the Ring (original behavior per the 14 Nov thief-economy audit — kill-reward index 0 awards no Ring, but a steal can take slot 0). Try 8 entered MAPX03 at 7099 hits with ring 0 after four steals and was discarded unsaved. All four doors have four refill neighbours; north is still the shortest grass approach. The Ring can be re-earned for 500 gold at the MAPX32 0x82 clerk if quest flag 0x36 is set (the flag is not cleared by a steal; the reward overwrites item 0 to 1). Outdoor coin hunts after CP7 (including a 21:16 pad that lost the Ring unsaved, then a clean resume and Q of the 9907/840/515 state, and later hunts with 0 kills) have not yet produced a Strange Coin, so N)egate Time is not yet available for the gate. | Get 3–4 Strange Coins safely from the current official Q, then run the official Minax fight with N)egate Time at the north gate and the reworked driver; let destroy/Earth/flyover play fully, and keep evidence (ending screenshots, logs, all checkpoint saves). Then re-evaluate stand-ins before any GO. |
+| Minax: castle cries, teleport on hit, slaying, ending (destruction, MAPX30, endless flyover) | REFERENCE + TESTED (fire.tsv A/T rows; 200 ending runs to the first flyover frame; §27); owned host test; STAGED GUI (Minax hits cut in a temp copy). Official packaged run reached a Minax-ready FILE (CP11, 20 Nov 2026 13:06:24 Pacific): MAPX30 (15,25) on foot, plane at (14,24), 8549 hits, 390 food, 635 gold, STR 0x99, Phaser/Reflect, Ring 1, coins 3. On 20 Nov, AppImage `aa1b986` (SHA256 `cb8bff5e10b955045d255c0cdfd8f44b3ffd25d2f752ae97282cb1c1a1fe6e16`), a *copy* of CP11 with God mode, turbo and 0% message delay: Q at MAPX00 (32,30), quit, relaunch, resume correct, first landed Phaser blow killed Minax (God mode: she dies instead of fleeing), ending ran 47.3s (fight 16.5s) to the flyover; title text “You have saved the universe…”. Evidence: `u2-reference/playthrough/runs/ending-god/` (screenshots, `ending-god.out`, `timing.txt`). Isolated XDG under `/workspace`; official FILE unchanged. A separate God-off attempt (turbo + 0% delay, 20-minute budget) landed blow 1 then died unsaved on the return walk in 26.6s (`runs/ending-ungod/`). Prior faithful fights reached at most 2 of 5 needed blows. | Uncheated official slay and ending still unverified. Ending text is in the window title; destroy/earth stages were too brief at 0% delay to still-capture; flyover timing per §22 is not measured. |
+| Fresh-character-to-Minax packaged run | **IN PROGRESS, not complete.** Male Elf Fighter “Avatar”. Official FILE is checkpoint 11 `11-str-99` (20 Nov 2026 13:06:24 Pacific), SHA256 `09ea050341de16de01b405b833a1fadb8e74446bf79dde19aa0f225266a4d3c2`, better than CP10 (same items, hotel STR 0x99 so 5 Phaser blows instead of 7). The 384-byte root `ULTIMA2/PLAYER` hash `873fc756…` is the empty master/template, not the live save, and was left alone. Checkpoints 01–11 exist under `u2-reference/playthrough/runs/run1/checkpoints/`. Planet X, the Ring, a Brass Button, Skull Keys, an Ankh, Tri-lithium, a Phaser and 3 Strange Coins were earned in earlier official windows. The ending has been reached only with God mode on a *copied* CP11 (AppImage `aa1b986`, isolated XDG; official FILE not overwritten). God-off with turbo and 0% delay died after blow 1. | Reach the ending on the official packaged AppImage *without* God mode (turbo/fast messages allowed), from CP11 or a later official Q, and keep evidence. Then re-evaluate remaining stand-ins before any GO. |
 
 ## Regression scenarios per milestone
 
@@ -143,8 +143,8 @@ outcomes in a dated playtest report outside copyrighted-data commits.
 - [x] Launch, navigate to required planets, land, converse/earn prerequisite,
   return; save/resume without losing craft, map mutations or quest state. (Planet X / Father Antos, official CP4.)
 - [x] Obtain the ring and required weapon/other prerequisites by actual transactions. (Official CP5.)
-- [ ] Reach Minax; survive original encounter rules; trigger and verify ending. (Castle entered once; first official attempt died unsaved. A second official attempt is prepared, but coins for a gate freeze have not been secured. Ending not reached.)
-- [ ] Repeat critical checkpoints with save/relaunch/resume, including before ending. (01–07 exist and have been resumed; a pre-ending Q after a successful Minax approach has not happened.)
+- [ ] Reach Minax; survive original encounter rules; trigger and verify ending. (Ending reached 20 Nov 2026 14:56 Pacific on a *copy* of CP11 with God mode, turbo and 0% message delay: first landed blow killed her; flyover captured. A God-off attempt the same afternoon landed one blow and died unsaved. Official FILE still CP11; uncheated ending not reached.)
+- [ ] Repeat critical checkpoints with save/relaunch/resume, including before ending. (01–11 exist. On a CP11 copy with God mode, a Q at MAPX00 (32,30) castle grass, quit, relaunch and P-resume was correct, and the ending was finished from that resume. That resume has not been repeated on the official FILE, and Q remains outdoors-only.)
 - [ ] Verify no original master files changed and no original data packaged.
 
 Only this completed run, together with passing regressions and no remaining
@@ -165,7 +165,7 @@ Remaining stand-ins and presentation gaps (none of these are waived):
 - Some letters below ground remain provisional.
 - CGA view colours and the original text panel are not at parity.
 - Windows/macOS packaged interactive play is not verified.
-- The official packaged Minax slay and ending have not been recorded yet.
+- The uncheated official packaged Minax slay and ending have not been recorded yet. A God-mode ending on a copied CP11 save was recorded on 20 Nov 2026 (see the Minax row).
 
 ## Reproducible quality gate
 
@@ -215,19 +215,15 @@ all original hashes; retained temp logs/screenshots assist failure diagnosis.
 
 ## Next bounded milestone
 
-From the current official Q (2026-11-14 21:16:11 Pacific, MAPX30 (34,21),
-9907/840/515, Ring 1, coins 0), get 3–4 Strange Coins by a safe, isolated
-thief fight without Q-saving a ringless or worse-item state (re-earn the Ring
-at MAPX32 first if a steal happens and gold allows). Then run the official
-Minax fight on AppImage `9884450` with the reworked `minax()` driver, N)egating
-Time at the north gate so the door kill and step finish before a thief or
-guard walks onto the tile: follow her after each
-teleport by the verified swap rule (new position is the old x/y transposed),
-avoid multi-guard volleys, take the shortest safe path, and do not Q inside
-the castle. If a fidelity question comes up (teleport, castle volleys, aura),
-verify it against the original before blaming the driver. When she dies, let
-destroy / Earth / flyover play fully and keep screenshots under
-`runs/run1/ending/`, plus logs and all checkpoint saves. Then re-evaluate
-this document. The title intro pictures, the D demonstration, sound, fonts,
-and DOSBox pacing measurement remain open. Keep every step evidence-backed.
-Do not declare GO while stand-ins remain.
+From official CP11 (20 Nov 2026 13:06:24 Pacific, STR 99 Phaser, Ring, 3
+coins), reach the Minax ending *without* God mode. Turbo and 0% message delay
+are allowed and do not change combat math. The limiter is surviving the four
+~112-step throne-to-throne walks on a 3-coin freeze budget (or earning Power
+armour / more coins first). Do not Q inside the castle. Keep screenshots,
+logs and checkpoint saves. On 20 Nov, `cargo test --workspace --locked`
+passed (219 tests, 0 failed; `LIBRARY_PATH` needed for the SDL2 linker
+symlink). All 12 packaged smokes passed on AppImage `aa1b986` after the
+playtest scripts were updated to the original wording (not engine bugs).
+The title intro pictures, the D demonstration, sound, fonts, starfield,
+ending text in the window title, and DOSBox pacing measurement remain open.
+Keep every step evidence-backed. Do not declare GO while stand-ins remain.

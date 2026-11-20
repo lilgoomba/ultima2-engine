@@ -91,7 +91,7 @@ def run(app, original):
         assert 'Food:400 Gold:400' in title(), title()
         report['created_title'] = title()
         keys('q')
-        until(lambda: 'Saved to' in title())
+        until(lambda: 'One moment please!' in title())
         p = (save / 'PLAYER').read_bytes()
         # Backspace restarts the name but keeps the first byte; one bad type
         # key subtracted '1' from the race byte once more.

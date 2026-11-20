@@ -120,10 +120,35 @@ def run(app, original):
         target = grass[0]
         until(lambda: position() == target)
         keys('space')
-        until(lambda: 'Landed on MAPG30' in title())
-        landing = position()
+        # 0x3B94 / SPEC §21: a grass landing prints nothing; the scan stops on
+        # the cell. A still-running scan would advance within a flight poll.
+        landing = None
+        deadline = time.monotonic() + 20
+        held = 0.0
+        last = None
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError('App exited: ' + (root / 'app.log').read_text())
+            pos = position()
+            title_now = title()
+            alive = 'Hits:0' not in title_now and 'is dead' not in title_now
+            if pos == target and alive and 'MAPG30' in title_now:
+                if last == pos:
+                    held += 0.05
+                    if held >= 0.35:
+                        landing = pos
+                        break
+                else:
+                    held = 0.0
+                last = pos
+            else:
+                held = 0.0
+                last = pos
+            time.sleep(0.05)
+        if landing is None:
+            raise RuntimeError('Timeout waiting for grass landing: ' + title())
         keys('q')
-        until(lambda: 'Saved to' in title())
+        until(lambda: 'One moment please!' in title())
         stop()
         saved = (save / 'PLAYER').read_bytes()
         assert saved[0x13:0x15] == bytes([3, 0]) and saved[0xff] == 1, saved[0x13:0x15]

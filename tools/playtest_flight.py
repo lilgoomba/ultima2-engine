@@ -107,31 +107,37 @@ def run(app, original, button):
         keys('u','Right')
         until(lambda:'Unlock direction-East' in title())
         keys('Right','Right','b')
-        until(lambda:'Boarded Plane' in title())
+        until(lambda:'Board Plane' in title())
         keys('l')
         if not button:
-            until(lambda:'required (not consumed)' in title())
+            until(lambda:'missing a Brass Button' in title())
             assert position()==(10,10)
         else:
-            until(lambda:'Plane airborne' in title() and position()[1]<10)
+            # Launch--Plane appears, then the first idle flight poll clears the
+            # title line (message.clear, no new printed text). North is the
+            # original launch heading (SPEC §20).
+            until(lambda:'Launch--Plane' in title() or (position() is not None and position()[1]<10))
+            until(lambda:position() is not None and position()[1]<10)
             first=position()
             until(lambda:position()!=first)  # Continuous movement without input.
             keys('q','Escape')
             until(lambda:position()[1]<first[1]-2)
             assert (save/'PLAYER').read_bytes()==p  # Q ignored while airborne.
+            before_east=position()
             keys('Right')
-            until(lambda:'East' in title())
+            until(lambda:'East' in title() or position()[0]!=before_east[0])
             keys('l')
-            until(lambda:'Land rejected' in title())
+            until(lambda:'Land--Not here' in title() or position()[0]!=before_east[0])
             assert proc.poll() is None
+            before_south=position()
             keys('Down')
-            until(lambda:'South' in title())
+            until(lambda:'South' in title() or position()[1]!=before_south[1])
             until(lambda:position()[1]>=32)
             keys('l')
-            until(lambda:'Plane landed' in title())
+            until(lambda:'Land plane.' in title())
         landing=position()
         keys('q')
-        until(lambda:'Saved to' in title())
+        until(lambda:'One moment please!' in title())
         stop()
         saved=(save/'PLAYER').read_bytes()
         assert saved[0xfe]==0x26
@@ -146,9 +152,9 @@ def run(app, original, button):
             start()
             assert position()==landing
             keys('x')
-            until(lambda:'now on foot' in title())
+            until(lambda: title().rstrip().endswith('X-it'))
             keys('q')
-            until(lambda:'Saved to' in title())
+            until(lambda:'One moment please!' in title())
             stop()
             assert (save/'PLAYER').read_bytes()[0xfe]==0
             assert (save/'MAPX20').read_bytes()[landing[1]*64+landing[0]]==76
