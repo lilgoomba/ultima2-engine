@@ -219,6 +219,8 @@ pub struct TurnOut {
     pub lines: Vec<[u8; 4]>,
     /// Pixels plotted through driver 0x18, in view coordinates.
     pub plots: Vec<(u8, u8)>,
+    /// CS:1354 / CS:136B: 0x60AC on a same-level attack, 0x60F2 when it hits.
+    pub sounds: Vec<crate::speaker::Effect>,
 }
 
 impl TurnOut {
@@ -864,11 +866,14 @@ impl Crawl {
         if !same {
             return false;
         }
+        // CS:1354: 0x60AC before the armour roll, even when it parries.
+        o.sounds.push(crate::speaker::Effect::Sweep60ac);
         let r = rng.byte();
         if r & 0x80 != 0 || (r & 7) < player[p::ARMOUR] {
             return false;
         }
         o.drv(drv::SOUND);
+        o.sounds.push(crate::speaker::Effect::Protect);
         o.drv(drv::SOUND);
         let damage = (self.level.wrapping_mul(4) & 0x77).wrapping_add(rng.byte() & 0x77);
         if self.opts.god {

@@ -694,7 +694,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     let texts = Texts::from_exe_bytes(&exe).map_err(|e| e.to_string())?;
     let intro_texts = u2_assets::intro::IntroTexts::from_exe_bytes(&exe).map_err(|e| e.to_string())?;
     let pictures = load_intro_pictures(g);
-    let colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
+    let colours = g.display_driver().ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
     let font = g.load_user_font().map_err(|e| e.to_string())?.unwrap_or(u2_assets::font8x8::FONT8X8);
     // Original layout (SPEC §27): 20×10 tiles = 320×160 viewport plus the
     // 40-pixel (rows 20..=24) text window, making a 320×200 screen.
@@ -926,6 +926,9 @@ fn apply_play(spk: &mut audio::Speaker, g: &GameDir, st: &mut PlayState, r: Turn
     };
     spk.play_turn(&st.message, hit);
     apply_result(g, st, r);
+    for e in st.pending_effects.drain(..) {
+        spk.play(e);
+    }
 }
 
 /// The modal selector gets first refusal on keys, before movement/quit/shop
@@ -1363,7 +1366,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let space_rules = exe.space_rules().map_err(|e| e.to_string())?;
     let cadence = g.cadence().map_err(|e| e.to_string())?;
     // V's map view is drawn by the owned display driver's function 0x21.
-    let view_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::items::view_colours(&d));
+    let view_colours = g.display_driver().ok().and_then(|d| u2_assets::items::view_colours(&d));
     let map_id = pick_planet(g, a.map.as_deref(), &player)?;
     let AnyMap::World(world) = g.load_play_map(map_id).map_err(|e| e.to_string())? else {
         return Err(format!("{map_id} is not a planet map"));
@@ -1373,7 +1376,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     st.monsters = mon;
     // First-person view: EXE perspective tables, MONSTERS and the owned
     // driver's monster offsets and colours (SPEC §25).
-    st.crawl_tables = u2_assets::crawl::Tables::from_exe(exe.raw()).map(|t| match (g.read("MONSTERS"), g.read("ega.drv")) {
+    st.crawl_tables = u2_assets::crawl::Tables::from_exe(exe.raw()).map(|t| match (g.read("MONSTERS"), g.display_driver()) {
         (Ok(m), Ok(d)) => t.with_monster(&m, &d),
         _ => t,
     });
@@ -1399,8 +1402,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut yelling = false;
     let mut dir_deadline: Option<std::time::Instant> = None;
     let mut ztats_screen: Option<Vec<u2_assets::text::TextOp>> = None;
-    let text_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
-    let space_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::rocket::space_colours(&d)).unwrap_or((u2_assets::rocket::DEFAULT_STAR_COLOURS, u2_assets::rocket::DEFAULT_SHIP_COLOUR));
+    let text_colours = g.display_driver().ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
+    let space_colours = g.display_driver().ok().and_then(|d| u2_assets::rocket::space_colours(&d)).unwrap_or((u2_assets::rocket::DEFAULT_STAR_COLOURS, u2_assets::rocket::DEFAULT_SHIP_COLOUR));
     let font = g.load_user_font().map_err(|e| e.to_string())?.unwrap_or(u2_assets::font8x8::FONT8X8);
 
     let mut flight_keys = std::collections::VecDeque::new();

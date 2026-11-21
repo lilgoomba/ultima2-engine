@@ -2060,9 +2060,15 @@ the device is best-effort: a missing output stays silent. The host maps
 the messages and combat results at the measured call sites (a trap
 plays 0x603B then 0x60F2 four times; an overworld HIT!!! plays 0x61E0,
 0x60D7 and 0x61A6; a dungeon "Hit!" plays 0x60D7 alone; a miss plays
-0x61E0 twice). 0x60AC is hooked at the Fire "Direct-" prompt (CS:35ED).
-Two other 0x60AC sites (a planet-only loop at CS:0BB9 and a comparison
-at CS:1354) are not yet identified well enough to hook. The space-loop
+0x61E0 twice). 0x60AC is hooked at the Fire "Direct-" prompt (CS:35ED), at the
+planet-only engagement loop (CS:0BB9) after the map render, and at the
+same-level dungeon attack (CS:1354) before the armour roll. CS:0BB9
+plays 0x60AC once per monster that stepped onto the party (`inc [0x20]`
+in the prelude) and 0x60F2 (Protect) on the first `inc [0x21]` hits
+(failed armour roll: `al` not signed and `al & 7` ≥ DS:0x62). CS:1354
+plays 0x60AC whenever the attacker is on the party's level (after the
+type 2/5/7 specials), then on a hit 0x4B26 (driver SOUND), 0x60F2, and
+0x4B26 again, before the BCD hit-point subtract. The space-loop
 0x5ED2 (CX=1) click at CS:6C4C / 726B is played once per space frame.
 The command-wait idle tick at 0x0AE3 plays 0x60C7 (phrase 0) when
 DS:0x13 is 0x26 (a plane), once per render-poll period. Theme
@@ -2071,8 +2077,13 @@ names `ALT`). A DOSBox-X pixel-diff of the overworld showed the original
 drawing `EGATHEME.ALT/EGATILES` while leaving the game-folder `EGATILES`
 untouched on disk, so the engine loads `EGATHEME.{name}/EGATILES` (or
 the CGA counterpart) when that folder is present and falls back to the
-installed tiles otherwise. `u2cfg` can also install a theme into the
-game folder; that path is not required for the owned ALT set.
+installed tiles otherwise. When the theme folder also contains `EGACOLOR` (32 bytes), those bytes
+replace the display driver's colour table at offset 0xF1 (monster,
+text, stars, helm view, and ship). Themed `PIC*.EGA` / CGA picture
+files in the same folder are preferred over the game-folder pictures.
+The owned ALT theme has only `EGATILES`; the installed 10 and C64
+themes include `EGACOLOR` and some pictures. `u2cfg` can also install a
+theme into the game folder; that path is not required for the owned ALT set.
 
 **Message-area fixture.** Play-screen messages use rows 20–23, attribute
 0, right margin 0x1D (columns 0..=29, flush with status at 30). A unit fixture writes several scrolled lines

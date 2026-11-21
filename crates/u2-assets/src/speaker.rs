@@ -251,6 +251,26 @@ pub fn effects_for(message: &str, combat_hit: Option<bool>) -> Vec<Effect> {
     }
 }
 
+/// CS:0BB9, after the planet map render: one 0x60AC per monster that stepped
+/// onto the party (`inc [0x20]`), and 0x60F2 (Protect) on the first `hits`
+/// of those (`inc [0x21]` on a failed armour roll). `dec [0x21]` going
+/// negative skips Protect for the remaining swings.
+pub fn planet_engagement(swings: u8, hits: u8) -> Vec<Effect> {
+    let mut out = Vec::new();
+    let mut swings = swings;
+    let mut hits = hits;
+    while swings != 0 {
+        out.push(Effect::Sweep60ac);
+        swings = swings.wrapping_sub(1);
+        let (next, wrapped) = hits.overflowing_sub(1);
+        hits = next;
+        if !wrapped {
+            out.push(Effect::Protect);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +336,16 @@ mod tests {
         assert_eq!(effects_for("Pass", None), vec![]);
         assert_eq!(effects_for("Fire Direct-", None), vec![Effect::Sweep60ac]);
         assert_eq!(effects_for("", Some(true)), vec![Effect::Swing, Effect::Hit, Effect::Force]);
+    }
+
+    #[test]
+    fn planet_engagement_plays_60ac_per_swing_and_protect_per_hit() {
+        assert_eq!(planet_engagement(0, 0), vec![]);
+        assert_eq!(planet_engagement(1, 0), vec![Effect::Sweep60ac]);
+        assert_eq!(planet_engagement(1, 1), vec![Effect::Sweep60ac, Effect::Protect]);
+        assert_eq!(planet_engagement(3, 2), vec![Effect::Sweep60ac, Effect::Protect, Effect::Sweep60ac, Effect::Protect, Effect::Sweep60ac]);
+        // leftover hits are unused once swings are exhausted
+        assert_eq!(planet_engagement(1, 3), vec![Effect::Sweep60ac, Effect::Protect]);
     }
 
     #[test]

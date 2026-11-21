@@ -82,6 +82,10 @@ pub struct MonsterTurn {
     pub damage: u16,
     pub died: bool,
     pub events: Vec<String>,
+    /// CS:0BB9 prelude: planet-only `inc [0x20]` when a monster steps onto the party.
+    pub engagements: u8,
+    /// CS:0BB9 prelude: `inc [0x21]` when that step fails the armour roll.
+    pub engagement_hits: u8,
 }
 
 pub fn player_damage(player: &PlayerRecord) -> u8 {
@@ -318,6 +322,10 @@ pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip
             let x = shifted(s.x, dx);
             let y = shifted(s.y, dy);
             if mode == 1 && (x, y) == (player.x(), player.y()) {
+                // Planet maps only: the 0x0B4D / 0x0B79 counters feed CS:0BB9.
+                if !town {
+                    result.engagements = result.engagements.wrapping_add(1);
+                }
                 if s.cell == 0xFC && rng.byte() < 64 {
                     let n = (rng.byte() & 15) as usize;
                     if item(player, n) {
@@ -327,6 +335,9 @@ pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip
                 }
                 let roll = rng.byte();
                 if roll < 128 && (roll & 7) >= player.ready_armor() {
+                    if !town {
+                        result.engagement_hits = result.engagement_hits.wrapping_add(1);
+                    }
                     aggregate = aggregate.wrapping_add((s.hits >> 2) + 1);
                     if forest {
                         aggregate = aggregate.wrapping_mul(2);
@@ -645,6 +656,36 @@ mod tests {
         let r = turn(&mut p, &mut map, &mut mon, 0, &mut first(0));
         assert!(r.damage > 0);
         assert!(r.events.iter().any(|e| e == "Magic missile"));
+    }
+
+    #[test]
+    fn planet_step_on_player_counts_engagements_and_armour_hits() {
+        let (mut p, mut map, mut mon) = setup();
+        p.set_ready_armor(0);
+        put(&mut map, &mut mon, 31, 11, 10, 20, 48);
+        // first() yields R, then R+1. R=32 skips the near-special; 33 fails armour 0.
+        let r = turn(&mut p, &mut map, &mut mon, 0, &mut first(32));
+        assert_eq!(r.engagements, 1);
+        assert_eq!(r.engagement_hits, 1);
+        assert!(r.damage != 0);
+
+        let (mut p, mut map, mut mon) = setup();
+        p.set_ready_armor(7);
+        put(&mut map, &mut mon, 31, 11, 10, 20, 48);
+        let r = turn(&mut p, &mut map, &mut mon, 0, &mut first(32));
+        assert_eq!(r.engagements, 1);
+        assert_eq!(r.engagement_hits, 0);
+        assert_eq!(r.damage, 0);
+
+        // Towns do not use the CS:0BB9 counters.
+        let (mut p, mut map, mut mon) = setup();
+        p.set_map_id(id(2)).unwrap();
+        p.set_ready_armor(0);
+        put(&mut map, &mut mon, 31, 11, 10, 20, 48);
+        mon.set_behavior(31, 1);
+        let r = turn(&mut p, &mut map, &mut mon, 2, &mut first(32));
+        assert_eq!(r.engagements, 0);
+        assert_eq!(r.engagement_hits, 0);
     }
     #[test]
     fn town_bonus_depends_on_map_digit_and_exact_player_zero_is_not_death() {

@@ -120,17 +120,16 @@ impl GameDir {
         Some(raw.iter().map(|b| *b as char).collect())
     }
 
-    /// `EGATHEME.{name}/EGATILES` (or the CGA counterpart) when `U2.CFG` names
-    /// a theme whose folder is present. The original applies this at runtime
-    /// without copying over the game-folder `EGATILES` (verified by a
+    /// A file inside `EGATHEME.{name}/` (or the CGA counterpart) when `U2.CFG`
+    /// names a theme whose folder is present. The original applies this at
+    /// runtime without copying over the game-folder files (verified by a
     /// pixel-diff of DOSBox-X against `EGATHEME.ALT` with the owned CFG).
-    fn find_theme_tiles(&self, mode: VideoMode) -> Option<PathBuf> {
+    fn find_theme_file(&self, mode: VideoMode, file: &str) -> Option<PathBuf> {
         let theme = self.theme_name()?;
         let folder = match mode {
             VideoMode::Ega => format!("EGATHEME.{theme}"),
             VideoMode::Cga => format!("CGATHEME.{theme}"),
         };
-        let file = mode.world_tiles().file_name;
         for sub in SUBDIRS {
             let dir = self.root.join(sub);
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -146,6 +145,29 @@ impl GameDir {
             }
         }
         None
+    }
+
+    fn find_theme_tiles(&self, mode: VideoMode) -> Option<PathBuf> {
+        self.find_theme_file(mode, mode.world_tiles().file_name)
+    }
+
+    /// `ega.drv` with the theme's `EGACOLOR` overlaid on the 32-byte colour
+    /// table at offset 0xF1 (monster, text, stars, helm view, ship) when that
+    /// file is present. The owned ALT theme has no EGACOLOR, so the driver
+    /// table is used unchanged.
+    pub fn display_driver(&self) -> Result<Vec<u8>> {
+        let mut drv = self.read("ega.drv")?;
+        if let Some(path) = self.find_theme_file(VideoMode::Ega, "EGACOLOR") {
+            if let Ok(bytes) = std::fs::read(path) {
+                if let Ok(colors) = <[u8; 32]>::try_from(bytes.as_slice()) {
+                    const OFF: usize = 0xF1;
+                    if drv.len() >= OFF + 32 {
+                        drv[OFF..OFF + 32].copy_from_slice(&colors);
+                    }
+                }
+            }
+        }
+        Ok(drv)
     }
 
     pub fn load_tiles(&self, mode: VideoMode) -> Result<TileSet> {
@@ -357,11 +379,13 @@ impl GameDir {
     /// function 0x2D with picture index in AL (SPEC §10).
     pub fn load_screen_picture(&self, stem: &str) -> Result<(IndexedImage, VideoMode)> {
         let ega = format!("{stem}.EGA");
-        if self.find(&ega).is_some() {
-            Ok((self.load_ega_picture(&ega)?, VideoMode::Ega))
-        } else {
-            Ok((self.load_cga_picture(stem)?, VideoMode::Cga))
+        if let Some(path) = self.find_theme_file(VideoMode::Ega, &ega).or_else(|| self.find(&ega)) {
+            return Ok((decode_ega_screen(&std::fs::read(path)?)?, VideoMode::Ega));
         }
+        if let Some(path) = self.find_theme_file(VideoMode::Cga, stem).or_else(|| self.find(stem)) {
+            return Ok((decode_cga_screen(&std::fs::read(path)?)?, VideoMode::Cga));
+        }
+        Err(AssetError::NotFound(ega))
     }
 
     /// An optional user 8×8 font dump. `U2_FONT` (a 1,024- or 2,048-byte
@@ -612,6 +636,37 @@ mod tests {
         std::fs::remove_dir_all(root.join("EGATHEME.ALT")).unwrap();
         let set = g.load_tiles(VideoMode::Ega).unwrap();
         assert_eq!(set.pixel(0, 0, 0), 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn theme_folder_supplies_egacolor_and_pictures_when_present() {
+        let root = std::env::temp_dir().join(format!("u2-theme-extras-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("EGATHEME.C64")).unwrap();
+        let mut drv = vec![0u8; 0xF1 + 32];
+        drv[0xF1..0xF1 + 32].fill(0x01);
+        std::fs::write(root.join("ega.drv"), &drv).unwrap();
+        let colors = [0x0Au8; 32];
+        std::fs::write(root.join("EGATHEME.C64").join("EGACOLOR"), colors).unwrap();
+        // A 64,000-byte EGA picture is one palette index per pixel, all 7s in the theme.
+        let themed = vec![7u8; 64_000];
+        let installed = vec![3u8; 64_000];
+        std::fs::write(root.join("PICSPA.EGA"), &installed).unwrap();
+        std::fs::write(root.join("EGATHEME.C64").join("PICSPA.EGA"), &themed).unwrap();
+        std::fs::write(root.join("U2.CFG"), [0, 0, 1, 2, 0, 1, 0, 0, b'C', b'6', b'4']).unwrap();
+        let g = GameDir::new(&root).unwrap();
+        let overlay = g.display_driver().unwrap();
+        assert_eq!(&overlay[0xF1..0xF1 + 32], colors.as_slice());
+        let (img, mode) = g.load_screen_picture("PICSPA").unwrap();
+        assert_eq!(mode, VideoMode::Ega);
+        assert_eq!(img.pixels[0], 7);
+        // Without a theme folder, the installed picture and driver table are used.
+        std::fs::remove_dir_all(root.join("EGATHEME.C64")).unwrap();
+        let overlay = g.display_driver().unwrap();
+        assert_eq!(&overlay[0xF1..0xF1 + 32], &[0x01u8; 32]);
+        let (img, _) = g.load_screen_picture("PICSPA").unwrap();
+        assert_eq!(img.pixels[0], 3);
         std::fs::remove_dir_all(root).unwrap();
     }
 

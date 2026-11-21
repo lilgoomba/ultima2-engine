@@ -137,6 +137,8 @@ pub struct PlayState {
     pub movement_phase: bool,
     /// Vertical pixel offset of water (tile 0) when blitting, 0..=15.
     pub water_scroll: u8,
+    /// Speaker effects queued by a finished turn (CS:0BB9 / CS:1354).
+    pub pending_effects: Vec<crate::speaker::Effect>,
     /// Death is a subtraction borrow, not simply a zero hit-point balance.
     pub game_over: bool,
     /// Text printed by the verified item commands (SPEC §24), in order.
@@ -188,6 +190,7 @@ impl PlayState {
             combat_status: CombatStatus::default(),
             movement_phase: false,
             water_scroll: 8,
+            pending_effects: Vec::new(),
             game_over: false,
             printed: Vec::new(),
             helm_view: None,
@@ -261,6 +264,8 @@ impl PlayState {
                     self.player.set_hits(kept.0);
                 }
             }
+            // CS:0BB9 plays after the map render, including when the blow kills.
+            self.pending_effects.extend(crate::speaker::planet_engagement(report.engagements, report.engagement_hits));
             if report.died {
                 self.die();
                 return;
@@ -655,6 +660,7 @@ impl PlayState {
         self.combat_status.sleep = sleep;
         self.combat_status.freeze = freeze;
         self.printed.extend(out.out.iter().copied());
+        self.pending_effects.extend(out.sounds.iter().copied());
         self.crawl_view = Some(out);
         self.message.clear();
         self.pending = None;
