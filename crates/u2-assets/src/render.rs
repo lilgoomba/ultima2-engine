@@ -14,20 +14,26 @@ pub fn play_view_origin(x: u8, y: u8, cols: usize, rows: usize, wrap: bool, map_
     if wrap && map_w > 0 && map_h > 0 {
         (left.rem_euclid(map_w as isize), top.rem_euclid(map_h as isize))
     } else {
-        (left.clamp(0, (map_w as isize - cols as isize).max(0)), top.clamp(0, (map_h as isize - rows as isize).max(0)))
+        // Non-planet maps do not clamp: cells with a coordinate ≥ 64 (including
+        // an underflowed negative) use the fill byte at DS:0x12 (0x5AE9).
+        (left, top)
     }
 }
 
 /// Render a `cols` x `rows` cell window whose top-left cell is
 /// (`left`, `top`) into an RGB24 buffer of
 /// `(cols * tiles.width) x (rows * tiles.height)` pixels.
-/// Cells outside the map are drawn black unless `wrap` is set.
+/// Cells outside the map are drawn black unless `wrap` is set, or `fill`
+/// is used for non-wrapping maps (DS:0x12, view byte 4 = grass tile 2).
 /// `water_scroll` is a vertical pixel offset applied to tile 0 (water).
 pub fn render_world(map: &WorldMap, tiles: &TileSet, palette: &[Rgb; 16], left: isize, top: isize, cols: usize, rows: usize) -> Vec<u8> {
-    render_world_ex(map, tiles, palette, left, top, cols, rows, false, 0)
+    render_world_ex(map, tiles, palette, left, top, cols, rows, false, 0, None)
 }
 
-pub fn render_world_ex(map: &WorldMap, tiles: &TileSet, palette: &[Rgb; 16], left: isize, top: isize, cols: usize, rows: usize, wrap: bool, water_scroll: u8) -> Vec<u8> {
+/// View-buffer encoding of DS:0x12 = 4 on village/town/castle: grass (tile 2).
+pub const TOWN_FILL_TILE: u8 = 2;
+
+pub fn render_world_ex(map: &WorldMap, tiles: &TileSet, palette: &[Rgb; 16], left: isize, top: isize, cols: usize, rows: usize, wrap: bool, water_scroll: u8, fill: Option<u8>) -> Vec<u8> {
     let (tw, th) = (tiles.width, tiles.height);
     let pitch = cols * tw * 3;
     let mut out = vec![0u8; pitch * rows * th];
@@ -35,16 +41,21 @@ pub fn render_world_ex(map: &WorldMap, tiles: &TileSet, palette: &[Rgb; 16], lef
         for cx in 0..cols {
             let mut mx = left + cx as isize;
             let mut my = top + cy as isize;
-            if wrap {
+            let t = if wrap {
                 if map.width == 0 || map.height == 0 {
                     continue;
                 }
                 mx = mx.rem_euclid(map.width as isize);
                 my = my.rem_euclid(map.height as isize);
+                map.tile_at(mx as usize, my as usize) as usize
             } else if mx < 0 || my < 0 || mx as usize >= map.width || my as usize >= map.height {
-                continue;
-            }
-            let t = map.tile_at(mx as usize, my as usize) as usize;
+                match fill {
+                    Some(tile) => tile as usize,
+                    None => continue,
+                }
+            } else {
+                map.tile_at(mx as usize, my as usize) as usize
+            };
             if t >= tiles.len() {
                 continue;
             }
@@ -114,12 +125,36 @@ pub fn render_dungeon_atlas(map: &DungeonMap, tw: usize, th: usize) -> Vec<u8> {
 
 /// Draw `tile_id` at map cell (`mx`, `my`) inside a window whose top-left
 /// cell is (`left`, `top`). Used to overlay the party on the overworld.
+/// When `wrap` is set, a party on the torus edge is drawn in the wrapped cell.
 pub fn overlay_tile(out: &mut [u8], map_w: usize, map_h: usize, tiles: &TileSet, palette: &[Rgb; 16], left: isize, top: isize, cols: usize, rows: usize, mx: isize, my: isize, tile_id: usize) {
-    if mx < 0 || my < 0 || mx as usize >= map_w || my as usize >= map_h {
-        return;
-    }
-    let cx = mx - left;
-    let cy = my - top;
+    overlay_tile_ex(out, map_w, map_h, tiles, palette, left, top, cols, rows, mx, my, tile_id, false)
+}
+
+pub fn overlay_tile_ex(
+    out: &mut [u8],
+    map_w: usize,
+    map_h: usize,
+    tiles: &TileSet,
+    palette: &[Rgb; 16],
+    left: isize,
+    top: isize,
+    cols: usize,
+    rows: usize,
+    mx: isize,
+    my: isize,
+    tile_id: usize,
+    wrap: bool,
+) {
+    let (cx, cy) = if wrap && map_w > 0 && map_h > 0 {
+        let mx = mx.rem_euclid(map_w as isize);
+        let my = my.rem_euclid(map_h as isize);
+        ((mx - left).rem_euclid(map_w as isize), (my - top).rem_euclid(map_h as isize))
+    } else {
+        if mx < 0 || my < 0 || mx as usize >= map_w || my as usize >= map_h {
+            return;
+        }
+        (mx - left, my - top)
+    };
     if cx < 0 || cy < 0 || cx as usize >= cols || cy as usize >= rows {
         return;
     }
@@ -176,9 +211,43 @@ mod tests {
         // 0x5AB1: sbb al, 9 / sbb al, 5. Player (15, 25) → left 6, top 20.
         assert_eq!(play_view_origin(15, 25, 20, 10, true, 64, 64), (6, 20));
         assert_eq!(play_view_origin(0, 0, 20, 10, true, 64, 64), (55, 59));
-        assert_eq!(play_view_origin(0, 0, 20, 10, false, 64, 64), (0, 0));
+        // Towns do not clamp: entry (31, 62) leaves three rows past the south edge.
+        assert_eq!(play_view_origin(0, 0, 20, 10, false, 64, 64), (-9, -5));
+        assert_eq!(play_view_origin(31, 62, 20, 10, false, 64, 64), (22, 57));
         // Ending flyover recentres on (32, 32) with the same subtract.
         assert_eq!(play_view_origin(32, 32, 20, 10, true, 64, 64), (23, 27));
+    }
+
+    #[test]
+    fn town_fill_is_grass_for_coordinates_past_the_map_edge() {
+        let mut tiles_data = vec![vec![0u8; 256]; 4];
+        tiles_data[2][0] = 2; // grass pixel (0,0)
+        let tiles = TileSet { width: 16, height: 16, tiles: tiles_data };
+        let map = WorldMap::parse(&vec![0u8; 4096]).unwrap();
+        let fb = render_world_ex(&map, &tiles, &EGA_PALETTE, 0, 57, 1, 10, false, 0, Some(TOWN_FILL_TILE));
+        // rows 0..6 are in-map (y=57..63); 7..9 are fill (y=64..66)
+        let in_map = 6 * 16 * 16 * 3; // last in-map row starts at row 6 of the 10
+                                      // y=63 is row 6; y=64 is row 7 — fill grass colour index 2
+        let at = 7 * 16 * 16 * 3;
+        assert_eq!(&fb[at..at + 3], &EGA_PALETTE[2]);
+        // in-map water stays tile 0 (black in this fixture)
+        assert_eq!(&fb[0..3], &EGA_PALETTE[0]);
+        let _ = in_map;
+    }
+
+    #[test]
+    fn overlay_wraps_the_party_sprite_at_the_torus_edge() {
+        let mut tiles_data = vec![vec![0u8; 256]; 61];
+        tiles_data[60][0] = 15; // party pixel (0,0)
+        let tiles = TileSet { width: 16, height: 16, tiles: tiles_data };
+        let mut fb = vec![0u8; 20 * 10 * 16 * 16 * 3];
+        // Player (0,0), origin (55, 59): the sprite belongs in screen column 9, row 5.
+        overlay_tile_ex(&mut fb, 64, 64, &tiles, &EGA_PALETTE, 55, 59, 20, 10, 0, 0, 60, true);
+        let x = 9 * 16;
+        let y = 5 * 16;
+        let pitch = 20 * 16 * 3;
+        let at = y * pitch + x * 3;
+        assert_eq!(&fb[at..at + 3], &EGA_PALETTE[15]);
     }
 
     #[test]
@@ -190,7 +259,7 @@ mod tests {
         let tiles = TileSet { width: 16, height: 16, tiles: vec![tile0] };
         let bytes = vec![0u8; 4096]; // all water
         let map = WorldMap::parse(&bytes).unwrap();
-        let fb = render_world_ex(&map, &tiles, &EGA_PALETTE, 0, 0, 1, 1, false, 8);
+        let fb = render_world_ex(&map, &tiles, &EGA_PALETTE, 0, 0, 1, 1, false, 8, None);
         // source row 8 (was colour 0) lands at destination row 0
         assert_eq!(&fb[0..3], &EGA_PALETTE[0]);
         // source row 0 (colour 9) lands at destination row 8

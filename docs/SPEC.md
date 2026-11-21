@@ -196,7 +196,12 @@ The original viewport is 320×160 pixels, i.e. 20×10 tiles [S1]. CONFIRMED (doc
 The original viewport origin (0x5AB1) is player X minus 9 and Y minus 5
 on the 20×10 play window (`sbb al, 9` / `sbb al, 5`). Planet maps
 (DS:0x12 = 0xFF, ones digit 0) then wrap with `and 0x3F`; other maps
-do not wrap, and a coordinate ≥ 64 uses the fill byte at DS:0x12.
+do not wrap, and a coordinate ≥ 64 (including an underflowed negative
+after the same subtract) uses the fill byte at DS:0x12. Village, town
+and castle entry all set DS:0x12 to 4, the view-buffer encoding of
+grass (tile 2). The origin is not clamped. The party sprite is wrapped
+with the same torus arithmetic on planet maps so it stays on screen
+column 9, row 5 at the map edge.
 A DOSBox-X pixel-diff of MAPX30 at (15, 25) confirmed left = 6, top = 20
 (the party sits on screen column 9, row 5, not 10).
 

@@ -20,7 +20,7 @@ use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
 use u2_assets::qol::{Qol, Wait};
-use u2_assets::render::{overlay_tile, render_dungeon_atlas, render_world};
+use u2_assets::render::{render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
 use u2_assets::shops::{Outcome as ShopOutcome, ShopRules, ShopSession};
@@ -1509,15 +1509,30 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             }
             let wrap = true;
             let (left, top) = u2_assets::render::play_view_origin(32, 32, a.cols, a.rows, wrap, view.width, view.height);
-            let mut fb = u2_assets::render::render_world_ex(&view, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll);
-            overlay_tile(&mut fb, view.width, view.height, &tiles, &palette, left, top, a.cols, a.rows, 32, 32, (u2_assets::ending::ACTOR / 2) as usize);
+            let mut fb = u2_assets::render::render_world_ex(&view, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll, None);
+            u2_assets::render::overlay_tile_ex(&mut fb, view.width, view.height, &tiles, &palette, left, top, a.cols, a.rows, 32, 32, (u2_assets::ending::ACTOR / 2) as usize, wrap);
             (left, top, fb)
         } else {
             // 0x5AB1 wraps only when DS:0x12 is 0xFF (planet maps, ones digit 0).
             let wrap = st.map_id.number % 10 == 0;
             let (left, top) = u2_assets::render::play_view_origin(st.player.x(), st.player.y(), a.cols, a.rows, wrap, st.map.width, st.map.height);
-            let mut fb = u2_assets::render::render_world_ex(&st.map, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll);
-            overlay_tile(&mut fb, st.map.width, st.map.height, &tiles, &palette, left, top, a.cols, a.rows, st.player.x() as isize, st.player.y() as isize, st.actor_tile() as usize);
+            let fill = if wrap { None } else { Some(u2_assets::render::TOWN_FILL_TILE) };
+            let mut fb = u2_assets::render::render_world_ex(&st.map, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll, fill);
+            u2_assets::render::overlay_tile_ex(
+                &mut fb,
+                st.map.width,
+                st.map.height,
+                &tiles,
+                &palette,
+                left,
+                top,
+                a.cols,
+                a.rows,
+                st.player.x() as isize,
+                st.player.y() as isize,
+                st.actor_tile() as usize,
+                wrap,
+            );
             (left, top, fb)
         };
         let _ = (fb_left, fb_top);
