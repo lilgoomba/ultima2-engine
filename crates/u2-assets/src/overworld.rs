@@ -135,6 +135,8 @@ pub struct PlayState {
     pub combat_rng: CombatRng,
     pub combat_status: CombatStatus,
     pub movement_phase: bool,
+    /// Vertical pixel offset of water (tile 0) when blitting, 0..=15.
+    pub water_scroll: u8,
     /// Death is a subtraction borrow, not simply a zero hit-point balance.
     pub game_over: bool,
     /// Text printed by the verified item commands (SPEC §24), in order.
@@ -185,6 +187,7 @@ impl PlayState {
             combat_rng: CombatRng::from_clock(),
             combat_status: CombatStatus::default(),
             movement_phase: false,
+            water_scroll: 8,
             game_over: false,
             printed: Vec::new(),
             helm_view: None,

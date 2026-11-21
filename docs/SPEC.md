@@ -193,8 +193,18 @@ decoded sheets [M-decode]:
 
 The original viewport is 320×160 pixels, i.e. 20×10 tiles [S1]. CONFIRMED (docs).
 
-Animation (water scroll, town frames, and so on) is UNKNOWN for Ultima II
-in this draft; the viewer blits each tile as stored.
+The original viewport origin (0x5AB1) is player X minus 9 and Y minus 5
+on the 20×10 play window (`sbb al, 9` / `sbb al, 5`). Planet maps
+(DS:0x12 = 0xFF, ones digit 0) then wrap with `and 0x3F`; other maps
+do not wrap, and a coordinate ≥ 64 uses the fill byte at DS:0x12.
+A DOSBox-X pixel-diff of MAPX30 at (15, 25) confirmed left = 6, top = 20
+(the party sits on screen column 9, row 5, not 10).
+
+Water (tile 0) is drawn with a vertical wrap of 8 pixels relative to
+`EGATILES` as stored. Every water cell on an idle overworld frame used
+that same offset, and 0x4AAD skips redraw of unchanged cells (view-buffer
+bit 0x80), so the phase is stable while idle. How the offset advances on
+a dirty redraw (turns, etc.) is still being measured.
 
 ---
 

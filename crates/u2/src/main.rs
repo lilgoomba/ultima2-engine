@@ -1504,15 +1504,16 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                     view.cells[ry * 64 + rx] = st.map.cells[((ry + y as usize + 32) & 63) * 64 + ((rx + x as usize + 32) & 63)];
                 }
             }
-            let left = 32 - a.cols as isize / 2;
-            let top = 32 - a.rows as isize / 2;
-            let mut fb = render_world(&view, &tiles, &palette, left, top, a.cols, a.rows);
+            let wrap = true;
+            let (left, top) = u2_assets::render::play_view_origin(32, 32, a.cols, a.rows, wrap, view.width, view.height);
+            let mut fb = u2_assets::render::render_world_ex(&view, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll);
             overlay_tile(&mut fb, view.width, view.height, &tiles, &palette, left, top, a.cols, a.rows, 32, 32, (u2_assets::ending::ACTOR / 2) as usize);
             (left, top, fb)
         } else {
-            let left = (st.player.x() as isize - a.cols as isize / 2).clamp(0, (st.map.width as isize - a.cols as isize).max(0));
-            let top = (st.player.y() as isize - a.rows as isize / 2).clamp(0, (st.map.height as isize - a.rows as isize).max(0));
-            let mut fb = render_world(&st.map, &tiles, &palette, left, top, a.cols, a.rows);
+            // 0x5AB1 wraps only when DS:0x12 is 0xFF (planet maps, ones digit 0).
+            let wrap = st.map_id.number % 10 == 0;
+            let (left, top) = u2_assets::render::play_view_origin(st.player.x(), st.player.y(), a.cols, a.rows, wrap, st.map.width, st.map.height);
+            let mut fb = u2_assets::render::render_world_ex(&st.map, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll);
             overlay_tile(&mut fb, st.map.width, st.map.height, &tiles, &palette, left, top, a.cols, a.rows, st.player.x() as isize, st.player.y() as isize, st.actor_tile() as usize);
             (left, top, fb)
         };
