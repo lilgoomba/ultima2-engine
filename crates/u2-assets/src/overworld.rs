@@ -216,6 +216,16 @@ impl PlayState {
         self.message = text.to_string();
     }
 
+    /// Start a new message-window line, then print `text`.
+    pub fn show_line(&mut self, text: impl AsRef<str>) {
+        if self.text.col != self.text.left {
+            self.text.text(&[0x0D]);
+        }
+        // A fresh line should not be treated as a suffix of the previous message.
+        self.message.clear();
+        self.show(text);
+    }
+
     /// Caller invokes once after resolving a completed command, never for an
     /// intermediate prompt or failed world load. The binary owns this boundary.
     pub fn finish_turn(&mut self) {
@@ -564,7 +574,7 @@ impl PlayState {
                     if let Some((wx, wy)) = self.return_position.take() {
                         self.player.set_pos(wx, wy);
                     }
-                    self.show(format!("{}", dest));
+                    self.show_line(format!("{}", dest));
                     return;
                 }
                 self.overworld_stash = Some((id, stashed, stashed_mon));
@@ -582,7 +592,7 @@ impl PlayState {
             let (x, y) = entry_square(&self.map);
             self.player.set_pos(x, y);
         }
-        self.show(format!("{}", dest));
+        self.show_line(format!("{}", dest));
     }
 
     /// Enter a dungeon (map type 5) or tower (4): the level file and its
@@ -597,7 +607,7 @@ impl PlayState {
         self.crawl_view = Some(crate::crawl::TurnOut::default());
         self.map_id = dest;
         self.pending = None;
-        self.show(format!("{}", dest));
+        self.show_line(format!("{}", dest));
     }
 
     /// One dungeon/tower command through `f`, then the dungeon phase. The
