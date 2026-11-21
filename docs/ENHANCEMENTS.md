@@ -15,8 +15,9 @@ The rules are the same as there:
 * **None is saved in the game.** Options live in the engine's own config
   file. Q still writes the original 0x100-byte `PLAYER` record in the
   original format; nothing about an option is ever stored there.
-* **Only keys the original never reads.** F1 and F4. The original reads no
-  function key, so no command, prompt or Alt hot key is affected.
+* **Only keys the original never reads.** F1, F4 and Alt+Enter. The original
+  reads no function key; Alt+Enter is not one of its Alt-R / Alt-M / Alt-X
+  hot keys, so no command or prompt is affected.
 
 ## The options menu (F1)
 
@@ -33,8 +34,8 @@ the original's.
   passes, no monster moves, no flight poll or space frame runs. Timed waits
   (plane polls, space frames, the landing scan, the ending) resume with
   the time they had left.
-* **Pages** (tabs): `1 Gameplay` and `2 Speed`. Tab, PgDn or `]` turns to
-  the next page; PgUp or `[` the previous; `1` and `2` jump to a page.
+* **Pages** (tabs): `1 Video`, `2 Gameplay` and `3 Speed`. Tab, PgDn or `]`
+  turns to the next page; PgUp or `[` the previous; `1`, `2` and `3` jump to a page.
 * **Rows**: Up/Down choose a row; Left/Right or Space change its value; the
   line under the rows says what the chosen setting does.
 * **R** puts the shown page back to the original game, **O** every page.
@@ -43,12 +44,50 @@ the original's.
 
 | Page | Row | Values (default first) | Config key |
 |---|---|---|---|
+| Video | Video | **EGA**, CGA | `video = "ega" \| "cga"` |
+| Video | Fullscreen | **Off (Alt+Enter)**, On (Alt+Enter) | `fullscreen = false \| true` |
+| Video | Scaling | **Whole pixels**, Fill window, Stretch | `scaling = "whole" \| "fill" \| "stretch"` |
+| Video | Aspect | **Square**, 4:3 | `aspect = "square" \| "4:3"` |
 | Gameplay | Food use | **Full**, Half, Off | `food_use = "original" \| "half" \| "off"` |
 | Gameplay | God mode | **Off**, On | `god_mode = false \| true` |
 | Speed | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
 | Speed | Msg delay | **Original**, 50%, 25%, None | `message_delay = 100 \| 50 \| 25 \| 0` |
 
 F4 toggles Turbo from anywhere, without opening the menu, and saves it.
+Alt+Enter toggles Fullscreen the same way (borderless desktop). The window
+is resizable; its last place and size are stored as
+`window = "x,y,width,height"`. `--mode` / `--video ega|cga` choose the
+display for one run, `--scale N` is the starting window multiplier (default
+3, a 960×600 window), and `--fullscreen` turns fullscreen on for one run.
+`--screenshot` ignores the config file so a rendered frame stays original.
+
+### Video, scaling and fullscreen (Video)
+
+The logical framebuffer stays 320×200, as the original's screen.
+
+* **Video**: **EGA** (default when `EGATILES` is present) uses the 16-colour
+  Upgrade tiles and `PIC*.EGA` pictures. **CGA** uses `CGATILES` and the CGA
+  `PIC*` files, even when an EGA picture exists for the same stem. A mode
+  whose tile file is missing is skipped. Tandy, VGA, Hercules and an
+  enhanced art pack are not offered (this copy has no such assets; see
+  SPEC §1). Composite CGA (`cgacomp.drv`, `CGACOMP.PAL`) is also left out:
+  it has no separate tiles, and the composite palette has not been
+  measured. Changing the display reloads the tiles and intro pictures at
+  once. CGA driver colour tables are not yet applied (SPEC §1).
+* **Fullscreen** (also Alt+Enter): borderless desktop fullscreen. Leaving
+  it restores the windowed place and size.
+* **Scaling**, as Ultima I, plus Stretch: **Whole pixels** (default)
+  letterboxes to a whole multiple of the picture so every pixel is the same
+  size; **Fill window** uses as much of the window as the shape allows;
+  **Stretch** fills the window and may change the shape. Resizing and
+  leaving fullscreen keep the picture letterboxed (except Stretch).
+* **Aspect**: **Square** is the original 8:5 (320×200) pixels. **4:3**
+  draws that picture in a 4:3 rectangle (320×200 shown as 320×240), the
+  usual CRT aspect correction. Off by default.
+
+R on the Video page resets fullscreen, scaling and aspect to the original
+and keeps the chosen display (as Ultima I). O also puts the display back
+to EGA when those tiles are present.
 
 ## What each option does
 
@@ -140,14 +179,18 @@ food_use = "half"   # original | half | off
 
 `--screenshot` runs never read or write the file, so a rendered frame is
 always the original's. `--god` turns God mode on for the run.
+`--mode` / `--video` and `--fullscreen` apply for the run; a later F1 or
+Alt+Enter change is saved as usual.
 
 ## Differences from the Ultima I engine
 
-* Only the four options above exist so far, on two pages (Gameplay, Speed).
-  Ultima I has six pages; it lists Turbo, Msg delay and Food use under
-  Gameplay and God mode under Controls. Here the speed settings get their
-  own page and God mode sits with Food use, since this engine has no video,
-  sound or controls options yet.
+* Video, fullscreen and scaling follow Ultima I's Video page and config
+  keys (`video`, `fullscreen`, `scaling`, `window`, `--scale`, `--fullscreen`,
+  Alt+Enter, Whole / Fill). This engine also offers Stretch and a 4:3
+  aspect row, which Ultima I does not. Ultima I's Enhanced / Tandy video,
+  CRT filter, smoothing and vehicle-facing are not present: this copy has
+  no enhanced pack or Tandy tiles, and those filters were not requested
+  here. Speed settings stay on their own page and God mode with Food use.
 * Ultima I draws its menu as the shop window over the map; Ultima II has no
   such box, so the menu uses Ultima II's full text screen (the Z)tats screen).
 * The Food use values read "Full, Half, Off" (Ultima I: "Original, Half,

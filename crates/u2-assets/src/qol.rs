@@ -76,6 +76,75 @@ impl FoodMeter {
     }
 }
 
+/// How the 320×200 picture fills the window (as Ultima I). The default is
+/// the engine without the option: whole multiples, letterboxed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scaling {
+    /// Whole multiples only, letterboxed: every pixel the same size.
+    #[default]
+    Whole,
+    /// As large as the window allows at the right shape (pixels may differ
+    /// by one in size).
+    Fill,
+    /// The picture fills the window; the shape may change.
+    Stretch,
+}
+
+impl Scaling {
+    pub const ALL: [Scaling; 3] = [Scaling::Whole, Scaling::Fill, Scaling::Stretch];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scaling::Whole => "whole",
+            Scaling::Fill => "fill",
+            Scaling::Stretch => "stretch",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Scaling::Whole => "Whole pixels",
+            Scaling::Fill => "Fill window",
+            Scaling::Stretch => "Stretch",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Scaling> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "whole" | "integer" => Some(Scaling::Whole),
+            "fill" => Some(Scaling::Fill),
+            "stretch" => Some(Scaling::Stretch),
+            _ => None,
+        }
+    }
+}
+
+/// Where the picture sits in a `ww`×`wh` window: centred, letterboxed
+/// unless `Stretch`. `pw`×`ph` is the picture's shape (320×200, or
+/// 320×240 when 4:3 aspect correction is on).
+pub fn fit(ww: u32, wh: u32, pw: u32, ph: u32, s: Scaling) -> (i32, i32, u32, u32) {
+    let (ww, wh, pw, ph) = (ww.max(1), wh.max(1), pw.max(1), ph.max(1));
+    if s == Scaling::Stretch {
+        return (0, 0, ww, wh);
+    }
+    let n = (ww / pw).min(wh / ph);
+    let (w, h) = if s == Scaling::Whole && n >= 1 {
+        (pw * n, ph * n)
+    } else if ww as u64 * ph as u64 <= wh as u64 * pw as u64 {
+        (ww, ((ww as u64 * ph as u64) / pw as u64).max(1) as u32)
+    } else {
+        (((wh as u64 * pw as u64) / ph as u64).max(1) as u32, wh)
+    };
+    (((ww - w) / 2) as i32, ((wh - h) / 2) as i32, w, h)
+}
+
+/// The picture size `fit` should use: the framebuffer, or a 4:3 rectangle
+/// of the same width when aspect correction is on (320×200 becomes 320×240).
+pub fn art_size(fb_w: u32, fb_h: u32, aspect_4_3: bool) -> (u32, u32) {
+    if aspect_4_3 {
+        (fb_w.max(1), (fb_w.max(1) * 3 / 4).max(1))
+    } else {
+        (fb_w.max(1), fb_h.max(1))
+    }
+}
+
 /// The message-delay choices, in per cent of the original's (as Ultima I).
 pub const MESSAGE_DELAYS: [u8; 4] = [100, 50, 25, 0];
 
@@ -106,11 +175,17 @@ pub struct Qol {
     /// Testing cheat: Hits never fall, starvation and combat never kill,
     /// and a hit that lands kills. Off by default; not stored in the save.
     pub god_mode: bool,
+    /// Fullscreen (borderless desktop; also Alt+Enter).
+    pub fullscreen: bool,
+    pub scaling: Scaling,
+    /// Draw the 320×200 picture in a 4:3 rectangle (CRT aspect correction).
+    /// Off (square 8:5 pixels) is the original.
+    pub aspect_4_3: bool,
 }
 
 impl Default for Qol {
     fn default() -> Self {
-        Qol { turbo: false, message_delay: 100, food_use: FoodUse::Original, god_mode: false }
+        Qol { turbo: false, message_delay: 100, food_use: FoodUse::Original, god_mode: false, fullscreen: false, scaling: Scaling::Whole, aspect_4_3: false }
     }
 }
 
@@ -165,6 +240,7 @@ mod tests {
     fn defaults_are_the_original() {
         let q = Qol::default();
         assert!(!q.turbo && !q.god_mode && q.message_delay == 100 && q.food_use == FoodUse::Original);
+        assert!(!q.fullscreen && !q.aspect_4_3 && q.scaling == Scaling::Whole);
         assert!(!q.faster());
         let d = Duration::from_nanos(164_776_317);
         for w in [Wait::Poll, Wait::Message] {
@@ -218,5 +294,30 @@ mod tests {
         for f in FoodUse::ALL {
             assert_eq!(FoodUse::parse(f.as_str()), Some(f));
         }
+    }
+
+    #[test]
+    fn fit_centres_and_letterboxes() {
+        // Whole multiples, centred, at odd sizes (as Ultima I).
+        assert_eq!(fit(1024, 557, 320, 200, Scaling::Whole), (192, 78, 640, 400));
+        assert_eq!(fit(960, 600, 320, 200, Scaling::Whole), (0, 0, 960, 600));
+        assert_eq!(fit(1001, 999, 640, 400, Scaling::Whole), (180, 299, 640, 400));
+        // Smaller than the picture: shrunk at the right shape.
+        assert_eq!(fit(500, 600, 640, 400, Scaling::Whole), (0, 144, 500, 312));
+        // Fill: as large as fits.
+        assert_eq!(fit(1024, 557, 320, 200, Scaling::Fill), (66, 0, 891, 557));
+        assert_eq!(fit(800, 900, 320, 200, Scaling::Fill), (0, 200, 800, 500));
+        // Stretch: the whole window.
+        assert_eq!(fit(1024, 557, 320, 200, Scaling::Stretch), (0, 0, 1024, 557));
+        // 4:3 correction: 320×200 is drawn as 320×240.
+        assert_eq!(art_size(320, 200, false), (320, 200));
+        assert_eq!(art_size(320, 200, true), (320, 240));
+        assert_eq!(fit(960, 720, 320, 240, Scaling::Whole), (0, 0, 960, 720));
+        assert_eq!(fit(960, 600, 320, 240, Scaling::Whole), (160, 60, 640, 480));
+        assert_eq!(fit(960, 600, 320, 240, Scaling::Fill), (80, 0, 800, 600));
+        for s in Scaling::ALL {
+            assert_eq!(Scaling::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(Scaling::parse("integer"), Some(Scaling::Whole));
     }
 }

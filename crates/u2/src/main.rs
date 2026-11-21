@@ -4,9 +4,10 @@
 
 mod audio;
 
-use sdl2::event::Event;
+use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Keycode, Mod};
-use sdl2::pixels::PixelFormatEnum;
+use sdl2::pixels::{Color, PixelFormatEnum};
+use sdl2::rect::Rect;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -19,7 +20,7 @@ use u2_assets::map::{AnyMap, MapId, MapKind};
 use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
-use u2_assets::qol::{Qol, Wait};
+use u2_assets::qol::{self, Qol, Wait};
 use u2_assets::render::{render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
@@ -37,6 +38,8 @@ struct Args {
     preview: bool,
     /// `--god`: God mode for this run (as the Ultima I engine's `--god`).
     god: bool,
+    /// `--fullscreen`: on for this run (also Alt+Enter and F1 → Video).
+    fullscreen: bool,
 }
 
 const USAGE: &str = "\
@@ -57,9 +60,10 @@ Pub/oracle/king services work. O + direction offers gold; hotel may ask attribut
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 C casts the ready spell; F fires a ship's cannons. Slaying Minax (MAPX03)
 runs the original ending (SPEC §27). Z shows the Z)tats screen. See SPEC.
-F1 opens the engine options (Gameplay: food use, God mode; Speed: turbo,
-message delay), none of them original behaviour and every default the
-original game; F4 toggles turbo. They are kept in
+F1 opens the engine options (Video: display, fullscreen, scaling, aspect;
+Gameplay: food use, God mode; Speed: turbo, message delay), none of them
+original behaviour and every default the original game; F4 toggles turbo;
+Alt+Enter toggles fullscreen. They are kept in
 ~/.config/ultima2-engine/config.toml, never in PLAYER (see ENHANCEMENTS.md).
 Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
@@ -74,8 +78,10 @@ OPTIONS:
     --game-dir <path>     Folder of your legally owned Ultima II (DOS) install
     --map <name>          Explicit map override (play defaults to PLAYER location)
     --preview             Force the map viewer instead of outdoor play
-    --mode <ega|cga>      Tile set to use (default: best available)
-    --scale <n>           Pixel scale factor (default 3)
+    --mode <ega|cga>      Tile set to use (default: EGA if present, else CGA)
+    --video <ega|cga>     Same as --mode (as Ultima I)
+    --scale <n>           Window size multiplier (default 3)
+    --fullscreen          Fullscreen for this run (also Alt+Enter)
     --cols <n>            Visible columns (default 20)
     --rows <n>            Visible rows (default 10)
     --start <x,y>         Initial top-left cell
@@ -91,16 +97,17 @@ R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignore
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false, god: false };
+    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false, god: false, fullscreen: false };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match arg.as_str() {
             "--game-dir" => a.game_dir = Some(val("--game-dir")?.into()),
-            "--mode" => {
-                let v = val("--mode")?;
+            "--mode" | "--video" => {
+                let v = val(&arg)?;
                 a.mode = Some(VideoMode::parse(&v).ok_or(format!("unknown mode {v}"))?)
             }
+            "--fullscreen" => a.fullscreen = true,
             "--scale" => a.scale = val("--scale")?.parse().map_err(|e| format!("--scale: {e}"))?,
             "--cols" => a.cols = val("--cols")?.parse().map_err(|e| format!("--cols: {e}"))?,
             "--rows" => a.rows = val("--rows")?.parse().map_err(|e| format!("--rows: {e}"))?,
@@ -230,11 +237,20 @@ fn run(a: Args) -> Result<(), String> {
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let title = "ultima2-engine (preview -- gameplay not yet implemented)";
-    let window = video.window(title, fb_w * a.scale, fb_h * a.scale).position_centered().build().map_err(|e| e.to_string())?;
+    let mut wb = video.window(title, fb_w * a.scale, fb_h * a.scale);
+    wb.position_centered().resizable();
+    let window = wb.build().map_err(|e| e.to_string())?;
     let mut canvas = match window.into_canvas().accelerated().present_vsync().build() {
         Ok(c) => c,
-        Err(_) => video.window(title, fb_w * a.scale, fb_h * a.scale).build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?,
+        Err(_) => {
+            let mut wb = video.window(title, fb_w * a.scale, fb_h * a.scale);
+            wb.position_centered().resizable();
+            wb.build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?
+        }
     };
+    if a.fullscreen {
+        let _ = canvas.window_mut().set_fullscreen(sdl2::video::FullscreenType::Desktop);
+    }
     let tc = canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
     let mut events = sdl.event_pump()?;
@@ -243,8 +259,7 @@ fn run(a: Args) -> Result<(), String> {
         map = &maps[idx];
         let fb = render(map, vx, vy);
         tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
-        canvas.clear();
-        canvas.copy(&tex, None, None)?;
+        copy_fitted(&mut canvas, &tex, fb_w, fb_h, &Qol::default())?;
         if let Some(path) = &a.screenshot {
             let (w, h) = canvas.output_size()?;
             let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap_or_else(|_| Vec::new());
@@ -302,18 +317,74 @@ struct Ui {
     fb_h: u32,
 }
 
-fn open_ui(fb_w: u32, fb_h: u32, scale: u32) -> Result<Ui, String> {
+fn open_ui(fb_w: u32, fb_h: u32, scale: u32, settings: &Settings) -> Result<Ui, String> {
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let title = "ultima2-engine";
-    let window = video.window(title, fb_w * scale, fb_h * scale).position_centered().build().map_err(|e| e.to_string())?;
-    let canvas = match window.into_canvas().accelerated().present_vsync().build() {
-        Ok(c) => c,
-        Err(_) => video.window(title, fb_w * scale, fb_h * scale).build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?,
+    let (ww, wh) = settings.window.map_or((fb_w * scale, fb_h * scale), |(_, _, w, h)| (w.max(1), h.max(1)));
+    let mut wb = video.window(title, ww, wh);
+    match settings.window {
+        Some((x, y, _, _)) => {
+            wb.position(x, y);
+        }
+        None => {
+            wb.position_centered();
+        }
     };
+    wb.resizable();
+    let window = wb.build().map_err(|e| e.to_string())?;
+    let mut canvas = match window.into_canvas().accelerated().present_vsync().build() {
+        Ok(c) => c,
+        Err(_) => {
+            let mut wb = video.window(title, ww, wh);
+            match settings.window {
+                Some((x, y, _, _)) => {
+                    wb.position(x, y);
+                }
+                None => {
+                    wb.position_centered();
+                }
+            };
+            wb.resizable();
+            wb.build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?
+        }
+    };
+    if settings.qol.fullscreen {
+        if let Err(e) = canvas.window_mut().set_fullscreen(sdl2::video::FullscreenType::Desktop) {
+            eprintln!("fullscreen: {e}");
+        }
+    }
     let events = sdl.event_pump()?;
     let speaker = audio::Speaker::open(&sdl);
     Ok(Ui { _sdl: sdl, canvas, events, speaker, fb_w, fb_h })
+}
+
+/// Centre the 320×200 (or current) framebuffer in the window, letterboxed
+/// unless Scaling::Stretch, with optional 4:3 aspect correction.
+fn copy_fitted<T: sdl2::render::RenderTarget>(canvas: &mut sdl2::render::Canvas<T>, tex: &sdl2::render::Texture, fb_w: u32, fb_h: u32, qol: &Qol) -> Result<(), String> {
+    let (ww, wh) = canvas.output_size()?;
+    let (pw, ph) = qol::art_size(fb_w, fb_h, qol.aspect_4_3);
+    let (x, y, dw, dh) = qol::fit(ww, wh, pw, ph, qol.scaling);
+    canvas.set_draw_color(Color::RGB(0, 0, 0));
+    canvas.clear();
+    canvas.copy(tex, None, Rect::new(x, y, dw, dh))?;
+    Ok(())
+}
+
+fn palette_for(mode: VideoMode) -> [[u8; 3]; 16] {
+    if mode == VideoMode::Cga {
+        cga_as_16(&CGA_PALETTE_1_LOW)
+    } else {
+        EGA_PALETTE
+    }
+}
+
+fn alt_enter(k: Keycode, keymod: Mod) -> bool {
+    matches!(k, Keycode::Return | Keycode::KpEnter) && keymod.intersects(Mod::LALTMOD | Mod::RALTMOD)
+}
+
+fn is_window_change(ev: &Event) -> bool {
+    matches!(ev, Event::Window { win_event: WindowEvent::Resized(..) | WindowEvent::SizeChanged(..) | WindowEvent::Moved(..) | WindowEvent::Exposed | WindowEvent::Restored, .. })
 }
 
 /// PC set-1 scan codes of the letter keys (for Alt/Ctrl combinations).
@@ -413,20 +484,42 @@ enum PlayEnd {
 struct Settings {
     qol: Qol,
     path: Option<PathBuf>,
+    video: VideoMode,
+    /// The folder's default (EGA if present), used so a default EGA choice
+    /// is not written to the file.
+    detected: VideoMode,
+    window: Option<(i32, i32, u32, u32)>,
+    geom_moved: bool,
+    avail: [bool; 2],
 }
 
 impl Settings {
-    fn load(a: &Args) -> Self {
+    fn load(a: &Args, g: &GameDir) -> Result<Self, String> {
         let path = if a.screenshot.is_some() { None } else { config::default_path() };
         let cfg = path.as_deref().map(Config::load).unwrap_or_default();
         for w in &cfg.warnings {
             eprintln!("config: {w}");
         }
-        let mut qol = cfg.qol;
+        // Screenshot runs stay at the original defaults (and ignore the file).
+        let mut qol = if a.screenshot.is_some() { Qol::default() } else { cfg.qol };
         if a.god {
             qol.god_mode = true;
         }
-        Settings { qol, path }
+        if a.fullscreen {
+            qol.fullscreen = true;
+        }
+        let detected = g.detect_video_mode().ok_or("no EGATILES / CGATILES found")?;
+        let chosen = if a.screenshot.is_some() { a.mode } else { a.mode.or(cfg.video) };
+        let video = match chosen {
+            Some(m) if g.has_video(m) => m,
+            Some(m) => {
+                eprintln!("no {} files in the game directory; using {}", m.label(), detected.label());
+                detected
+            }
+            None => detected,
+        };
+        let window = if a.screenshot.is_some() { None } else { cfg.window };
+        Ok(Settings { qol, path, video, detected, window, geom_moved: false, avail: VideoMode::ALL.map(|m| g.has_video(m)) })
     }
 
     /// Rewrite our keys in the file, keeping every other line it has.
@@ -438,6 +531,10 @@ impl Settings {
         }
         let mut c = Config::load(p);
         c.qol = self.qol;
+        c.video = (self.video != self.detected).then_some(self.video);
+        if let Some(w) = self.window {
+            c.window = Some(w);
+        }
         c.warnings.clear();
         if let Err(e) = c.save(p) {
             eprintln!("{}: {e}", p.display());
@@ -453,6 +550,70 @@ impl Settings {
         } else {
             "Turbo off (F4)"
         }
+    }
+
+    /// Alt+Enter or F1 → Video → Fullscreen: borderless desktop, saved at once.
+    fn toggle_fullscreen(&mut self, ui: &mut Ui) {
+        self.toggle_fullscreen_on(&mut ui.canvas);
+    }
+
+    fn toggle_fullscreen_on(&mut self, canvas: &mut sdl2::render::Canvas<sdl2::video::Window>) {
+        self.note_window_on(canvas.window());
+        self.qol.fullscreen ^= true;
+        let want = if self.qol.fullscreen { sdl2::video::FullscreenType::Desktop } else { sdl2::video::FullscreenType::Off };
+        if let Err(e) = canvas.window_mut().set_fullscreen(want) {
+            eprintln!("fullscreen: {e}");
+        }
+        self.save();
+    }
+
+    fn apply_window(&mut self, ui: &mut Ui) {
+        self.apply_window_on(&mut ui.canvas);
+    }
+
+    fn apply_window_on(&mut self, canvas: &mut sdl2::render::Canvas<sdl2::video::Window>) {
+        let want = if self.qol.fullscreen { sdl2::video::FullscreenType::Desktop } else { sdl2::video::FullscreenType::Off };
+        if canvas.window().fullscreen_state() != want {
+            if let Err(e) = canvas.window_mut().set_fullscreen(want) {
+                eprintln!("fullscreen: {e}");
+            }
+        }
+    }
+
+    /// Remember the window's place and size outside fullscreen.
+    fn note_window(&mut self, ui: &Ui) {
+        self.note_window_on(ui.canvas.window());
+    }
+
+    fn note_window_on(&mut self, w: &sdl2::video::Window) {
+        if self.qol.fullscreen {
+            return;
+        }
+        if w.fullscreen_state() != sdl2::video::FullscreenType::Off {
+            return;
+        }
+        let (x, y) = w.position();
+        let (sw, sh) = w.size();
+        if self.window != Some((x, y, sw, sh)) {
+            self.window = Some((x, y, sw, sh));
+            self.geom_moved = true;
+        }
+    }
+
+    fn keep_window(&mut self, ui: &Ui) {
+        self.keep_window_on(ui.canvas.window());
+    }
+
+    fn keep_window_on(&mut self, w: &sdl2::video::Window) {
+        self.note_window_on(w);
+        if self.geom_moved {
+            self.save();
+            self.geom_moved = false;
+        }
+    }
+
+    fn open_menu(&self) -> OptionsMenu {
+        OptionsMenu::with_video(self.qol, self.video, self.avail)
     }
 }
 
@@ -490,6 +651,7 @@ fn menu_event(menu: &mut OptionsMenu, settings: &mut Settings, k: Keycode) -> bo
     match menu.key(key) {
         MenuKey::Changed => {
             settings.qol = menu.qol;
+            settings.video = menu.video;
             settings.save();
             true
         }
@@ -523,20 +685,26 @@ fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMo
     rgb
 }
 
-fn present_rgb(ui: &mut Ui, tex: &mut sdl2::render::Texture, rgb: &[u8], status: &str) -> Result<(), String> {
+fn present_rgb(ui: &mut Ui, tex: &mut sdl2::render::Texture, rgb: &[u8], status: &str, qol: &Qol) -> Result<(), String> {
     debug_assert_eq!((ui.fb_w, ui.fb_h), (320, 200));
     tex.update(None, rgb, 320 * 3).map_err(|e| e.to_string())?;
-    ui.canvas.clear();
-    ui.canvas.copy(tex, None, None)?;
+    copy_fitted(&mut ui.canvas, tex, 320, 200, qol)?;
     ui.canvas.present();
     ui.canvas.window_mut().set_title(status).map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn load_intro_pictures(g: &GameDir) -> HashMap<String, (u2_assets::pictures::IndexedImage, VideoMode)> {
+fn present_tex(ui: &mut Ui, tex: &sdl2::render::Texture, status: &str, qol: &Qol) -> Result<(), String> {
+    copy_fitted(&mut ui.canvas, tex, ui.fb_w, ui.fb_h, qol)?;
+    ui.canvas.present();
+    ui.canvas.window_mut().set_title(status).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn load_intro_pictures(g: &GameDir, mode: VideoMode) -> HashMap<String, (u2_assets::pictures::IndexedImage, VideoMode)> {
     let mut pictures = HashMap::new();
     for stem in u2_assets::intro::DEMO_STEMS.iter().copied().chain(std::iter::once(u2_assets::intro::DRAGON_STEM)) {
-        if let Ok(img) = g.load_screen_picture(stem) {
+        if let Ok(img) = g.load_screen_picture_in(stem, mode) {
             pictures.insert(stem.to_string(), img);
         }
     }
@@ -549,7 +717,8 @@ fn show_intro(
     ui: &mut Ui,
     intro: &mut u2_assets::intro::Intro,
     texts: &u2_assets::intro::IntroTexts,
-    pictures: &HashMap<String, (u2_assets::pictures::IndexedImage, VideoMode)>,
+    g: &GameDir,
+    pictures: &mut HashMap<String, (u2_assets::pictures::IndexedImage, VideoMode)>,
     colours: &[u8; 8],
     font: &u2_assets::font8x8::Font,
     settings: &mut Settings,
@@ -571,25 +740,32 @@ fn show_intro(
         loop {
             if let Some(m) = menu.as_ref() {
                 text_tex.update(None, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-                ui.canvas.clear();
-                ui.canvas.copy(&text_tex, None, None)?;
-                ui.canvas.present();
-                ui.canvas.window_mut().set_title("ultima2-engine  Options (F1)").map_err(|e| e.to_string())?;
+                present_tex(ui, &text_tex, "ultima2-engine  Options (F1)", &settings.qol)?;
             } else {
-                present_rgb(ui, &mut tex, &rgb, &format!("ultima2-engine  {shown}"))?;
+                present_rgb(ui, &mut tex, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
             }
             let mut skip = false;
             let mut to_title = false;
             let mut exit = false;
-            for ev in ui.events.poll_iter() {
+            for ev in ui.events.poll_iter().collect::<Vec<_>>() {
+                if is_window_change(&ev) {
+                    settings.note_window(ui);
+                    continue;
+                }
                 match ev {
                     Event::Quit { .. } => exit = true,
+                    Event::KeyDown { keycode: Some(k), keymod, .. } if alt_enter(k, keymod) => settings.toggle_fullscreen(ui),
                     Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
+                        let old = settings.video;
                         if !menu_event(menu.as_mut().expect("open"), settings, k) {
                             menu = None;
                         }
+                        if settings.video != old {
+                            *pictures = load_intro_pictures(g, settings.video);
+                        }
+                        settings.apply_window(ui);
                     }
-                    Event::KeyDown { keycode: Some(Keycode::F1), .. } => menu = Some(OptionsMenu::new(settings.qol)),
+                    Event::KeyDown { keycode: Some(Keycode::F1), .. } => menu = Some(settings.open_menu()),
                     Event::KeyDown { keycode: Some(Keycode::F4), .. } => {
                         settings.toggle_turbo();
                     }
@@ -610,9 +786,11 @@ fn show_intro(
                 }
             }
             if exit {
+                settings.keep_window(ui);
                 return Ok(Outcome::Exit);
             }
             if to_title {
+                settings.keep_window(ui);
                 return Ok(Outcome::Restart);
             }
             if menu.is_none() && (skip || std::time::Instant::now() >= deadline) {
@@ -643,28 +821,33 @@ fn front_end(
     let mut menu: Option<OptionsMenu> = None;
     loop {
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-        ui.canvas.clear();
+        let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
         if let Some(m) = menu.as_ref() {
             text_tex.update(None, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-            ui.canvas.copy(&text_tex, None, None)?;
+            present_tex(ui, &text_tex, &format!("ultima2-engine  {shown}"), &settings.qol)?;
         } else {
             let rgb = composite_screen(None, &fe.screen.ops(), colours, font);
-            tex.update(None, &rgb, 320 * 3).map_err(|e| e.to_string())?;
-            ui.canvas.copy(&tex, None, None)?;
+            present_rgb(ui, &mut tex, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
         }
-        ui.canvas.present();
-        let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
-        ui.canvas.window_mut().set_title(&format!("ultima2-engine  {shown}")).map_err(|e| e.to_string())?;
-        for ev in ui.events.poll_iter() {
+        for ev in ui.events.poll_iter().collect::<Vec<_>>() {
+            if is_window_change(&ev) {
+                settings.note_window(ui);
+                continue;
+            }
             match ev {
-                Event::Quit { .. } => return Ok(Outcome::Exit),
+                Event::Quit { .. } => {
+                    settings.keep_window(ui);
+                    return Ok(Outcome::Exit);
+                }
+                Event::KeyDown { keycode: Some(k), keymod, .. } if alt_enter(k, keymod) => settings.toggle_fullscreen(ui),
                 Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
                     if !menu_event(menu.as_mut().expect("open"), settings, k) {
                         menu = None;
                     }
+                    settings.apply_window(ui);
                 }
                 // The engine's own keys, which the original never reads.
-                Event::KeyDown { keycode: Some(Keycode::F1), .. } => menu = Some(OptionsMenu::new(settings.qol)),
+                Event::KeyDown { keycode: Some(Keycode::F1), .. } => menu = Some(settings.open_menu()),
                 Event::KeyDown { keycode: Some(Keycode::F4), .. } => {
                     settings.toggle_turbo();
                 }
@@ -673,6 +856,7 @@ fn front_end(
                     let _ = ctrl_s(&mut ui.speaker, key);
                     let out = fe.key(t, key);
                     if out != Outcome::Continue {
+                        settings.keep_window(ui);
                         return Ok(out);
                     }
                 }
@@ -688,26 +872,26 @@ fn front_end(
 /// asks to create one.
 fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     use u2_assets::generation::{FrontEnd, Outcome, Texts};
-    let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
-    let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
+    let mut settings = Settings::load(a, g)?;
+    let tiles = g.load_tiles(settings.video).map_err(|e| e.to_string())?;
     let exe = g.read("ULTIMAII.EXE").map_err(|e| e.to_string())?;
     let texts = Texts::from_exe_bytes(&exe).map_err(|e| e.to_string())?;
     let intro_texts = u2_assets::intro::IntroTexts::from_exe_bytes(&exe).map_err(|e| e.to_string())?;
-    let pictures = load_intro_pictures(g);
+    let mut pictures;
     let colours = g.display_driver().ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
     let font = g.load_user_font().map_err(|e| e.to_string())?.unwrap_or(u2_assets::font8x8::FONT8X8);
     // Original layout (SPEC §27): 20×10 tiles = 320×160 viewport plus the
     // 40-pixel (rows 20..=24) text window, making a 320×200 screen.
-    let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale)?;
-    let mut settings = Settings::load(a);
+    let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale, &settings)?;
     // Testing overrides (--map, --start, --screenshot) go straight to play.
     let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
     let mut show_startup_intro = !play;
     loop {
         let (saved, template) = g.player_records().map_err(|e| e.to_string())?;
+        pictures = load_intro_pictures(g, settings.video);
         if show_startup_intro {
             show_startup_intro = false;
-            match show_intro(&mut ui, &mut u2_assets::intro::Intro::startup(), &intro_texts, &pictures, &colours, &font, &mut settings)? {
+            match show_intro(&mut ui, &mut u2_assets::intro::Intro::startup(), &intro_texts, g, &mut pictures, &colours, &font, &mut settings)? {
                 Outcome::Exit => return Ok(()),
                 _ => {}
             }
@@ -738,7 +922,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
                 play = true;
             }
             Outcome::Play => play = true,
-            Outcome::Demo => match show_intro(&mut ui, &mut u2_assets::intro::Intro::demonstration(), &intro_texts, &pictures, &colours, &font, &mut settings)? {
+            Outcome::Demo => match show_intro(&mut ui, &mut u2_assets::intro::Intro::demonstration(), &intro_texts, g, &mut pictures, &colours, &font, &mut settings)? {
                 Outcome::Exit => return Ok(()),
                 _ => play = false,
             },
@@ -1373,8 +1557,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     if player.byte(0x3E) == 0 && player.byte(0x3F) == 0 {
         player.set_byte(0x3E, 0xFF);
     }
-    let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
-    let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
+    let mut mode = settings.video;
+    let mut tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let exe = g.load_exe().map_err(|e| e.to_string())?;
     let door_table = exe.time_doors().map_err(|e| e.to_string())?;
     let combat_rules = exe.overhead_combat().map_err(|e| e.to_string())?;
@@ -1403,7 +1587,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     if let Some((x, y)) = a.start {
         st.player.set_pos(x.clamp(0, 63) as u8, y.clamp(0, 63) as u8);
     }
-    let palette = if mode == VideoMode::Cga { cga_as_16(&CGA_PALETTE_1_LOW) } else { EGA_PALETTE };
+    let mut palette = palette_for(mode);
     let (tw, th) = (tiles.width, tiles.height);
     let (map_w, map_h) = ((a.cols * tw) as u32, (a.rows * th) as u32);
     let (fb_w, fb_h) = (map_w, map_h + 40);
@@ -1573,19 +1757,19 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 ));
             }
         }
-        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &palette);
-        canvas.clear();
+        let text_pal = if mode == VideoMode::Cga { EGA_PALETTE } else { palette };
+        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &text_pal);
         if let Some(m) = menu.as_ref() {
-            text_tex.update(None, &text_frame(&m.draw(), &text_colours, &font, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-            canvas.copy(&text_tex, None, None)?;
+            text_tex.update(None, &text_frame(&m.draw(), &text_colours, &font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            copy_fitted(canvas, &text_tex, 320, 200, &settings.qol)?;
         } else if let Some(ops) = ztats_screen.as_ref() {
             // The 320x200 text screen gets its own texture so SDL upscales it
             // without dropping glyph rows.
-            text_tex.update(None, &text_frame(ops, &text_colours, &font, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-            canvas.copy(&text_tex, None, None)?;
+            text_tex.update(None, &text_frame(ops, &text_colours, &font, &text_pal, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            copy_fitted(canvas, &text_tex, 320, 200, &settings.qol)?;
         } else {
             tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
-            canvas.copy(&tex, None, None)?;
+            copy_fitted(canvas, &tex, fb_w, fb_h, &settings.qol)?;
         }
         if let Some(path) = &a.screenshot {
             let (w, h) = canvas.output_size()?;
@@ -1596,6 +1780,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 write_png(path, fb_w, fb_h, &fb)?;
             }
             println!("saved screenshot to {}", path.display());
+            settings.keep_window_on(canvas.window());
             return Ok(PlayEnd::Quit);
         }
         canvas.present();
@@ -1651,9 +1836,19 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             dir_deadline = None;
         }
         for ev in events.poll_iter() {
+            if is_window_change(&ev) {
+                settings.note_window_on(canvas.window());
+                continue;
+            }
             match ev {
-                Event::Quit { .. } => return Ok(PlayEnd::Quit),
+                Event::Quit { .. } => {
+                    settings.keep_window_on(canvas.window());
+                    settings.keep_window_on(canvas.window());
+                    return Ok(PlayEnd::Quit);
+                }
+                Event::KeyDown { keycode: Some(k), keymod, .. } if alt_enter(k, keymod) => settings.toggle_fullscreen_on(canvas),
                 Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
+                    let old = settings.video;
                     if !menu_event(menu.as_mut().expect("open"), settings, k) {
                         menu = None;
                         // Timed waits resume with the time they had left.
@@ -1661,11 +1856,19 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         next_flight_poll += paused;
                         next_space_poll += paused;
                     }
+                    if settings.video != old {
+                        if let Ok(set) = g.load_tiles(settings.video) {
+                            tiles = set;
+                            mode = settings.video;
+                            palette = palette_for(mode);
+                        }
+                    }
+                    settings.apply_window_on(canvas);
                 }
-                // F1 and F4 are the engine's: the original never reads a
-                // function key, so no game key or prompt is affected.
+                // F1, F4 and Alt+Enter are the engine's: the original never
+                // reads a function key, so no game key or prompt is affected.
                 Event::KeyDown { keycode: Some(Keycode::F1), .. } => {
-                    menu = Some(OptionsMenu::new(settings.qol));
+                    menu = Some(settings.open_menu());
                     menu_opened = std::time::Instant::now();
                 }
                 Event::KeyDown { keycode: Some(Keycode::F4), .. } => st.message = settings.toggle_turbo().into(),
@@ -1687,9 +1890,18 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                     }
                     // Alt-X / Alt-R / Alt-M are honoured on every key read (SPEC §23).
                     match bios.and_then(u2_assets::generation::hotkey) {
-                        Some(u2_assets::generation::Hotkey::Exit) => return Ok(PlayEnd::Quit),
-                        Some(u2_assets::generation::Hotkey::Reload) => return Ok(PlayEnd::Reload),
-                        Some(u2_assets::generation::Hotkey::Restart) => return Ok(PlayEnd::Title),
+                        Some(u2_assets::generation::Hotkey::Exit) => {
+                            settings.keep_window_on(canvas.window());
+                            return Ok(PlayEnd::Quit);
+                        }
+                        Some(u2_assets::generation::Hotkey::Reload) => {
+                            settings.keep_window_on(canvas.window());
+                            return Ok(PlayEnd::Reload);
+                        }
+                        Some(u2_assets::generation::Hotkey::Restart) => {
+                            settings.keep_window_on(canvas.window());
+                            return Ok(PlayEnd::Title);
+                        }
                         None => {}
                     }
                     if ztats_screen.is_some() {
@@ -1705,6 +1917,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         // The ending never returns to the command loop; only the
                         // hot keys (and the engine's Escape) still act.
                         if k == Keycode::Escape {
+                            settings.keep_window_on(canvas.window());
                             return Ok(PlayEnd::Quit);
                         }
                         continue;
@@ -1713,6 +1926,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         // After death the original only reads keys; the engine
                         // additionally keeps Escape as its quit key.
                         if k == Keycode::Escape {
+                            settings.keep_window_on(canvas.window());
                             return Ok(PlayEnd::Quit);
                         }
                         continue;
@@ -1780,6 +1994,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         continue;
                     }
                     if k == Keycode::Escape {
+                        settings.keep_window_on(canvas.window());
                         return Ok(PlayEnd::Quit);
                     }
                     let pending = st.pending.is_some();
@@ -3357,8 +3572,9 @@ mod tests {
         use u2_assets::qol::FoodUse;
         let dir = std::env::temp_dir().join(format!("u2-menu-test-{}", std::process::id()));
         let path = dir.join("ultima2-engine").join("config.toml");
-        let mut s = Settings { qol: Qol::default(), path: Some(path.clone()) };
-        let mut m = OptionsMenu::new(s.qol);
+        let mut s = Settings { qol: Qol::default(), path: Some(path.clone()), video: VideoMode::Ega, detected: VideoMode::Ega, window: None, geom_moved: false, avail: [true, true] };
+        let mut m = s.open_menu();
+        assert!(menu_event(&mut m, &mut s, Keycode::Tab), "Video -> Gameplay");
         assert!(menu_event(&mut m, &mut s, Keycode::Right));
         assert_eq!(s.qol.food_use, FoodUse::Half);
         assert!(menu_event(&mut m, &mut s, Keycode::Down));
@@ -3372,7 +3588,7 @@ mod tests {
         assert!(!menu_event(&mut m, &mut s, Keycode::Escape), "so does Esc");
         assert_eq!(s.toggle_turbo(), "Turbo on (F4)");
         let saved = Config::load(&path).qol;
-        assert_eq!(saved, Qol { turbo: true, message_delay: 0, food_use: FoodUse::Half, god_mode: true });
+        assert_eq!(saved, Qol { turbo: true, message_delay: 0, food_use: FoodUse::Half, god_mode: true, ..Qol::default() });
         // R on the Speed page and O put the original back; the file then holds none of our keys.
         assert!(menu_event(&mut m, &mut s, Keycode::O));
         assert_eq!(s.qol, Qol::default());
@@ -3380,7 +3596,7 @@ mod tests {
         assert!(!text.lines().any(|l| l.contains('=') && !l.starts_with('#')), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
         // A run without a config path (screenshots) never writes one.
-        let mut none = Settings { qol: Qol::default(), path: None };
+        let mut none = Settings { qol: Qol::default(), path: None, video: VideoMode::Ega, detected: VideoMode::Ega, window: None, geom_moved: false, avail: [true, true] };
         none.toggle_turbo();
         assert!(none.qol.turbo);
     }

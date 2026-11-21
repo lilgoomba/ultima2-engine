@@ -10,13 +10,20 @@
 //! never stops the game from starting; an unusable line is reported and
 //! skipped.
 
-use crate::qol::{FoodUse, Qol, MESSAGE_DELAYS};
+use crate::gamedir::VideoMode;
+use crate::qol::{FoodUse, Qol, Scaling, MESSAGE_DELAYS};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     /// The optional engine features; the default is the original game.
     pub qol: Qol,
+    /// EGA or CGA, when the player has chosen one in F1. `None` is the
+    /// detected default (EGA when `EGATILES` is present).
+    pub video: Option<VideoMode>,
+    /// The window's last place and size (x, y, width, height), restored
+    /// at start; fullscreen is kept in `qol`.
+    pub window: Option<(i32, i32, u32, u32)>,
     /// Lines that could not be used (reported, never fatal).
     pub warnings: Vec<String>,
     /// The file's other lines, kept as they were for saving: top-level ones
@@ -58,10 +65,20 @@ impl Config {
                 continue;
             };
             let (k, v) = (k.trim(), unquote(v.trim()));
-            match qol_key(&mut c.qol, k, &v) {
-                Some(Ok(())) => {}
-                Some(Err(want)) => c.warnings.push(format!("line {}: {k} wants {want}", n + 1)),
-                None => c.kept.top.push(line.to_string()),
+            match k {
+                "video" => match VideoMode::parse(&v) {
+                    Some(x) => c.video = Some(x),
+                    None => c.warnings.push(format!("line {}: video wants ega or cga", n + 1)),
+                },
+                "window" => match parse_window(&v) {
+                    Some(w) => c.window = Some(w),
+                    None => c.warnings.push(format!("line {}: window wants \"x,y,width,height\"", n + 1)),
+                },
+                _ => match qol_key(&mut c.qol, k, &v) {
+                    Some(Ok(())) => {}
+                    Some(Err(want)) => c.warnings.push(format!("line {}: {k} wants {want}", n + 1)),
+                    None => c.kept.top.push(line.to_string()),
+                },
             }
         }
         c
@@ -74,6 +91,18 @@ impl Config {
             s.push('\n');
         }
         let (q, d) = (&self.qol, Qol::default());
+        if let Some(v) = self.video {
+            s += &format!("video = \"{}\"   # ega | cga\n", v.as_str());
+        }
+        if q.fullscreen != d.fullscreen {
+            s += &format!("fullscreen = {}   # also Alt+Enter\n", q.fullscreen);
+        }
+        if q.scaling != d.scaling {
+            s += &format!("scaling = \"{}\"   # whole | fill | stretch\n", q.scaling.as_str());
+        }
+        if q.aspect_4_3 != d.aspect_4_3 {
+            s += "aspect = \"4:3\"   # square | 4:3\n";
+        }
         if q.turbo != d.turbo {
             s += &format!("turbo = {}   # every timed wait 4x shorter (also F4)\n", q.turbo);
         }
@@ -85,6 +114,9 @@ impl Config {
         }
         if q.god_mode != d.god_mode {
             s += &format!("god_mode = {}   # testing cheat: Hits never fall; hits kill\n", q.god_mode);
+        }
+        if let Some((x, y, w, h)) = self.window {
+            s += &format!("window = \"{x},{y},{w},{h}\"   # x, y, width, height (remembered)\n");
         }
         for l in self.kept.top.iter().chain(&self.kept.tables) {
             s += l;
@@ -132,9 +164,30 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
             }
             _ => Err("100, 50, 25 or 0"),
         },
+        "fullscreen" => flag(v).map(|b| q.fullscreen = b),
+        "scaling" => Scaling::parse(v).map(|x| q.scaling = x).ok_or("whole, fill or stretch"),
+        "aspect" | "aspect_4_3" => match v.to_ascii_lowercase().as_str() {
+            "4:3" | "4/3" | "crt" | "true" | "on" | "yes" | "1" => {
+                q.aspect_4_3 = true;
+                Ok(())
+            }
+            "square" | "8:5" | "off" | "false" | "no" | "0" => {
+                q.aspect_4_3 = false;
+                Ok(())
+            }
+            _ => Err("square or 4:3"),
+        },
         _ => return None,
     };
     Some(r)
+}
+
+fn parse_window(v: &str) -> Option<(i32, i32, u32, u32)> {
+    let p: Vec<&str> = v.split(',').map(str::trim).collect();
+    if p.len() != 4 {
+        return None;
+    }
+    Some((p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?, p[3].parse().ok()?))
 }
 
 fn strip_comment(l: &str) -> &str {
@@ -182,7 +235,7 @@ mod tests {
         let d = Config::default();
         assert_eq!(d.qol, Qol::default());
         let t = d.to_toml();
-        for k in ["turbo", "message_delay", "food_use", "god_mode"] {
+        for k in ["turbo", "message_delay", "food_use", "god_mode", "video", "fullscreen", "scaling", "aspect", "window"] {
             assert!(!t.lines().any(|l| l.starts_with(k)), "{k} written at its default:\n{t}");
         }
         assert_eq!(Config::parse(&t), d);
@@ -194,7 +247,7 @@ mod tests {
         for food in FoodUse::ALL {
             for delay in MESSAGE_DELAYS {
                 for (turbo, god) in [(false, false), (true, false), (false, true), (true, true)] {
-                    let c = Config { qol: Qol { turbo, message_delay: delay, food_use: food, god_mode: god }, ..Default::default() };
+                    let c = Config { qol: Qol { turbo, message_delay: delay, food_use: food, god_mode: god, ..Qol::default() }, ..Default::default() };
                     assert_eq!(Config::parse(&c.to_toml()), c, "{:?}", c.qol);
                 }
             }
@@ -229,5 +282,27 @@ mod tests {
         assert_eq!(path_from(Some("/x".into()), Some("/h".into())), Some(PathBuf::from("/x/ultima2-engine/config.toml")));
         assert_eq!(path_from(Some("rel".into()), Some("/h".into())), Some(PathBuf::from("/h/.config/ultima2-engine/config.toml")));
         assert_eq!(path_from(None, None), None);
+    }
+
+    #[test]
+    fn video_scaling_and_window_round_trip() {
+        let mut c =
+            Config { video: Some(VideoMode::Cga), qol: Qol { fullscreen: true, scaling: Scaling::Fill, aspect_4_3: true, ..Qol::default() }, window: Some((-5, 40, 1280, 800)), ..Default::default() };
+        let t = c.to_toml();
+        assert!(t.contains("video = \"cga\""), "{t}");
+        assert!(t.contains("fullscreen = true"), "{t}");
+        assert!(t.contains("scaling = \"fill\""), "{t}");
+        assert!(t.contains("aspect = \"4:3\""), "{t}");
+        assert!(t.contains("window = \"-5,40,1280,800\""), "{t}");
+        assert_eq!(Config::parse(&t), c);
+        let c2 = Config::parse("video = EGA\nscaling = integer\naspect = square\nfullscreen = no\nwindow = \"0,0,960,600\"\n");
+        assert_eq!(c2.video, Some(VideoMode::Ega));
+        assert_eq!(c2.qol.scaling, Scaling::Whole);
+        assert!(!c2.qol.aspect_4_3 && !c2.qol.fullscreen);
+        assert_eq!(c2.window, Some((0, 0, 960, 600)));
+        let bad = Config::parse("video = tandy\nscaling = huge\nwindow = \"1,2,3\"\naspect = maybe\n");
+        assert_eq!((bad.video, bad.window, bad.qol.scaling, bad.warnings.len()), (None, None, Scaling::Whole, 4));
+        // Stretch and CGA labels parse.
+        assert_eq!(Config::parse("scaling = stretch\nvideo = 'cga'\n").qol.scaling, Scaling::Stretch);
     }
 }

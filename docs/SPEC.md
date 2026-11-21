@@ -61,7 +61,15 @@ indices and monster hit bytes use their separately documented encodings.
 * Video modes with shipped graphics: **CGA** (4-colour) and **EGA**
   (16-colour, Upgrade). There is no Tandy tile file in this copy (unlike
   Ultima I). UNKNOWN: whether a pre-Upgrade floppy-only copy lacks
-  `EGATILES` and embeds CGA tiles only in `ULTIMAII.EXE`.
+  `EGATILES` and embeds CGA tiles only in `ULTIMAII.EXE`. The engine's F1
+  Video option (docs/ENHANCEMENTS.md) can display either shipped set; the
+  default is EGA when `EGATILES` is present. Composite CGA (`cgacomp.drv`,
+  `CGACOMP.PAL`) is not offered: there is no separate tile set, and the
+  composite palette mapping has not been measured against the original.
+  Tandy, VGA and Hercules are absent from this copy. CGA tiles and `PIC*`
+  files are used when CGA is selected; the CGA driver's colour tables
+  (text, helm view, stars) are not yet studied, so those still follow the
+  measured `ega.drv` tables (SPEC §28, §24, §21).
 
 The game is started, after the Upgrade, via `ultima2.com`; the main
 program is `ULTIMAII.EXE`.

@@ -29,11 +29,27 @@ impl VideoMode {
         }
     }
 
+    pub const ALL: [VideoMode; 2] = [VideoMode::Ega, VideoMode::Cga];
+
     pub fn parse(s: &str) -> Option<VideoMode> {
         match s.to_ascii_lowercase().as_str() {
             "ega" => Some(VideoMode::Ega),
             "cga" => Some(VideoMode::Cga),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VideoMode::Ega => "ega",
+            VideoMode::Cga => "cga",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VideoMode::Ega => "EGA",
+            VideoMode::Cga => "CGA",
         }
     }
 }
@@ -378,14 +394,25 @@ impl GameDir {
     /// falling back to the CGA `STEM` file. The original loader is driver
     /// function 0x2D with picture index in AL (SPEC §10).
     pub fn load_screen_picture(&self, stem: &str) -> Result<(IndexedImage, VideoMode)> {
+        self.load_screen_picture_in(stem, VideoMode::Ega)
+    }
+
+    /// As [`load_screen_picture`], but the chosen video mode is tried first
+    /// (CGA uses the CGA `STEM` file even when a `STEM.EGA` is present).
+    pub fn load_screen_picture_in(&self, stem: &str, mode: VideoMode) -> Result<(IndexedImage, VideoMode)> {
         let ega = format!("{stem}.EGA");
-        if let Some(path) = self.find_theme_file(VideoMode::Ega, &ega).or_else(|| self.find(&ega)) {
-            return Ok((decode_ega_screen(&std::fs::read(path)?)?, VideoMode::Ega));
+        let try_ega = || self.find_theme_file(VideoMode::Ega, &ega).or_else(|| self.find(&ega)).and_then(|path| decode_ega_screen(&std::fs::read(path).ok()?).ok().map(|img| (img, VideoMode::Ega)));
+        let try_cga = || self.find_theme_file(VideoMode::Cga, stem).or_else(|| self.find(stem)).and_then(|path| decode_cga_screen(&std::fs::read(path).ok()?).ok().map(|img| (img, VideoMode::Cga)));
+        match mode {
+            VideoMode::Ega => try_ega().or_else(try_cga),
+            VideoMode::Cga => try_cga().or_else(try_ega),
         }
-        if let Some(path) = self.find_theme_file(VideoMode::Cga, stem).or_else(|| self.find(stem)) {
-            return Ok((decode_cga_screen(&std::fs::read(path)?)?, VideoMode::Cga));
-        }
-        Err(AssetError::NotFound(ega))
+        .ok_or_else(|| AssetError::NotFound(ega))
+    }
+
+    /// Whether this folder has the tile file for `mode`.
+    pub fn has_video(&self, mode: VideoMode) -> bool {
+        self.find(mode.world_tiles().file_name).is_some()
     }
 
     /// An optional user 8×8 font dump. `U2_FONT` (a 1,024- or 2,048-byte

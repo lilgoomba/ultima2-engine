@@ -4,7 +4,8 @@
 //! it never breaks the faithful look. The front end runs it with the game
 //! paused: no turn passes and timed waits resume where they were.
 
-use crate::qol::{self, FoodUse, Qol};
+use crate::gamedir::VideoMode;
+use crate::qol::{self, FoodUse, Qol, Scaling};
 use crate::text::{TextOp, TextWriter};
 
 /// Keys the menu reads (translated by the front end).
@@ -23,6 +24,10 @@ pub mod keys {
 /// The menu's settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
+    Video,
+    Fullscreen,
+    Scaling,
+    Aspect,
     Food,
     GodMode,
     Turbo,
@@ -32,15 +37,17 @@ pub enum Row {
 /// The menu's pages (tabs), in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Video,
     Gameplay,
     Speed,
 }
 
 impl Page {
-    pub const ALL: [Page; 2] = [Page::Gameplay, Page::Speed];
+    pub const ALL: [Page; 3] = [Page::Video, Page::Gameplay, Page::Speed];
 
     pub fn label(self) -> &'static str {
         match self {
+            Page::Video => "Video",
             Page::Gameplay => "Gameplay",
             Page::Speed => "Speed",
         }
@@ -49,6 +56,7 @@ impl Page {
     /// The page's rows, top to bottom.
     pub fn rows(self) -> &'static [Row] {
         match self {
+            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect],
             Page::Gameplay => &[Row::Food, Row::GodMode],
             Page::Speed => &[Row::Turbo, Row::Delay],
         }
@@ -56,7 +64,7 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 4] = [Row::Food, Row::GodMode, Row::Turbo, Row::Delay];
+pub const ROWS: [Row; 8] = [Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Food, Row::GodMode, Row::Turbo, Row::Delay];
 
 /// Where the values start: one blank after the longest label.
 const VALUE_COL: u8 = 16;
@@ -74,6 +82,10 @@ const NOTE: u8 = 6;
 impl Row {
     pub fn label(self) -> &'static str {
         match self {
+            Row::Video => "Video",
+            Row::Fullscreen => "Fullscreen",
+            Row::Scaling => "Scaling",
+            Row::Aspect => "Aspect",
             Row::Food => "Food use",
             Row::GodMode => "God mode",
             Row::Turbo => "Turbo",
@@ -84,6 +96,10 @@ impl Row {
     /// One line on what the setting does (at most two lines of the menu).
     pub fn describe(self) -> &'static str {
         match self {
+            Row::Video => "The display: the original's EGA (16 colours) or CGA (4 colours).",
+            Row::Fullscreen => "Fill the whole screen (also Alt+Enter).",
+            Row::Scaling => "Whole pixels stay the same size; Fill or Stretch uses the window.",
+            Row::Aspect => "Square pixels are the original 8:5; 4:3 is CRT aspect correction.",
             Row::Food => "How fast food runs out: full, half or none (a rule change).",
             Row::GodMode => "Testing cheat: Hits stay up; your hits kill at once.",
             Row::Turbo => "Every timed wait runs four times as fast (also F4).",
@@ -107,11 +123,18 @@ pub struct OptionsMenu {
     /// Index into the page's rows.
     pub row: usize,
     pub qol: Qol,
+    pub video: VideoMode,
+    /// Whether [`VideoMode::ALL`] can be loaded from the game files.
+    pub avail: [bool; 2],
 }
 
 impl OptionsMenu {
     pub fn new(qol: Qol) -> Self {
-        OptionsMenu { page: 0, row: 0, qol }
+        Self::with_video(qol, VideoMode::Ega, [true, true])
+    }
+
+    pub fn with_video(qol: Qol, video: VideoMode, avail: [bool; 2]) -> Self {
+        OptionsMenu { page: 0, row: 0, qol, video, avail }
     }
 
     pub fn page(&self) -> Page {
@@ -143,6 +166,12 @@ impl OptionsMenu {
         let q = &mut self.qol;
         for &r in rows {
             match r {
+                // Reset keeps the chosen display, as Ultima I does; EGA is
+                // restored only by O or by changing the row.
+                Row::Video => {}
+                Row::Fullscreen => q.fullscreen = d.fullscreen,
+                Row::Scaling => q.scaling = d.scaling,
+                Row::Aspect => q.aspect_4_3 = d.aspect_4_3,
                 Row::Food => q.food_use = d.food_use,
                 Row::GodMode => q.god_mode = d.god_mode,
                 Row::Turbo => q.turbo = d.turbo,
@@ -155,12 +184,27 @@ impl OptionsMenu {
     pub fn value(&self, r: Row) -> String {
         let q = &self.qol;
         match r {
+            Row::Video => self.video.label().into(),
+            Row::Fullscreen => if q.fullscreen { "On (Alt+Enter)" } else { "Off (Alt+Enter)" }.into(),
+            Row::Scaling => q.scaling.label().into(),
+            Row::Aspect => if q.aspect_4_3 { "4:3" } else { "Square" }.into(),
             Row::Food => q.food_use.label().into(),
             Row::GodMode => if q.god_mode { "On" } else { "Off" }.into(),
             Row::Turbo => if q.turbo { "On (F4)" } else { "Off (F4)" }.into(),
             Row::Delay if q.message_delay == 100 => "Original".into(),
             Row::Delay if q.message_delay == 0 => "None".into(),
             Row::Delay => format!("{}%", q.message_delay),
+        }
+    }
+
+    fn cycle_video(&mut self, back: bool) {
+        let mut i = VideoMode::ALL.iter().position(|&v| v == self.video).unwrap_or(0);
+        for _ in 0..VideoMode::ALL.len() {
+            i = if back { (i + VideoMode::ALL.len() - 1) % VideoMode::ALL.len() } else { (i + 1) % VideoMode::ALL.len() };
+            if self.avail[i] {
+                self.video = VideoMode::ALL[i];
+                return;
+            }
         }
     }
 
@@ -193,17 +237,23 @@ impl OptionsMenu {
             }
             b'o' | b'O' => {
                 self.reset(&ROWS);
+                if self.avail[0] {
+                    self.video = VideoMode::Ega;
+                }
                 MenuKey::Changed
             }
             keys::LEFT | keys::RIGHT | b' ' => {
                 let back = k == keys::LEFT;
                 let cur = self.current();
-                let q = &mut self.qol;
                 match cur {
-                    Row::Food => q.food_use = qol::cycle(&FoodUse::ALL, q.food_use, back),
-                    Row::GodMode => q.god_mode ^= true,
-                    Row::Turbo => q.turbo ^= true,
-                    Row::Delay => q.cycle_delay(back),
+                    Row::Video => self.cycle_video(back),
+                    Row::Fullscreen => self.qol.fullscreen ^= true,
+                    Row::Scaling => self.qol.scaling = qol::cycle(&Scaling::ALL, self.qol.scaling, back),
+                    Row::Aspect => self.qol.aspect_4_3 ^= true,
+                    Row::Food => self.qol.food_use = qol::cycle(&FoodUse::ALL, self.qol.food_use, back),
+                    Row::GodMode => self.qol.god_mode ^= true,
+                    Row::Turbo => self.qol.turbo ^= true,
+                    Row::Delay => self.qol.cycle_delay(back),
                 }
                 MenuKey::Changed
             }
@@ -307,6 +357,24 @@ mod tests {
     #[test]
     fn opens_at_the_defaults_and_toggles() {
         let mut m = OptionsMenu::new(Qol::default());
+        assert_eq!((m.page(), m.current()), (Page::Video, Row::Video));
+        assert_eq!(m.value(Row::Video), "EGA");
+        assert_eq!(m.key(keys::RIGHT), MenuKey::Changed);
+        assert_eq!(m.video, VideoMode::Cga);
+        m.key(keys::DOWN);
+        assert_eq!(m.current(), Row::Fullscreen);
+        m.key(b' ');
+        assert!(m.qol.fullscreen && m.value(Row::Fullscreen) == "On (Alt+Enter)");
+        at(&mut m, Row::Scaling).key(keys::RIGHT);
+        assert_eq!(m.qol.scaling, Scaling::Fill);
+        m.key(keys::RIGHT);
+        assert_eq!(m.qol.scaling, Scaling::Stretch);
+        at(&mut m, Row::Aspect).key(keys::RIGHT);
+        assert!(m.qol.aspect_4_3 && m.value(Row::Aspect) == "4:3");
+        m.key(b'r');
+        assert!(!m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3, "R resets the Video page's window rows");
+        assert_eq!(m.video, VideoMode::Cga, "R keeps the chosen display");
+        m.key(b'2');
         assert_eq!((m.page(), m.current()), (Page::Gameplay, Row::Food));
         assert_eq!(m.value(Row::Food), "Full");
         assert_eq!(m.key(keys::RIGHT), MenuKey::Changed);
@@ -333,6 +401,7 @@ mod tests {
         assert!(m.qol.god_mode, "other pages kept");
         m.key(b'O');
         assert_eq!(m.qol, Qol::default());
+        assert_eq!(m.video, VideoMode::Ega);
         assert_eq!(m.key(keys::ENTER), MenuKey::Close);
         assert_eq!(m.key(keys::ESC), MenuKey::Close);
         assert_eq!(m.key(b'q'), MenuKey::Stay);
@@ -342,17 +411,19 @@ mod tests {
     fn pages_turn_and_wrap() {
         let mut m = OptionsMenu::new(Qol::default());
         m.key(keys::UP);
-        assert_eq!(m.current(), Row::GodMode, "up wraps within the page");
+        assert_eq!(m.current(), Row::Aspect, "up wraps within the Video page");
         m.key(keys::PGUP);
         assert_eq!((m.page(), m.row), (Page::Speed, 0));
         m.key(b']');
-        assert_eq!(m.page(), Page::Gameplay);
+        assert_eq!(m.page(), Page::Video);
         m.key(b'2');
-        assert_eq!(m.page(), Page::Speed);
-        m.key(b'3');
-        assert_eq!(m.page(), Page::Speed, "no third page");
-        m.key(b'1');
         assert_eq!(m.page(), Page::Gameplay);
+        m.key(b'3');
+        assert_eq!(m.page(), Page::Speed);
+        m.key(b'4');
+        assert_eq!(m.page(), Page::Speed, "no fourth page");
+        m.key(b'1');
+        assert_eq!(m.page(), Page::Video);
     }
 
     #[test]
@@ -361,14 +432,19 @@ mod tests {
         let ops = m.draw();
         let s = screen(&ops);
         assert!(s[1].contains("Options"));
-        assert!(s[3].contains("1 Gameplay") && s[3].contains("2 Speed"));
-        assert!(s[5].contains("Food use:") && s[5].contains("<Full>") && s[5].contains('>'));
-        assert!(s[7].contains("God mode:") && s[7].contains("<Off>"));
-        assert!(s[10].contains("How fast food"));
+        assert!(s[3].contains("1 Video") && s[3].contains("2 Gameplay") && s[3].contains("3 Speed"));
+        assert!(s[5].contains("Video:") && s[5].contains("<EGA>") && s[5].contains('>'));
+        assert!(s[7].contains("Fullscreen:") && s[7].contains("<Off (Alt+Enter)>"));
+        assert!(s[9].contains("Scaling:") && s[9].contains("<Whole pixels>"));
+        assert!(s[11].contains("Aspect:") && s[11].contains("<Square>"));
+        assert!(s[14].contains("The display:"));
         assert!(s[22].contains("default is the original"));
         assert!(ops.iter().all(|o| matches!(o, TextOp::Put { col, row, .. } if *col < 40 && *row < 25)), "no scroll, all on screen");
         let mut m = m;
         m.key(b'2');
+        let s = screen(&m.draw());
+        assert!(s[5].contains("Food use:") && s[5].contains("<Full>"));
+        m.key(b'3');
         let s = screen(&m.draw());
         assert!(s[5].contains("Turbo:") && s[5].contains("<Off (F4)>"));
         assert!(s[7].contains("Msg delay:") && s[7].contains("<Original>"));
