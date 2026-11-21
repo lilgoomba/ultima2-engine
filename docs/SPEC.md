@@ -1554,10 +1554,21 @@ With byte 2 = 0 the original runs at raw CPU speed. The engine then uses a
 frames) was 14.12–14.17 s on both DOSBox-X (cycles=auto and 8000) and the
 engine (256 × 54.925 ms = 14.061 s). Hyperwarp after the prompts (288
 frames) was 15.76 s (DOSBox-X auto) and 15.74 s (engine) against 15.819 s
-expected. Auto and 8000 agreed to well under 5%. The plane poll and the
-ending's destruction/flyover share the same 0x4B02 wait (three ticks,
-≈164.8 ms); they were not independently timed here but follow the
-measured tick. The direction-prompt timeout (0x2562) calls 0x4B96 every
+expected. Auto and 8000 agreed to well under 5%. The plane poll and the ending's destruction and flyover also use
+that 0x4B02 wait. They were timed independently on 20 Nov 2026
+(America/Los_Angeles) with an empty key buffer after the slaying blow
+(one Attack and one Up, then no further keys). DOSBox-X at cycles=8000
+reached the first Earth+poem frame in 10.17 s, with a median
+destruction-frame interval of 163 ms (64 × 164.776 ms = 10.546 s
+expected). The engine was 10.73 s to the same frame (destruction span
+10.54 s). Both are within 5% of the three-tick period. cycles=auto was
+slower on this loop (13.43 s, median 220 ms), unlike the space launch
+and hyperwarp which agreed auto vs 8000. A pending key still ends each
+0x4B02 wait at once: the same DOSBox-X 8000 run with leftover
+Attack/Up/KP_Up keys in the BIOS buffer finished destruction in 1.19 s
+(and an earlier capture that kept mashing keys reached the flyover in
+about 0.13 s). That is the early-return path, not a shorter default.
+The direction-prompt timeout (0x2562) calls 0x4B96 every
 poll, so with clock sync it is 65,536 ticks ≈ 59.99 min (no "Pass" in a
 20 s wait on DOSBox-X). The previous 2.75 s engine default was the 8088
 estimate for a no-op 0x4B96; with byte 2 = 1 the engine now uses the
@@ -1964,9 +1975,10 @@ MAPX30 load is skipped in the harness and done by the engine).
 picture during destruction is the normal overhead view. Hot keys are honoured
 throughout the ending (the original reads them only in the flyover). Glyphs
 are still the public-domain 8×8 font, not the BIOS font (§28). Wall-clock
-latency versus DOS/DOSBox is not measured; the periods are those of §22,
-confirmed as 64 × 0x4B02 during destruction and the same wait in the flyover
-loop. The F1 message-delay option still classifies destruction as a
+versus DOSBox-X was measured on 20 Nov 2026 (§22): with an empty key
+buffer the 64 × 0x4B02 destruction plus the first Earth+poem frame is
+10.17 s on cycles=8000 and 10.73 s on the engine (expected 10.546 s).
+The F1 message-delay option still classifies destruction as a
 text-and-animation wait (so 0% delay runs those frames back to back) and the
 flyover as a poll; at the default 100% delay and with turbo off, both use
 the original render-poll period.
