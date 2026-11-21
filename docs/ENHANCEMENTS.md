@@ -48,6 +48,7 @@ the original's.
 | Video | Fullscreen | **Off (Alt+Enter)**, On (Alt+Enter) | `fullscreen = false \| true` |
 | Video | Scaling | **Whole pixels**, Fill window, Stretch | `scaling = "whole" \| "fill" \| "stretch"` |
 | Video | Aspect | **Square**, 4:3 | `aspect = "square" \| "4:3"` |
+| Video | Smoothing | **Off**, Linear, Pixel art | `smoothing = "off" \| "linear" \| "pixel-art"` |
 | Gameplay | Food use | **Full**, Half, Off | `food_use = "original" \| "half" \| "off"` |
 | Gameplay | God mode | **Off**, On | `god_mode = false \| true` |
 | Speed | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
@@ -58,8 +59,11 @@ Alt+Enter toggles Fullscreen the same way (borderless desktop). The window
 is resizable; its last place and size are stored as
 `window = "x,y,width,height"`. `--mode` / `--video ega|cga` choose the
 display for one run, `--scale N` is the starting window multiplier (default
-3, a 960×600 window), and `--fullscreen` turns fullscreen on for one run.
-`--screenshot` ignores the config file so a rendered frame stays original.
+3, a 960×600 window), `--fullscreen` turns fullscreen on for one run, and
+`--smoothing off|linear|pixel-art` chooses smoothing for one run (as Ultima I;
+`--smoothing off` leaves the file's choice). `--screenshot` ignores the
+config file and `--smoothing` so a rendered frame stays original (unsmoothed
+nearest-neighbour pixels).
 
 ### Video, scaling and fullscreen (Video)
 
@@ -84,10 +88,20 @@ The logical framebuffer stays 320×200, as the original's screen.
 * **Aspect**: **Square** is the original 8:5 (320×200) pixels. **4:3**
   draws that picture in a 4:3 rectangle (320×200 shown as 320×240), the
   usual CRT aspect correction. Off by default.
+* **Smoothing**, as Ultima I: **Off** (default) is nearest-neighbour
+  stretch, so the original pixels stay hard squares. **Linear** uses the
+  graphics card's bilinear filter (`SDL_RENDER_SCALE_QUALITY` = 1).
+  **Pixel art** runs a Scale2x / EPX pass until the picture is at least
+  1280 wide (twice for the 320-wide screen), then bilinear for any
+  remaining stretch. The window fit (Whole, Fill or Stretch, and 4:3) is
+  computed on the unsmoothed 320×200 (or 320×240) size, so every scaling
+  and aspect mode, fullscreen, resizing, EGA and CGA all take the same
+  path. Changing the row recreates the textures so the new filter applies
+  at once.
 
-R on the Video page resets fullscreen, scaling and aspect to the original
-and keeps the chosen display (as Ultima I). O also puts the display back
-to EGA when those tiles are present.
+R on the Video page resets fullscreen, scaling, aspect and smoothing to the
+original and keeps the chosen display (as Ultima I). O also puts the display
+back to EGA when those tiles are present.
 
 ## What each option does
 
@@ -179,18 +193,21 @@ food_use = "half"   # original | half | off
 
 `--screenshot` runs never read or write the file, so a rendered frame is
 always the original's. `--god` turns God mode on for the run.
-`--mode` / `--video` and `--fullscreen` apply for the run; a later F1 or
-Alt+Enter change is saved as usual.
+`--mode` / `--video`, `--fullscreen` and `--smoothing` apply for the run; a
+later F1 or Alt+Enter change is saved as usual. `--smoothing off` does not
+override a file that already has Linear or Pixel art (as Ultima I).
 
 ## Differences from the Ultima I engine
 
-* Video, fullscreen and scaling follow Ultima I's Video page and config
-  keys (`video`, `fullscreen`, `scaling`, `window`, `--scale`, `--fullscreen`,
-  Alt+Enter, Whole / Fill). This engine also offers Stretch and a 4:3
-  aspect row, which Ultima I does not. Ultima I's Enhanced / Tandy video,
-  CRT filter, smoothing and vehicle-facing are not present: this copy has
-  no enhanced pack or Tandy tiles, and those filters were not requested
-  here. Speed settings stay on their own page and God mode with Food use.
+* Video, fullscreen, scaling and smoothing follow Ultima I's Video page
+  and config keys (`video`, `fullscreen`, `scaling`, `smoothing`, `window`,
+  `--scale`, `--fullscreen`, `--smoothing`, Alt+Enter, Whole / Fill, Off /
+  Linear / Pixel art). This engine also offers Stretch and a 4:3 aspect
+  row, which Ultima I does not. Ultima I's Enhanced / Tandy video,
+  CRT filter and vehicle-facing are not present: this copy has no enhanced
+  pack or Tandy tiles, and the CRT option is a scanline-and-glow filter,
+  not anti-aliasing, so it is left out of the smoothing row. Speed settings
+  stay on their own page and God mode with Food use.
 * Ultima I draws its menu as the shop window over the map; Ultima II has no
   such box, so the menu uses Ultima II's full text screen (the Z)tats screen).
 * The Food use values read "Full, Half, Off" (Ultima I: "Original, Half,

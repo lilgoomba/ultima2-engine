@@ -161,7 +161,7 @@ From a source checkout you can also run a demo that needs no game files
 | Esc / Alt-X | Quit |
 | Alt-R / Alt-M | Restart from the last save / return to the title |
 | Ctrl-Left / Ctrl-Right | Original speed adjustment (stored in the save; pacing ignores it) |
-| F1 | Engine options (not original), in three pages (Video: display, fullscreen, scaling, aspect; Gameplay: Food use, God mode; Speed: Turbo, Msg delay). The game is paused while it is open. Tab or PgUp/PgDn turn pages, Up/Down choose, Left/Right/Space change, R resets the page, O resets everything; F1, Enter or Esc resume. Every default is the original game. See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md). |
+| F1 | Engine options (not original), in three pages (Video: display, fullscreen, scaling, aspect, smoothing; Gameplay: Food use, God mode; Speed: Turbo, Msg delay). The game is paused while it is open. Tab or PgUp/PgDn turn pages, Up/Down choose, Left/Right/Space change, R resets the page, O resets everything; F1, Enter or Esc resume. Every default is the original game. See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md). |
 | F4 | Turbo on/off: every timed wait (flight, space, landing, ending) 4x shorter |
 | Alt+Enter | Fullscreen on/off (borderless desktop; also F1 → Video) |
 | `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
@@ -330,6 +330,9 @@ Every default is the original game, and none is saved in `PLAYER`: they are kept
 * **Scaling**: Whole pixels (default), Fill window, or Stretch. The window
   is resizable; `--scale N` is the starting size multiplier (default 3).
 * **Aspect**: Square (the original 8:5) or 4:3 CRT correction.
+* **Smoothing** (also `--smoothing off|linear|pixel-art`): Off (default,
+  hard square pixels), Linear (bilinear), or Pixel art (Scale2x / EPX to
+  1280 wide, then bilinear). See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
 
 Details: [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
 

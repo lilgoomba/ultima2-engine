@@ -5,7 +5,7 @@
 //! paused: no turn passes and timed waits resume where they were.
 
 use crate::gamedir::VideoMode;
-use crate::qol::{self, FoodUse, Qol, Scaling};
+use crate::qol::{self, FoodUse, Qol, Scaling, Smoothing};
 use crate::text::{TextOp, TextWriter};
 
 /// Keys the menu reads (translated by the front end).
@@ -28,6 +28,7 @@ pub enum Row {
     Fullscreen,
     Scaling,
     Aspect,
+    Smoothing,
     Food,
     GodMode,
     Turbo,
@@ -56,7 +57,7 @@ impl Page {
     /// The page's rows, top to bottom.
     pub fn rows(self) -> &'static [Row] {
         match self {
-            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect],
+            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing],
             Page::Gameplay => &[Row::Food, Row::GodMode],
             Page::Speed => &[Row::Turbo, Row::Delay],
         }
@@ -64,7 +65,7 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 8] = [Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Food, Row::GodMode, Row::Turbo, Row::Delay];
+pub const ROWS: [Row; 9] = [Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Food, Row::GodMode, Row::Turbo, Row::Delay];
 
 /// Where the values start: one blank after the longest label.
 const VALUE_COL: u8 = 16;
@@ -86,6 +87,7 @@ impl Row {
             Row::Fullscreen => "Fullscreen",
             Row::Scaling => "Scaling",
             Row::Aspect => "Aspect",
+            Row::Smoothing => "Smoothing",
             Row::Food => "Food use",
             Row::GodMode => "God mode",
             Row::Turbo => "Turbo",
@@ -100,6 +102,7 @@ impl Row {
             Row::Fullscreen => "Fill the whole screen (also Alt+Enter).",
             Row::Scaling => "Whole pixels stay the same size; Fill or Stretch uses the window.",
             Row::Aspect => "Square pixels are the original 8:5; 4:3 is CRT aspect correction.",
+            Row::Smoothing => "How the enlarged picture is smoothed.",
             Row::Food => "How fast food runs out: full, half or none (a rule change).",
             Row::GodMode => "Testing cheat: Hits stay up; your hits kill at once.",
             Row::Turbo => "Every timed wait runs four times as fast (also F4).",
@@ -172,6 +175,7 @@ impl OptionsMenu {
                 Row::Fullscreen => q.fullscreen = d.fullscreen,
                 Row::Scaling => q.scaling = d.scaling,
                 Row::Aspect => q.aspect_4_3 = d.aspect_4_3,
+                Row::Smoothing => q.smoothing = d.smoothing,
                 Row::Food => q.food_use = d.food_use,
                 Row::GodMode => q.god_mode = d.god_mode,
                 Row::Turbo => q.turbo = d.turbo,
@@ -188,6 +192,12 @@ impl OptionsMenu {
             Row::Fullscreen => if q.fullscreen { "On (Alt+Enter)" } else { "Off (Alt+Enter)" }.into(),
             Row::Scaling => q.scaling.label().into(),
             Row::Aspect => if q.aspect_4_3 { "4:3" } else { "Square" }.into(),
+            Row::Smoothing => match q.smoothing {
+                Smoothing::Off => "Off",
+                Smoothing::Linear => "Linear",
+                Smoothing::PixelArt => "Pixel art",
+            }
+            .into(),
             Row::Food => q.food_use.label().into(),
             Row::GodMode => if q.god_mode { "On" } else { "Off" }.into(),
             Row::Turbo => if q.turbo { "On (F4)" } else { "Off (F4)" }.into(),
@@ -250,6 +260,7 @@ impl OptionsMenu {
                     Row::Fullscreen => self.qol.fullscreen ^= true,
                     Row::Scaling => self.qol.scaling = qol::cycle(&Scaling::ALL, self.qol.scaling, back),
                     Row::Aspect => self.qol.aspect_4_3 ^= true,
+                    Row::Smoothing => self.qol.smoothing = qol::cycle(&Smoothing::ALL, self.qol.smoothing, back),
                     Row::Food => self.qol.food_use = qol::cycle(&FoodUse::ALL, self.qol.food_use, back),
                     Row::GodMode => self.qol.god_mode ^= true,
                     Row::Turbo => self.qol.turbo ^= true,
@@ -293,7 +304,8 @@ impl OptionsMenu {
             at(&mut w, 4, row, &format!("{}:", r.label()), LABEL);
             at(&mut w, VALUE_COL, row, &format!("<{}>", self.value(r)), if sel { SELECTED } else { VALUE });
         }
-        let under = 6 + 2 * rows.len() as u8;
+        // Five Video rows still leave two lines for the description before the help at row 17.
+        let under = (6 + 2 * rows.len() as u8).min(15);
         for (i, l) in wrap(self.current().describe(), WIDTH).iter().take(2).enumerate() {
             at(&mut w, 2, under + i as u8, l, LABEL);
         }
@@ -371,8 +383,16 @@ mod tests {
         assert_eq!(m.qol.scaling, Scaling::Stretch);
         at(&mut m, Row::Aspect).key(keys::RIGHT);
         assert!(m.qol.aspect_4_3 && m.value(Row::Aspect) == "4:3");
+        at(&mut m, Row::Smoothing).key(keys::RIGHT);
+        assert_eq!((m.qol.smoothing, m.value(Row::Smoothing).as_str()), (Smoothing::Linear, "Linear"));
+        m.key(keys::RIGHT);
+        assert_eq!(m.value(Row::Smoothing), "Pixel art");
+        m.key(keys::RIGHT);
+        assert_eq!(m.qol.smoothing, Smoothing::Off);
+        m.key(keys::LEFT);
+        assert_eq!(m.qol.smoothing, Smoothing::PixelArt);
         m.key(b'r');
-        assert!(!m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3, "R resets the Video page's window rows");
+        assert!(!m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3 && m.qol.smoothing == Smoothing::Off, "R resets the Video page's window rows");
         assert_eq!(m.video, VideoMode::Cga, "R keeps the chosen display");
         m.key(b'2');
         assert_eq!((m.page(), m.current()), (Page::Gameplay, Row::Food));
@@ -411,7 +431,7 @@ mod tests {
     fn pages_turn_and_wrap() {
         let mut m = OptionsMenu::new(Qol::default());
         m.key(keys::UP);
-        assert_eq!(m.current(), Row::Aspect, "up wraps within the Video page");
+        assert_eq!(m.current(), Row::Smoothing, "up wraps within the Video page");
         m.key(keys::PGUP);
         assert_eq!((m.page(), m.row), (Page::Speed, 0));
         m.key(b']');
@@ -437,7 +457,8 @@ mod tests {
         assert!(s[7].contains("Fullscreen:") && s[7].contains("<Off (Alt+Enter)>"));
         assert!(s[9].contains("Scaling:") && s[9].contains("<Whole pixels>"));
         assert!(s[11].contains("Aspect:") && s[11].contains("<Square>"));
-        assert!(s[14].contains("The display:"));
+        assert!(s[13].contains("Smoothing:") && s[13].contains("<Off>"));
+        assert!(s[15].contains("The display:"));
         assert!(s[22].contains("default is the original"));
         assert!(ops.iter().all(|o| matches!(o, TextOp::Put { col, row, .. } if *col < 40 && *row < 25)), "no scroll, all on screen");
         let mut m = m;

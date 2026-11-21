@@ -20,7 +20,7 @@ use u2_assets::map::{AnyMap, MapId, MapKind};
 use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
-use u2_assets::qol::{self, Qol, Wait};
+use u2_assets::qol::{self, Qol, Smoothing, Wait};
 use u2_assets::render::{render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
@@ -40,6 +40,8 @@ struct Args {
     god: bool,
     /// `--fullscreen`: on for this run (also Alt+Enter and F1 → Video).
     fullscreen: bool,
+    /// `--smoothing`: how the enlarged picture is smoothed (F1 → Video).
+    smoothing: Smoothing,
 }
 
 const USAGE: &str = "\
@@ -60,10 +62,10 @@ Pub/oracle/king services work. O + direction offers gold; hotel may ask attribut
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 C casts the ready spell; F fires a ship's cannons. Slaying Minax (MAPX03)
 runs the original ending (SPEC §27). Z shows the Z)tats screen. See SPEC.
-F1 opens the engine options (Video: display, fullscreen, scaling, aspect;
-Gameplay: food use, God mode; Speed: turbo, message delay), none of them
-original behaviour and every default the original game; F4 toggles turbo;
-Alt+Enter toggles fullscreen. They are kept in
+F1 opens the engine options (Video: display, fullscreen, scaling, aspect,
+smoothing; Gameplay: food use, God mode; Speed: turbo, message delay), none
+of them original behaviour and every default the original game; F4 toggles
+turbo; Alt+Enter toggles fullscreen. They are kept in
 ~/.config/ultima2-engine/config.toml, never in PLAYER (see ENHANCEMENTS.md).
 Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
@@ -82,6 +84,7 @@ OPTIONS:
     --video <ega|cga>     Same as --mode (as Ultima I)
     --scale <n>           Window size multiplier (default 3)
     --fullscreen          Fullscreen for this run (also Alt+Enter)
+    --smoothing <mode>    off (default), linear, or pixel-art (also F1 → Video)
     --cols <n>            Visible columns (default 20)
     --rows <n>            Visible rows (default 10)
     --start <x,y>         Initial top-left cell
@@ -97,7 +100,7 @@ R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignore
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false, god: false, fullscreen: false };
+    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false, god: false, fullscreen: false, smoothing: Smoothing::Off };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -108,6 +111,10 @@ fn parse_args() -> Result<Args, String> {
                 a.mode = Some(VideoMode::parse(&v).ok_or(format!("unknown mode {v}"))?)
             }
             "--fullscreen" => a.fullscreen = true,
+            "--smoothing" => {
+                let v = val("--smoothing")?;
+                a.smoothing = Smoothing::parse(&v).ok_or("--smoothing wants off, linear or pixel-art")?;
+            }
             "--scale" => a.scale = val("--scale")?.parse().map_err(|e| format!("--scale: {e}"))?,
             "--cols" => a.cols = val("--cols")?.parse().map_err(|e| format!("--cols: {e}"))?,
             "--rows" => a.rows = val("--rows")?.parse().map_err(|e| format!("--rows: {e}"))?,
@@ -360,7 +367,9 @@ fn open_ui(fb_w: u32, fb_h: u32, scale: u32, settings: &Settings) -> Result<Ui, 
 }
 
 /// Centre the 320×200 (or current) framebuffer in the window, letterboxed
-/// unless Scaling::Stretch, with optional 4:3 aspect correction.
+/// unless Scaling::Stretch, with optional 4:3 aspect correction. The dest
+/// size is always the unsmoothed picture (as Ultima I), even when Pixel art
+/// has already enlarged the texture.
 fn copy_fitted<T: sdl2::render::RenderTarget>(canvas: &mut sdl2::render::Canvas<T>, tex: &sdl2::render::Texture, fb_w: u32, fb_h: u32, qol: &Qol) -> Result<(), String> {
     let (ww, wh) = canvas.output_size()?;
     let (pw, ph) = qol::art_size(fb_w, fb_h, qol.aspect_4_3);
@@ -369,6 +378,44 @@ fn copy_fitted<T: sdl2::render::RenderTarget>(canvas: &mut sdl2::render::Canvas<
     canvas.clear();
     canvas.copy(tex, None, Rect::new(x, y, dw, dh))?;
     Ok(())
+}
+
+fn scale_hint(s: Smoothing) {
+    sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", if s == Smoothing::Off { "0" } else { "1" });
+}
+
+type PresentSlot<'a> = Option<(u32, u32, bool, sdl2::render::Texture<'a>)>;
+
+/// Upload `rgb` (`src_w`×`src_h`) with the current smoothing, then letterbox
+/// it using the unsmoothed picture size. Linear and Pixel art set SDL's
+/// bilinear hint; Pixel art runs Scale2x/EPX first until the picture is at
+/// least 1280 wide.
+fn blit_smoothed<'a>(
+    canvas: &mut sdl2::render::Canvas<sdl2::video::Window>,
+    tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>,
+    slot: &mut PresentSlot<'a>,
+    rgb: &[u8],
+    src_w: u32,
+    src_h: u32,
+    qol: &Qol,
+) -> Result<(), String> {
+    let linear = qol.smoothing != Smoothing::Off;
+    let (tw, th, owned) = if qol.smoothing == Smoothing::PixelArt {
+        let (w, h, v) = qol::pixel_art(rgb, src_w as usize, src_h as usize);
+        (w as u32, h as u32, Some(v))
+    } else {
+        (src_w, src_h, None)
+    };
+    let data = owned.as_deref().unwrap_or(rgb);
+    let need = slot.as_ref().map_or(true, |(w, h, lin, _)| *w != tw || *h != th || *lin != linear);
+    if need {
+        scale_hint(qol.smoothing);
+        let tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, tw, th).map_err(|e| e.to_string())?;
+        *slot = Some((tw, th, linear, tex));
+    }
+    let tex = &mut slot.as_mut().expect("just created").3;
+    tex.update(None, data, tw as usize * 3).map_err(|e| e.to_string())?;
+    copy_fitted(canvas, tex, src_w, src_h, qol)
 }
 
 fn palette_for(mode: VideoMode) -> [[u8; 3]; 16] {
@@ -507,6 +554,10 @@ impl Settings {
         }
         if a.fullscreen {
             qol.fullscreen = true;
+        }
+        // Screenshot runs stay unsmoothed even if --smoothing is given.
+        if a.screenshot.is_none() && a.smoothing != Smoothing::Off {
+            qol.smoothing = a.smoothing;
         }
         let detected = g.detect_video_mode().ok_or("no EGATILES / CGATILES found")?;
         let chosen = if a.screenshot.is_some() { a.mode } else { a.mode.or(cfg.video) };
@@ -685,17 +736,8 @@ fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMo
     rgb
 }
 
-fn present_rgb(ui: &mut Ui, tex: &mut sdl2::render::Texture, rgb: &[u8], status: &str, qol: &Qol) -> Result<(), String> {
-    debug_assert_eq!((ui.fb_w, ui.fb_h), (320, 200));
-    tex.update(None, rgb, 320 * 3).map_err(|e| e.to_string())?;
-    copy_fitted(&mut ui.canvas, tex, 320, 200, qol)?;
-    ui.canvas.present();
-    ui.canvas.window_mut().set_title(status).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-fn present_tex(ui: &mut Ui, tex: &sdl2::render::Texture, status: &str, qol: &Qol) -> Result<(), String> {
-    copy_fitted(&mut ui.canvas, tex, ui.fb_w, ui.fb_h, qol)?;
+fn present_rgb<'a>(ui: &mut Ui, tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>, slot: &mut PresentSlot<'a>, rgb: &[u8], status: &str, qol: &Qol) -> Result<(), String> {
+    blit_smoothed(&mut ui.canvas, tc, slot, rgb, ui.fb_w, ui.fb_h, qol)?;
     ui.canvas.present();
     ui.canvas.window_mut().set_title(status).map_err(|e| e.to_string())?;
     Ok(())
@@ -726,8 +768,7 @@ fn show_intro(
     use u2_assets::generation::Outcome;
     use u2_assets::intro::Step;
     let tc = ui.canvas.texture_creator();
-    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
-    let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
+    let mut slot: PresentSlot = None;
     let mut menu: Option<OptionsMenu> = None;
     loop {
         let ops = intro.text_ops(texts);
@@ -739,10 +780,9 @@ fn show_intro(
         let deadline = std::time::Instant::now() + wait;
         loop {
             if let Some(m) = menu.as_ref() {
-                text_tex.update(None, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-                present_tex(ui, &text_tex, "ultima2-engine  Options (F1)", &settings.qol)?;
+                present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), "ultima2-engine  Options (F1)", &settings.qol)?;
             } else {
-                present_rgb(ui, &mut tex, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
+                present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
             }
             let mut skip = false;
             let mut to_title = false;
@@ -816,18 +856,16 @@ fn front_end(
 ) -> Result<u2_assets::generation::Outcome, String> {
     use u2_assets::generation::Outcome;
     let tc = ui.canvas.texture_creator();
-    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
-    let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
+    let mut slot: PresentSlot = None;
     let mut menu: Option<OptionsMenu> = None;
     loop {
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
         if let Some(m) = menu.as_ref() {
-            text_tex.update(None, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-            present_tex(ui, &text_tex, &format!("ultima2-engine  {shown}"), &settings.qol)?;
+            present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), &format!("ultima2-engine  {shown}"), &settings.qol)?;
         } else {
             let rgb = composite_screen(None, &fe.screen.ops(), colours, font);
-            present_rgb(ui, &mut tex, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
+            present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
         }
         for ev in ui.events.poll_iter().collect::<Vec<_>>() {
             if is_window_change(&ev) {
@@ -1595,8 +1633,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let title = "ultima2-engine";
     let Ui { canvas, events, speaker, .. } = ui;
     let tc = canvas.texture_creator();
-    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
-    let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
+    let mut slot: PresentSlot = None;
     let mut shop: Option<ShopSession> = None;
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
@@ -1760,16 +1797,13 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         let text_pal = if mode == VideoMode::Cga { EGA_PALETTE } else { palette };
         let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &text_pal);
         if let Some(m) = menu.as_ref() {
-            text_tex.update(None, &text_frame(&m.draw(), &text_colours, &font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-            copy_fitted(canvas, &text_tex, 320, 200, &settings.qol)?;
+            blit_smoothed(canvas, &tc, &mut slot, &text_frame(&m.draw(), &text_colours, &font, &EGA_PALETTE, 320, 200), 320, 200, &settings.qol)?;
         } else if let Some(ops) = ztats_screen.as_ref() {
-            // The 320x200 text screen gets its own texture so SDL upscales it
-            // without dropping glyph rows.
-            text_tex.update(None, &text_frame(ops, &text_colours, &font, &text_pal, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
-            copy_fitted(canvas, &text_tex, 320, 200, &settings.qol)?;
+            // The 320x200 text screen is uploaded on its own so SDL upscales it
+            // without dropping glyph rows (and so Pixel art can filter it).
+            blit_smoothed(canvas, &tc, &mut slot, &text_frame(ops, &text_colours, &font, &text_pal, 320, 200), 320, 200, &settings.qol)?;
         } else {
-            tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
-            copy_fitted(canvas, &tex, fb_w, fb_h, &settings.qol)?;
+            blit_smoothed(canvas, &tc, &mut slot, &fb, fb_w, fb_h, &settings.qol)?;
         }
         if let Some(path) = &a.screenshot {
             let (w, h) = canvas.output_size()?;

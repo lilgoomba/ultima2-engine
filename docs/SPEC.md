@@ -69,7 +69,9 @@ indices and monster hit bytes use their separately documented encodings.
   Tandy, VGA and Hercules are absent from this copy. CGA tiles and `PIC*`
   files are used when CGA is selected; the CGA driver's colour tables
   (text, helm view, stars) are not yet studied, so those still follow the
-  measured `ega.drv` tables (SPEC §28, §24, §21).
+  measured `ega.drv` tables (SPEC §28, §24, §21). Engine window scaling,
+  aspect correction and smoothing (docs/ENHANCEMENTS.md) leave the logical
+  320×200 framebuffer unchanged; the default is unsmoothed nearest-neighbour.
 
 The game is started, after the Upgrade, via `ultima2.com`; the main
 program is `ULTIMAII.EXE`.

@@ -11,7 +11,7 @@
 //! skipped.
 
 use crate::gamedir::VideoMode;
-use crate::qol::{FoodUse, Qol, Scaling, MESSAGE_DELAYS};
+use crate::qol::{FoodUse, Qol, Scaling, Smoothing, MESSAGE_DELAYS};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -103,6 +103,9 @@ impl Config {
         if q.aspect_4_3 != d.aspect_4_3 {
             s += "aspect = \"4:3\"   # square | 4:3\n";
         }
+        if q.smoothing != d.smoothing {
+            s += &format!("smoothing = \"{}\"   # off | linear | pixel-art\n", q.smoothing.as_str());
+        }
         if q.turbo != d.turbo {
             s += &format!("turbo = {}   # every timed wait 4x shorter (also F4)\n", q.turbo);
         }
@@ -177,6 +180,7 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
             }
             _ => Err("square or 4:3"),
         },
+        "smoothing" => Smoothing::parse(v).map(|x| q.smoothing = x).ok_or("off, linear or pixel-art"),
         _ => return None,
     };
     Some(r)
@@ -235,7 +239,7 @@ mod tests {
         let d = Config::default();
         assert_eq!(d.qol, Qol::default());
         let t = d.to_toml();
-        for k in ["turbo", "message_delay", "food_use", "god_mode", "video", "fullscreen", "scaling", "aspect", "window"] {
+        for k in ["turbo", "message_delay", "food_use", "god_mode", "video", "fullscreen", "scaling", "aspect", "smoothing", "window"] {
             assert!(!t.lines().any(|l| l.starts_with(k)), "{k} written at its default:\n{t}");
         }
         assert_eq!(Config::parse(&t), d);
@@ -304,5 +308,26 @@ mod tests {
         assert_eq!((bad.video, bad.window, bad.qol.scaling, bad.warnings.len()), (None, None, Scaling::Whole, 4));
         // Stretch and CGA labels parse.
         assert_eq!(Config::parse("scaling = stretch\nvideo = 'cga'\n").qol.scaling, Scaling::Stretch);
+    }
+
+    #[test]
+    fn smoothing_round_trip() {
+        assert!(!Config::default().to_toml().contains("smoothing"));
+        for sm in Smoothing::ALL {
+            let c = Config { qol: Qol { smoothing: sm, ..Qol::default() }, ..Default::default() };
+            let t = c.to_toml();
+            assert_eq!(Config::parse(&t).qol.smoothing, sm);
+            if sm == Smoothing::Off {
+                assert!(!t.contains("smoothing"), "{t}");
+            } else {
+                assert!(t.contains(&format!("smoothing = \"{}\"", sm.as_str())), "{t}");
+            }
+        }
+        assert_eq!(Config::parse("smoothing = bilinear\n").qol.smoothing, Smoothing::Linear);
+        assert_eq!(Config::parse("smoothing = \"pixelart\"\n").qol.smoothing, Smoothing::PixelArt);
+        assert_eq!(Config::parse("smoothing = xbr\n").qol.smoothing, Smoothing::PixelArt);
+        assert_eq!(Config::parse("smoothing = none\n").qol.smoothing, Smoothing::Off);
+        let bad = Config::parse("smoothing = hq4x\n");
+        assert_eq!((bad.qol.smoothing, bad.warnings.len()), (Smoothing::Off, 1));
     }
 }
