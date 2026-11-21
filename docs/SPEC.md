@@ -1930,8 +1930,36 @@ driver maps attributes 0..7 through its table at offset 0xF9 (cyan, magenta,
 white, magenta, red, red, blue, white on the owned copy) and draws the BIOS
 ROM font; attribute 7 also inverts the cell. The engine inverts only when
 the attribute byte is exactly 7 (black glyphs on the table colour); attribute
-15, used by the message window, maps to the same table index but is drawn
-as white on black. 0x53EB moves the cursor.
+15, used by ending text, maps to the same table index but is drawn as white
+on black. 0x53EB moves the cursor.
+
+**Play screen (0x52F9 / 0x0A6C).** The 320×200 window is 25 text rows. The
+map occupies rows 0–19 (320×160). Rows 20–23 are the message window.
+0x52F9, called at the start of the command loop (0x0A6C), also from 0x0E1C,
+0x0E7F (death), 0x14D5 and 0x4AC7, temporarily sets the right margin
+(DS 0x31) to 0x28 and the cursor column (DS 0x2E) to 0x1E (30). It prints
+"H.P.=" on row 20, "Food=" on row 21, "Exp.=" on row 22 and "Gold=" on row
+23, each label five characters at columns 30–34, then four packed-BCD
+digits (0x53A5 / 0x55B5, always including leading zeros) at columns 35–38.
+Hits and Food: if the high BCD byte is 0, 0x55DF sets the attribute
+(DS 0x23E) to 7 on the EGA path (DS 0x478 = 0) or 4 on the CGA path
+(DS 0x478 = 1), the four digits are printed, then 0x55D9 resets the
+attribute to 0. Exp. and Gold always use the current attribute (0 after
+Food). Labels and ordinary play text use attribute 0 (colour-table cyan,
+11, on the owned EGA copy). Food hundredths are not shown. After the four
+lines, the right margin is set to 0x1D (29) so messages stay in columns
+0–28 and do not overwrite the status, and 0x53EB moves the cursor to
+(0, 23). Scrolls (driver 0x33) use that 0x1D margin, so columns 30–39 are
+not scrolled; the engine overlays the status each frame so the numbers
+stay current. On maps other than dungeons the loop then prints "Cmd: "
+(0x0A7E, string at 0x0A81) at that cursor. The dungeon loop 0x29C0 also
+prints "Cmd: " after the same status redraw. A direction prompt continues
+on the same line ("Attack--"); there is no new "Cmd: " and no CR until
+the command ends. 0x0C33 prints CR (via 0x55F4 → 0x5203) then runs the
+phase; a CR from row 23 scrolls rows 20–23, columns 0..0x1D, and stays on
+row 23. Ending text still uses attribute 15 and right margin 0x28
+(§27). The window title continues to mirror the last lines for
+automation.
 
 **Z)tats (0x4768).** Clears the screen, sets left margin 1 and right margin
 38, and prints: the name (attribute 2); "A Level", PLAYER 0x20 as BCD, Male
@@ -1943,8 +1971,9 @@ Keys (0x2F), SPELL (0x2D + 0x24), Tools (0x30), the six attributes (names
 field's fixed position. Then lists headed in attribute 3: "Weapons:" (owned
 counts 0x41..0x49, name + "s-"), "Armour:" (0x61..0x66, "-"), "Spells:"
 (0x81..0x89, "s-") and "Items:" (0xA0..0xAF, "s-", except item 3 with "-"),
-each entry followed by a space and wrapping at the margin. It waits for a
-key, restores the view, and ends at 0x0C33 (CR, then the monster phase).
+each entry followed by a space and wrapping at the margin (0x5203
+character wrap, so a word may split: "Boo ts"). It waits for a key,
+restores the view, and ends at 0x0C33 (CR, then the monster phase).
 
 **Reference.** 1,500 original runs (U2_ZTATS_REFERENCE) with random names,
 sexes, races, classes, ready items, counts and inventories (one in eight
@@ -1953,15 +1982,19 @@ matches in order. No run reached the scroll; the scroll is unit-tested only.
 
 **Font.** The EGA driver writes each character through BIOS int 10h AH=9,
 after mapping attributes 0..7 through the 0xF9 table (0x47D). The glyphs
-themselves are the BIOS ROM 8×8 font, which is not in the game files, the
-EXE, or any driver on the owned copy, and is not packaged with the engine.
-Attribute 7 is inverted after the write by XOR 0x0F over the 8×8 cell
-(0x484), which for table colour 15 is black on white — the engine's invert
-of exact attribute 7. If the user places a 1,024- or 2,048-byte 8×8 dump
-(`FONT8X8`, `FONT.8X8` or `U2.FNT`) in the game folder, the engine loads it
-at run time (BIOS MSB-left rows, converted to bit-0-left). Otherwise it
-uses the public-domain font8x8_basic fallback. The 320×200 text screen is
-scaled into the play window.
+themselves are the IBM 8×8 ROM font (the EGA 8×8 ROM matches the BIOS 8×8
+in VileR's pack). That ROM is not in the game files, the EXE, or any
+driver on the owned copy, and it is not packaged with the engine (the same
+policy as ultima1-engine). Attribute 7 is inverted after the write by XOR
+0x0F over the 8×8 cell (0x484), which for table colour 15 is black on
+white — the engine's invert of exact attribute 7. If `U2_FONT` points at a
+1,024- or 2,048-byte BIOS-style dump, or the user places `FONT8X8`,
+`FONT.8X8` or `U2.FNT` in the game folder, the engine loads it at run time
+(MSB-left rows, converted to bit-0-left). Otherwise it uses the
+public-domain font8x8_basic fallback. `tools/extract_fon_8x8.py` writes a
+2,048-byte dump from a Windows FON/FNT for local use; a CC BY-SA 4.0 IBM
+BIOS/EGA 8×8 extract may be kept outside this repository. The 320×200 text
+screen is scaled into the play window.
 
 ## 29. PC-speaker sound (owned Upgrade study, 2026-11-20)
 
@@ -2014,16 +2047,19 @@ plays 0x603B then 0x60F2 four times; an overworld HIT!!! plays 0x61E0,
 0x61E0 twice). 0x60AC and the space-loop 0x5ED2 (CX=1) clicks are not
 yet hooked. Theme selection (`EGATHEME`) is still open.
 
-**Message-area fixture.** A four-line band in rows 20–23, attribute 15,
-right margin 0x28, is the original message window. A unit fixture writes
-several scrolled lines (including a longer clue-length sentence) and
-checks that ink stays in those rows, every Put uses attribute 15, and
-scrolls use margin 0x28. Long pub/oracle clues use this same window.
+**Message-area fixture.** Play-screen messages use rows 20–23, attribute
+0, right margin 0x1D. A unit fixture writes several scrolled lines
+(including a longer clue-length sentence) and checks that ink stays in
+those rows, every Put uses attribute 0, and scrolls use margin 0x1D. The
+status column is overlaid separately. Ending text still uses attribute 15
+and margin 0x28 after `ensure_message_window` (§27). Long pub/oracle
+clues use this same four-row window.
 
-**Desktop review (20 Nov 2026).** Xvfb screenshots of the intro, title,
-demonstration, overworld, Ztats and a lit dungeon (960×600, scale 3) are
-kept outside the repository. The documented attributes, 40-pixel band and
-dungeon wireframe are present. Ordinary command lines were not visible in
-the band on those play frames (they still appear in the window title).
-No contemporaneous DOSBox pixel-diff; no starfield still. The public-domain
-font fallback is in use.
+**Desktop review (20 Nov 2026).** Earlier Xvfb frames (run visual-7bf2e1b)
+had an empty 40-pixel band on the play screen; command text was only in
+the window title. The play-screen HUD (status, Cmd:, messages, scrolls)
+was added after that review. Fresh frames and a contact sheet live
+outside the repository. Mid-word Ztats wraps follow 0x5203. No
+contemporaneous DOSBox pixel-diff. An IBM 8×8 dump may be selected at
+run time via `U2_FONT` or a game-folder file; the default AppImage still
+uses the public-domain fallback.

@@ -320,10 +320,18 @@ impl GameDir {
         }
     }
 
-    /// An optional user 8×8 font dump in the game folder. `None` if none is
-    /// present (the engine then uses the public-domain fallback). A file of
-    /// the wrong size fails closed.
+    /// An optional user 8×8 font dump. `U2_FONT` (a 1,024- or 2,048-byte
+    /// BIOS-style file) wins if set; otherwise `FONT8X8` / `FONT.8X8` /
+    /// `U2.FNT` in the game folder. `None` if none is present (the engine
+    /// then uses the public-domain fallback). A file of the wrong size
+    /// fails closed. The IBM ROM glyphs are not packaged with the engine.
     pub fn load_user_font(&self) -> Result<Option<crate::font8x8::Font>> {
+        if let Ok(path) = std::env::var("U2_FONT") {
+            if !path.is_empty() {
+                let data = std::fs::read(&path)?;
+                return Ok(Some(crate::font8x8::from_bios_dump(&data)?));
+            }
+        }
         for name in crate::font8x8::USER_FONT_NAMES {
             if self.find(name).is_some() {
                 return Ok(Some(crate::font8x8::from_bios_dump(&self.read(name)?)?));

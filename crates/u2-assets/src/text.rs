@@ -77,27 +77,87 @@ impl Default for TextWriter {
 }
 
 impl TextWriter {
-    /// Mid-game message window (rows 20..=23, attribute 15, right margin 40).
-    /// A typical command leaves the cursor on row 22; the ending does not
-    /// reset it (SPEC §27).
+    /// Play-screen message window (0x52F9 / 0x0A7E): rows 20..=23, attribute
+    /// 0, right margin 0x1D so the status column at 30 is not overwritten.
+    /// After a status redraw the cursor is (0, 23).
     pub fn message_area() -> Self {
-        TextWriter { col: 0, row: 22, right: 0x28, left: 0, attr: 15, ops: Vec::new() }
+        TextWriter { col: 0, row: 23, right: PLAY_RIGHT, left: 0, attr: 0, ops: Vec::new() }
     }
-    /// Keep ending (and other) text in the message window when the cursor is
-    /// still on the map. Isolated ending references start at row 0 only
-    /// because their DS is the EXE default, not a mid-game cursor.
+    /// Ending text (SPEC §27) uses the same four rows but attribute 15 and
+    /// the full width (right margin 0x28). Isolated ending references start
+    /// at row 0 only because their DS is the EXE default, not a mid-game cursor.
     pub fn ensure_message_window(&mut self) {
         if self.row < 20 {
-            self.row = 22;
+            self.row = 23;
             self.col = self.left;
         }
-        if self.right < 0x27 {
-            self.right = 0x28;
+        self.right = 0x28;
+        self.attr = 15;
+    }
+    /// Replay puts and scrolls into a short ops list of the visible 4-line
+    /// window so a long session does not re-blit thousands of commands.
+    pub fn compact(&mut self) {
+        if self.ops.len() < 400 {
+            return;
         }
-        if self.ops.is_empty() && self.attr == 0 {
-            self.attr = 15;
+        let mut cells = [[(b' ', 0u8); 40]; 25];
+        for op in &self.ops {
+            match *op {
+                TextOp::Put { col, row, ch, attr } if (row as usize) < 25 && (col as usize) < 40 => {
+                    cells[row as usize][col as usize] = (ch, attr);
+                }
+                TextOp::Scroll { right } => {
+                    let rgt = (right as usize).min(39);
+                    for r in 20..23 {
+                        let src = cells[r + 1][..=rgt].to_vec();
+                        cells[r][..=rgt].copy_from_slice(&src);
+                    }
+                    for c in 0..=rgt {
+                        cells[23][c] = (b' ', 0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.ops.clear();
+        for row in 20..24u8 {
+            for col in 0..40u8 {
+                let (ch, attr) = cells[row as usize][col as usize];
+                if ch != b' ' || attr != 0 {
+                    self.ops.push(TextOp::Put { col, row, ch, attr });
+                }
+            }
         }
     }
+}
+
+/// Right margin of play-screen messages after 0x52F9 restores DS 0x31.
+pub const PLAY_RIGHT: u8 = 0x1D;
+/// Column of the H.P./Food/Exp./Gold labels (DS 0x2E = 0x1E).
+pub const STATUS_COL: u8 = 0x1E;
+
+/// 0x52F9: stamp the four status fields at column 30 of rows 20..=23.
+/// Hits and Food use attribute 7 on EGA (4 on CGA) when the high BCD byte
+/// is 0; labels, Exp., Gold and the reset afterwards use attribute 0.
+/// Four packed-BCD digits are always printed, including leading zeros
+/// (0x53A5 / 0x55B5).
+pub fn status_ops(hits: [u8; 2], food: [u8; 2], exp: [u8; 2], gold: [u8; 2], ega: bool) -> Vec<TextOp> {
+    let mut w = TextWriter { col: STATUS_COL, row: 20, right: 0x28, left: 0, attr: 0, ops: Vec::new() };
+    let warn = if ega { 7 } else { 4 };
+    let mut pair = |row: u8, label: &[u8], bytes: [u8; 2], tint: bool| {
+        w.at(STATUS_COL, row);
+        w.attr = 0;
+        w.text(label);
+        w.attr = if tint && bytes[0] == 0 { warn } else { 0 };
+        w.bcd(bytes[0]);
+        w.bcd(bytes[1]);
+        w.attr = 0;
+    };
+    pair(20, b"H.P.=", hits, true);
+    pair(21, b"Food=", food, true);
+    pair(22, b"Exp.=", exp, false);
+    pair(23, b"Gold=", gold, false);
+    w.ops
 }
 
 /// The 256 strings printed by 0x528C (index n: the text after the n-th NUL
@@ -293,23 +353,39 @@ mod tests {
         // row 22; DEAD begins with two CRs, then 64 destruction frames, then
         // FORCE and SAVED (owned Upgrade study, SPEC §27).
         let mut w = TextWriter::message_area();
+        w.ensure_message_window();
         w.at(20, 22);
         w.text(b"Attack--East--HIT!!!");
         w.text(crate::ending::DEAD.as_bytes());
-        let after_dead: Vec<_> = w.ops.iter().rev().filter_map(|o| match *o {
-            TextOp::Put { row, ch, attr, .. } => Some((row, ch, attr)),
-            _ => None,
-        }).take(24).collect();
+        let after_dead: Vec<_> = w
+            .ops
+            .iter()
+            .rev()
+            .filter_map(|o| match *o {
+                TextOp::Put { row, ch, attr, .. } => Some((row, ch, attr)),
+                _ => None,
+            })
+            .take(24)
+            .collect();
         assert!(after_dead.iter().all(|(_, _, a)| *a == 15));
         assert!(after_dead.iter().all(|(r, _, _)| *r == 23), "{after_dead:?}");
         assert_eq!(w.row, 23);
         w.text(crate::ending::FORCE.as_bytes());
         w.text(crate::ending::SAVED.as_bytes());
-        let last: Vec<u8> = w.ops.iter().rev().filter_map(|o| match *o {
-            TextOp::Put { row: 23, ch, .. } => Some(ch),
-            TextOp::Scroll { .. } => None,
-            TextOp::Put { .. } => None,
-        }).take(29).collect::<Vec<_>>().into_iter().rev().collect();
+        let last: Vec<u8> = w
+            .ops
+            .iter()
+            .rev()
+            .filter_map(|o| match *o {
+                TextOp::Put { row: 23, ch, .. } => Some(ch),
+                TextOp::Scroll { .. } => None,
+                TextOp::Put { .. } => None,
+            })
+            .take(29)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         assert_eq!(std::str::from_utf8(&last).unwrap(), "Found in Ultima ]I[-D ]II[-P!");
         assert_eq!((w.col, w.row, w.attr, w.right), (29, 23, 15, 0x28));
         let nscroll = w.ops.iter().filter(|o| matches!(o, TextOp::Scroll { right: 0x28 })).count();
@@ -366,10 +442,45 @@ mod tests {
         assert!(ink_rows[20..24].iter().any(|&n| n > 0), "the band should have glyphs");
         assert!(ink_rows[..20].iter().all(|&n| n == 0), "rows 0-19 must stay clear: {ink_rows:?}");
         assert_eq!(ink_rows[24], 0, "row 24 is not in the message window");
-        assert!(w.ops.iter().any(|o| matches!(o, TextOp::Scroll { right: 0x28 })));
+        assert!(w.ops.iter().any(|o| matches!(o, TextOp::Scroll { right: PLAY_RIGHT })));
         assert!(w.ops.iter().all(|o| match o {
-            TextOp::Put { row, attr, .. } => (20..=23).contains(row) && *attr == 15,
-            TextOp::Scroll { right } => *right == 0x28,
+            TextOp::Put { row, attr, .. } => (20..=23).contains(row) && *attr == 0,
+            TextOp::Scroll { right } => *right == PLAY_RIGHT,
         }));
+    }
+
+    #[test]
+    fn status_ops_puts_labels_and_four_bcd_digits() {
+        let ops = status_ops([0x04, 0x00], [0x00, 0x14], [0x00, 0x00], [0x12, 0x34], true);
+        let line = |row: u8| -> String {
+            ops.iter()
+                .filter_map(|o| match *o {
+                    TextOp::Put { row: r, ch, col, .. } if r == row && col >= STATUS_COL => Some(ch as char),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(line(20), "H.P.=0400");
+        assert_eq!(line(21), "Food=0014");
+        assert_eq!(line(22), "Exp.=0000");
+        assert_eq!(line(23), "Gold=1234");
+        // Food high byte is 0: the four digits are attribute 7 on EGA.
+        let food_digits: Vec<u8> = ops
+            .iter()
+            .filter_map(|o| match *o {
+                TextOp::Put { row: 21, col, attr, .. } if col >= STATUS_COL + 5 => Some(attr),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(food_digits, vec![7, 7, 7, 7]);
+        // Hits high byte is 0x04: attribute 0.
+        let hit_digits: Vec<u8> = ops
+            .iter()
+            .filter_map(|o| match *o {
+                TextOp::Put { row: 20, col, attr, .. } if col >= STATUS_COL + 5 => Some(attr),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hit_digits, vec![0, 0, 0, 0]);
     }
 }

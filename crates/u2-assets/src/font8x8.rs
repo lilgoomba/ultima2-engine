@@ -4,10 +4,13 @@
 //! int 10h AH=9 path. That ROM is not in the game files or the EXE, and it
 //! is not packaged here. [`FONT8X8`] is the public-domain fallback
 //! (font8x8_basic.h by Daniel Hepper, based on public-domain VGA fonts by
-//! Marcel Sondaar). If the user places a 1,024- or 2,048-byte 8×8 dump
-//! (`FONT8X8`, `FONT.8X8` or `U2.FNT`) in the game folder, it is loaded at
-//! run time and never committed. BIOS dumps are MSB-left; this crate stores
-//! bit 0 as the leftmost pixel.
+//! Marcel Sondaar). If `U2_FONT` points at a 1,024- or 2,048-byte 8×8 dump,
+//! or the user places `FONT8X8`, `FONT.8X8` or `U2.FNT` in the game folder,
+//! it is loaded at run time and never committed. `tools/extract_fon_8x8.py`
+//! writes such a dump from a Windows FON/FNT (for local use with VileR's
+//! CC BY-SA 4.0 IBM BIOS / EGA 8×8 pack; those glyphs are not in this
+//! repository). BIOS dumps are MSB-left; this crate stores bit 0 as the
+//! leftmost pixel.
 pub const FONT8X8: [[u8; 8]; 128] = [
     [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
     [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],

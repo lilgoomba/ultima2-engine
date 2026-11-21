@@ -118,6 +118,8 @@ pub struct PlayState {
     /// (SPEC §27); other play messages follow in a later pass.
     pub text: crate::text::TextWriter,
     pub message: String,
+    /// Set when a command has finished so the host can CR and reprint "Cmd: ".
+    pub play_line_done: bool,
     pub turns: u32,
     pub pending: Option<PendingCmd>,
     /// Planet map set aside while the party is inside a settlement or dungeon.
@@ -172,6 +174,7 @@ impl PlayState {
             ending: None,
             text: crate::text::TextWriter::message_area(),
             message: String::new(),
+            play_line_done: false,
             turns: 0,
             pending: None,
             overworld_stash: None,
@@ -196,9 +199,27 @@ impl PlayState {
         Ok(())
     }
 
+    /// Print `text` into the message window (rows 20..=23, right margin 0x1D)
+    /// and keep `message` in sync for the window title. If the new string
+    /// continues the current one (Attack-- then Attack--HIT!!!), only the
+    /// suffix is drawn so the line is not doubled.
+    pub fn show(&mut self, text: impl AsRef<str>) {
+        let text = text.as_ref();
+        if text.is_empty() {
+            self.message.clear();
+            return;
+        }
+        let suffix = if !self.message.is_empty() && text.starts_with(&self.message) { &text[self.message.len()..] } else { text };
+        if !suffix.is_empty() {
+            self.text.text(suffix.as_bytes());
+        }
+        self.message = text.to_string();
+    }
+
     /// Caller invokes once after resolving a completed command, never for an
     /// intermediate prompt or failed world load. The binary owns this boundary.
     pub fn finish_turn(&mut self) {
+        self.play_line_done = true;
         if !self.alive() || self.in_dungeon() || self.modal_active() {
             return;
         }
@@ -232,10 +253,10 @@ impl PlayState {
                 return;
             }
             if report.damage != 0 {
-                self.message.push_str(&format!("  Enemy damage: {}", report.damage));
+                self.show(format!("{}  Enemy damage: {}", self.message, report.damage));
             }
             for event in report.events {
-                self.message.push_str(&format!("  {event}"));
+                self.show(format!("{}  {event}", self.message));
             }
         }
         if self.outdoors() {
@@ -267,7 +288,7 @@ impl PlayState {
         self.pending = None;
         self.return_position = None;
         self.overworld_stash = None;
-        self.message = format!("Time door -- {dest}");
+        self.show(format!("Time door -- {dest}"));
     }
 
     /// Plane flight, space or the landing scan: no overhead phases or saves.
@@ -360,7 +381,6 @@ impl PlayState {
         self.consume_food(0)
     }
 
-
     /// 0x2562 counter overflow: append "Pass" and leave through 0x0C30
     /// (beep, one command turn, no food). The 16-bit poll counter at
     /// DS:0x1F/0x20 wraps after 65,536 key checks; 0x4B96 is a no-op
@@ -378,7 +398,7 @@ impl PlayState {
             return TurnResult::Dead;
         }
         if !self.message.ends_with("Pass") {
-            self.message.push_str("Pass");
+            self.show(format!("{}Pass", self.message));
         }
         // 0x0C30: beep (the host maps a trailing "Pass" on a prompt), then
         // the same command-end phase as 0x0C33. No food is subtracted.
@@ -413,7 +433,7 @@ impl PlayState {
             return self.move_dungeon(dx, dy);
         }
         if self.combat_status.sleep != 0 {
-            self.message = "Asleep".into();
+            self.show("Asleep");
             return TurnResult::Passed;
         }
         let width = if self.outdoors() { MAP_WIDTH } else { MAP_WIDTH };
@@ -433,10 +453,10 @@ impl PlayState {
             // Walking off a settlement returns to the planet.
             if self.map_id.kind() == Some(MapKind::Town) {
                 let dest = self.map_id.planet();
-                self.message = format!("Leaving {dest}");
+                self.show(format!("Leaving {dest}"));
                 return TurnResult::NeedPlace { dest };
             }
-            self.message = "Invalid move!".into();
+            self.show("Invalid move!");
             return TurnResult::Blocked;
         }
         let raw = self.map.cell(nx as usize, ny as usize);
@@ -464,20 +484,19 @@ impl PlayState {
                 TurnResult::Dead
             }
             GroundAttempt::Blocked | GroundAttempt::Door => {
-                self.message = if self.combat_status.legs != 0 { "Legs paralyzed!" } else { "Invalid move!" }.into();
+                self.show(if self.combat_status.legs != 0 { "Legs paralyzed!" } else { "Invalid move!" });
                 TurnResult::Blocked
             }
             GroundAttempt::Moved => {
                 self.player.set_pos(nx, ny);
                 self.movement_phase = !self.movement_phase;
-                self.message = if raw / 4 == 1 {
+                self.show(if raw / 4 == 1 {
                     "Swamp: 5 hits lost."
                 } else if raw / 4 == 23 {
                     "Force field crossed (ring protects if owned)."
                 } else {
                     ""
-                }
-                .into();
+                });
                 TurnResult::Moved
             }
         }
@@ -497,11 +516,11 @@ impl PlayState {
             return if self.player.hits() == 0 { TurnResult::Dead } else { TurnResult::Starved };
         }
         if self.transport != TransportKind::Foot {
-            self.message = "Only on foot!".into();
+            self.show("Only on foot!");
             return TurnResult::Blocked;
         }
         if self.in_dungeon() {
-            self.message = "what?".into();
+            self.show("what?");
             return TurnResult::Blocked;
         }
         let terrain = self.terrain_at(self.player.x(), self.player.y());
@@ -510,7 +529,7 @@ impl PlayState {
             if self.outdoors() {
                 self.overworld_stash = Some((self.map_id, self.map.clone(), self.monsters.clone()));
             }
-            self.message = format!("Entering {dest}");
+            self.show(format!("Entering {dest}"));
             TurnResult::NeedPlace { dest }
         } else if self.map_id.kind() == Some(MapKind::Town) {
             // E on an edge door / road also leaves a walled town.
@@ -519,13 +538,13 @@ impl PlayState {
             let edge = x == 0 || y == 0 || x == 63 || y == 63;
             if edge && matches!(terrain, Terrain::DoorOrI | Terrain::Road | Terrain::Grass | Terrain::Empty) {
                 let dest = self.map_id.planet();
-                self.message = format!("Leaving {dest}");
+                self.show(format!("Leaving {dest}"));
                 return TurnResult::NeedPlace { dest };
             }
-            self.message = "what?".into();
+            self.show("what?");
             TurnResult::Blocked
         } else {
-            self.message = "what?".into();
+            self.show("what?");
             TurnResult::Blocked
         }
     }
@@ -545,7 +564,7 @@ impl PlayState {
                     if let Some((wx, wy)) = self.return_position.take() {
                         self.player.set_pos(wx, wy);
                     }
-                    self.message = format!("{}", dest);
+                    self.show(format!("{}", dest));
                     return;
                 }
                 self.overworld_stash = Some((id, stashed, stashed_mon));
@@ -563,7 +582,7 @@ impl PlayState {
             let (x, y) = entry_square(&self.map);
             self.player.set_pos(x, y);
         }
-        self.message = format!("{}", dest);
+        self.show(format!("{}", dest));
     }
 
     /// Enter a dungeon (map type 5) or tower (4): the level file and its
@@ -578,7 +597,7 @@ impl PlayState {
         self.crawl_view = Some(crate::crawl::TurnOut::default());
         self.map_id = dest;
         self.pending = None;
-        self.message = format!("{}", dest);
+        self.show(format!("{}", dest));
     }
 
     /// One dungeon/tower command through `f`, then the dungeon phase. The
@@ -592,7 +611,7 @@ impl PlayState {
             return TurnResult::Dead;
         }
         let (Some(mut c), Some(tables)) = (self.crawl.take(), self.crawl_tables.take()) else {
-            self.message = "Dungeon tables are not loaded.".into();
+            self.show("Dungeon tables are not loaded.");
             return TurnResult::Blocked;
         };
         let mut player = self.player.to_bytes();
@@ -678,7 +697,7 @@ impl PlayState {
         self.pending = None;
         self.movement_phase = false;
         if self.in_dungeon() {
-            self.message = "Plane flight in dungeons is unsupported.".into();
+            self.show("Plane flight in dungeons is unsupported.");
             return TurnResult::Unsupported;
         }
         if self.transport == TransportKind::Rocket {
@@ -709,7 +728,7 @@ impl PlayState {
     }
     fn launch_rocket(&mut self) -> TurnResult {
         let Some(rules) = self.space_rules.as_ref() else {
-            self.message = "Space tables from ULTIMAII.EXE are unavailable; no fuel spent.".into();
+            self.show("Space tables from ULTIMAII.EXE are unavailable; no fuel spent.");
             return TurnResult::Unsupported;
         };
         let live = (self.player.x(), self.player.y());
@@ -787,7 +806,7 @@ impl PlayState {
     /// launch spot (fuel and planet state as the original left them).
     pub fn abort_landing(&mut self, why: String) {
         self.space = None;
-        self.message = format!("Landing failed: {why}");
+        self.show(format!("Landing failed: {why}"));
     }
 
     /// Start of each scan iteration: move the cursor (then the host renders
@@ -941,15 +960,15 @@ impl PlayState {
             return self.crawl_turn(|c, p, r, sl, _, t| c.attack(p, r, sl, t));
         }
         if self.combat_status.arms != 0 {
-            self.message = "Arms paralyzed!".into();
+            self.show("Arms paralyzed!");
             return TurnResult::Blocked;
         }
         if self.combat_status.sleep != 0 {
-            self.message = "Asleep".into();
+            self.show("Asleep");
             return TurnResult::Passed;
         }
         self.pending = Some(PendingCmd::Attack);
-        self.message = "Attack--".into();
+        self.show("Attack--");
         TurnResult::NeedDirection
     }
 
@@ -965,7 +984,7 @@ impl PlayState {
                     TurnResult::Service { kind: crate::services::ServiceKind::Offer { behavior: self.monsters.behavior(i) } }
                 } else {
                     self.consume_food(0);
-                    self.message = "Offer to whom?".into();
+                    self.show("Offer to whom?");
                     TurnResult::Blocked
                 }
             }
@@ -976,7 +995,7 @@ impl PlayState {
     fn attack_at(&mut self, x: i32, y: i32) -> TurnResult {
         match battle::attack_as(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng, self.god_mode) {
             AttackOutcome::Miss => {
-                self.message = "Attack--Miss".into();
+                self.show("Attack--Miss");
                 TurnResult::Combat { dealt: 0, killed: false }
             }
             o => self.struck("Attack--HIT!!!", o),
@@ -985,7 +1004,7 @@ impl PlayState {
 
     /// Shared report for A)ttack and F)ire hits, including Minax (SPEC §27).
     fn struck(&mut self, head: &str, o: AttackOutcome) -> TurnResult {
-        self.message = format!("{head}{}", o.text().replace('\r', " "));
+        self.show(format!("{head}{}", o.text().replace('\r', " ")));
         match o {
             AttackOutcome::Miss => TurnResult::Combat { dealt: 0, killed: false },
             AttackOutcome::Hit { damage, killed, .. } => TurnResult::Combat { dealt: damage, killed },
@@ -1006,11 +1025,11 @@ impl PlayState {
         }
         self.movement_phase = false;
         if self.in_dungeon() || self.transport != TransportKind::Ship {
-            self.message = "Fire what?".into();
+            self.show("Fire what?");
             return TurnResult::Blocked;
         }
         self.pending = Some(PendingCmd::Fire);
-        self.message = "Fire Direct-".into();
+        self.show("Fire Direct-");
         TurnResult::NeedDirection
     }
     fn fire_at(&mut self, dx: i32, dy: i32) -> TurnResult {
@@ -1026,7 +1045,7 @@ impl PlayState {
         }
         self.pending = Some(PendingCmd::Transact);
         self.movement_phase = false;
-        self.message = "Transact-direction?".into();
+        self.show("Transact-direction?");
         TurnResult::NeedDirection
     }
     fn transact_direction(&mut self, dx: i32, dy: i32) -> TurnResult {
@@ -1037,7 +1056,7 @@ impl PlayState {
                 TurnResult::Service { kind: crate::services::ServiceKind::Npc { cell: npc.cell, behavior: self.monsters.behavior(i) } }
             }
             shops::ShopTarget::None => {
-                self.message = "No response (dungeon/space transactions remain unsupported).".into();
+                self.show("No response (dungeon/space transactions remain unsupported).");
                 TurnResult::Blocked
             }
         }
@@ -1051,11 +1070,11 @@ impl PlayState {
         }
         self.movement_phase = false;
         if self.in_dungeon() {
-            self.message = "Dungeon offering is not implemented.".into();
+            self.show("Dungeon offering is not implemented.");
             return TurnResult::Blocked;
         }
         self.pending = Some(PendingCmd::Offer);
-        self.message = "Offer gold-direction?".into();
+        self.show("Offer gold-direction?");
         TurnResult::NeedDirection
     }
 
@@ -1084,7 +1103,7 @@ impl PlayState {
 
     fn use_ladder(&mut self, up: bool) -> TurnResult {
         if !self.in_dungeon() {
-            self.message = if up { "Klimb what?" } else { "Descend what?" }.into();
+            self.show(if up { "Klimb what?" } else { "Descend what?" });
             return TurnResult::Blocked;
         }
         self.crawl_turn(|c, p, r, sl, _, t| c.ladder(p, r, sl, up, t))
@@ -1182,7 +1201,7 @@ impl PlayState {
             return self.crawl_turn(|c, p, r, sl, _, t| c.cast(p, r, sl, t));
         }
         let Some(names) = self.crawl_tables.as_ref().map(|t| t.names) else {
-            self.message = "Spell names are not loaded.".into();
+            self.show("Spell names are not loaded.");
             return TurnResult::Blocked;
         };
         self.item_command(|s| {

@@ -590,10 +590,14 @@ fn show_intro(
                         }
                     }
                     Event::KeyDown { keycode: Some(Keycode::F1), .. } => menu = Some(OptionsMenu::new(settings.qol)),
-                    Event::KeyDown { keycode: Some(Keycode::F4), .. } => { settings.toggle_turbo(); }
+                    Event::KeyDown { keycode: Some(Keycode::F4), .. } => {
+                        settings.toggle_turbo();
+                    }
                     Event::KeyDown { keycode: Some(k), keymod, .. } => {
                         let Some(key) = bios_key(k, keymod) else { continue };
-                        if ctrl_s(&mut ui.speaker, key) { continue; }
+                        if ctrl_s(&mut ui.speaker, key) {
+                            continue;
+                        }
                         match u2_assets::generation::hotkey(key) {
                             Some(u2_assets::generation::Hotkey::Exit) => exit = true,
                             Some(u2_assets::generation::Hotkey::Restart) => to_title = true,
@@ -624,7 +628,14 @@ fn show_intro(
 }
 
 /// Title menu and generation, drawn in the 320×200 window (SPEC §23).
-fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd, settings: &mut Settings, colours: &[u8; 8], font: &u2_assets::font8x8::Font) -> Result<u2_assets::generation::Outcome, String> {
+fn front_end(
+    ui: &mut Ui,
+    t: &u2_assets::generation::Texts,
+    fe: &mut u2_assets::generation::FrontEnd,
+    settings: &mut Settings,
+    colours: &[u8; 8],
+    font: &u2_assets::font8x8::Font,
+) -> Result<u2_assets::generation::Outcome, String> {
     use u2_assets::generation::Outcome;
     let tc = ui.canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
@@ -634,7 +645,7 @@ fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         ui.canvas.clear();
         if let Some(m) = menu.as_ref() {
-            text_tex.update(None, &text_frame(&m.draw(), colours, font,  &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            text_tex.update(None, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
             ui.canvas.copy(&text_tex, None, None)?;
         } else {
             let rgb = composite_screen(None, &fe.screen.ops(), colours, font);
@@ -727,12 +738,10 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
                 play = true;
             }
             Outcome::Play => play = true,
-            Outcome::Demo => {
-                match show_intro(&mut ui, &mut u2_assets::intro::Intro::demonstration(), &intro_texts, &pictures, &colours, &font, &mut settings)? {
-                    Outcome::Exit => return Ok(()),
-                    _ => play = false,
-                }
-            }
+            Outcome::Demo => match show_intro(&mut ui, &mut u2_assets::intro::Intro::demonstration(), &intro_texts, &pictures, &colours, &font, &mut settings)? {
+                Outcome::Exit => return Ok(()),
+                _ => play = false,
+            },
             Outcome::Restart | Outcome::Continue => play = false,
         }
     }
@@ -891,7 +900,7 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
         TurnResult::NeedPlace { dest } => load_place(g, st, dest),
         TurnResult::NeedEra { dest, landing } => {
             if let Err(e) = travel_era(g, st, dest, landing) {
-                st.message = format!("Time door failed: {e}");
+                st.show(format!("Time door failed: {e}"));
                 return;
             }
         }
@@ -945,7 +954,7 @@ fn complete_equipment(st: &mut PlayState, exe: &Exe, kind: EquipmentKind, key: u
         Selection::NotOwned(i) => (i, "Not owned!"),
         Selection::AttributeTooLow(i) => (i, if kind == EquipmentKind::Weapon { "Not agile enough to wield!" } else { "Not strong enough to wear!" }),
     };
-    st.message = format!("{}: {} -- {result}", kind.label(), kind.name(exe, index));
+    st.show(format!("{}: {} -- {result}", kind.label(), kind.name(exe, index)));
     st.finish_turn();
     true
 }
@@ -958,13 +967,13 @@ fn finish_shop(st: &mut PlayState, exe: &Exe, outcome: ShopOutcome) {
             st.transport = u2_assets::rules::TransportKind::Horse;
         }
     }
-    st.message = outcome.message(exe);
+    st.show(outcome.message(exe));
     st.finish_turn();
 }
 fn open_shop(st: &mut PlayState, exe: &Exe, rules: ShopRules, kind: u2_assets::shops::ShopKind) -> Option<ShopSession> {
     match ShopSession::new(kind, &st.player, rules) {
         Ok(session) => {
-            st.message = session.prompt(exe);
+            st.show(session.prompt(exe));
             Some(session)
         }
         Err(outcome) => {
@@ -975,13 +984,13 @@ fn open_shop(st: &mut PlayState, exe: &Exe, rules: ShopRules, kind: u2_assets::s
 }
 fn finish_service(st: &mut PlayState, exe: &Exe, outcome: ServiceOutcome) {
     st.pass();
-    st.message = outcome.message(exe);
+    st.show(outcome.message(exe));
     st.finish_turn();
 }
 fn open_service(st: &mut PlayState, exe: &Exe, rules: ServiceRules, kind: ServiceKind) -> Option<ServiceSession> {
     match ServiceSession::new(kind, &mut st.player, st.map_id, rules, st.talk.as_ref()) {
         Ok(session) => {
-            st.message = session.prompt();
+            st.show(session.prompt());
             Some(session)
         }
         Err(outcome) => {
@@ -1109,10 +1118,19 @@ fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], font: &u2_asse
     out
 }
 
-
 /// Place the 320×160 (or current) map in the top of a 320×200 framebuffer
 /// and blit the original text window (rows 20..=24) into the bottom 40 pixels.
-fn with_text_band(map_rgb: &[u8], map_w: usize, map_h: usize, fb_w: usize, fb_h: usize, ops: &[u2_assets::text::TextOp], colours: &[u8; 8], font: &u2_assets::font8x8::Font, palette: &[[u8; 3]; 16]) -> Vec<u8> {
+fn with_text_band(
+    map_rgb: &[u8],
+    map_w: usize,
+    map_h: usize,
+    fb_w: usize,
+    fb_h: usize,
+    ops: &[u2_assets::text::TextOp],
+    colours: &[u8; 8],
+    font: &u2_assets::font8x8::Font,
+    palette: &[[u8; 3]; 16],
+) -> Vec<u8> {
     let mut out = vec![0u8; fb_w * fb_h * 3];
     let copy_h = map_h.min(fb_h);
     let copy_w = map_w.min(fb_w);
@@ -1156,6 +1174,9 @@ fn drain_printed(st: &mut PlayState, exe: &Exe, log: &mut std::collections::VecD
             u2_assets::items::Out::Msg(m) => bytes.extend(exe.bytes_at(m as usize)),
             u2_assets::items::Out::Char(c) => bytes.push(c),
         }
+    }
+    if !bytes.is_empty() {
+        st.text.text(&bytes);
     }
     for b in bytes {
         match b & 0x7F {
@@ -1201,8 +1222,16 @@ fn drain_exe_messages(st: &mut PlayState, exe: &Exe, log: &mut std::collections:
                 last.push(' ');
                 last.push_str(&text);
             }
+            if !text.is_empty() {
+                st.text.text(b" ");
+                st.text.text(text.as_bytes());
+            }
         } else if !text.is_empty() {
-            log.push_back(text);
+            log.push_back(text.clone());
+            if st.text.col != st.text.left {
+                st.text.text(&[0x0D]);
+            }
+            st.text.text(text.as_bytes());
         }
         previous = Some(m);
     }
@@ -1382,6 +1411,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut was_landing = false;
     let mut log = std::collections::VecDeque::new();
     let mut line_open = false;
+    let mut cmd_prompted = false;
     let mut observer = Observer::from_env();
     // The options menu (F1): open over the game, which waits meanwhile.
     let mut menu: Option<OptionsMenu> = None;
@@ -1392,6 +1422,31 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         st.god_mode = q.god_mode;
         st.food.mode = q.food_use;
         drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
+        if st.play_line_done && st.pending.is_none() && st.ending.is_none() {
+            if st.text.col != st.text.left {
+                st.text.text(&[0x0D]);
+            }
+            st.play_line_done = false;
+            cmd_prompted = false;
+        }
+        let play_idle = menu.is_none()
+            && ztats_screen.is_none()
+            && shop.is_none()
+            && service.is_none()
+            && equipment.is_none()
+            && !yelling
+            && st.helm_view.is_none()
+            && st.flight.is_none()
+            && st.space.is_none()
+            && st.landing.is_none()
+            && st.ending.is_none()
+            && st.pending.is_none()
+            && st.alive();
+        if play_idle && !cmd_prompted {
+            st.text.text(b"Cmd: ");
+            cmd_prompted = true;
+        }
+        st.text.compact();
         let modal = if menu.is_some() {
             "options"
         } else if ztats_screen.is_some() {
@@ -1446,7 +1501,19 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             (left, top, fb)
         };
         let _ = (fb_left, fb_top);
-        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &st.text.ops, &text_colours, &font, &palette);
+        let mut band_ops = st.text.ops.clone();
+        if st.ending.is_none() && st.helm_view.is_none() && menu.is_none() && ztats_screen.is_none() {
+            let p = &st.player;
+            let pair = |o| [p.byte(o), p.byte(o + 1)];
+            band_ops.extend(u2_assets::text::status_ops(
+                pair(u2_assets::save::off::HITS),
+                pair(u2_assets::save::off::FOOD),
+                pair(u2_assets::save::off::EXP),
+                pair(u2_assets::save::off::GOLD),
+                mode != VideoMode::Cga,
+            ));
+        }
+        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &palette);
         canvas.clear();
         if let Some(m) = menu.as_ref() {
             text_tex.update(None, &text_frame(&m.draw(), &text_colours, &font, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
@@ -1508,7 +1575,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         if menu.is_none() && !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {
             st.pending = None;
             st.movement_phase = false;
-            st.message = "Asleep".into();
+            st.show("Asleep");
             st.finish_turn();
             continue;
         }
@@ -1544,7 +1611,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 Event::KeyDown { keycode: Some(Keycode::F4), .. } => st.message = settings.toggle_turbo().into(),
                 Event::KeyDown { keycode: Some(k), keymod, .. } => {
                     let bios = bios_key(k, keymod);
-                    if bios.is_some_and(|key| ctrl_s(speaker, key)) { continue; }
+                    if bios.is_some_and(|key| ctrl_s(speaker, key)) {
+                        continue;
+                    }
                     // Y reads raw keys (0x7DE6): no hot keys, echoed until Return.
                     if yelling {
                         if let Some(key) = bios {
@@ -1630,7 +1699,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                             service = None;
                             finish_service(&mut st, &exe, outcome);
                         } else {
-                            st.message = session.prompt();
+                            st.show(session.prompt());
                         }
                         continue;
                     }
@@ -1639,7 +1708,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                             shop = None;
                             finish_shop(&mut st, &exe, outcome);
                         } else {
-                            st.message = session.prompt(&exe);
+                            st.show(session.prompt(&exe));
                         }
                         continue;
                     }
@@ -1682,7 +1751,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                                     _ => EquipmentKind::Spell,
                                 };
                                 st.pending = None;
-                                st.message = kind.prompt(&exe);
+                                st.show(kind.prompt(&exe));
                                 equipment = Some(kind);
                             }
                         }
@@ -1760,7 +1829,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         }
                         Keycode::Z => match st.ztats() {
                             Some(ops) => ztats_screen = Some(ops),
-                            None => st.message = "Z)tats needs the EXE name tables.".into(),
+                            None => st.show("Z)tats needs the EXE name tables."),
                         },
                         Keycode::F => {
                             let r = st.fire();
@@ -2276,10 +2345,15 @@ mod tests {
         ending_frame(&g, &mut st);
         assert_eq!(st.ending.as_ref().unwrap().stage, Stage::Flyover { x: 0, y: 1 });
         assert!(st.message.contains("Found in Ultima ]I[-D ]II[-P!"));
-        let puts: Vec<_> = st.text.ops.iter().filter_map(|o| match *o {
-            u2_assets::text::TextOp::Put { row, ch, attr, .. } => Some((row, ch, attr)),
-            _ => None,
-        }).collect();
+        let puts: Vec<_> = st
+            .text
+            .ops
+            .iter()
+            .filter_map(|o| match *o {
+                u2_assets::text::TextOp::Put { row, ch, attr, .. } => Some((row, ch, attr)),
+                _ => None,
+            })
+            .collect();
         assert!(puts.iter().any(|&(r, c, a)| r == 23 && c == b'F' && a == 15), "closing line on row 23, attr 15: {puts:?}");
         assert!(puts.iter().all(|&(r, _, _)| (20..=23).contains(&r)));
         assert!(st.text.ops.iter().any(|o| matches!(o, u2_assets::text::TextOp::Scroll { right: 0x28 })));
@@ -2302,7 +2376,14 @@ mod tests {
             ops.iter().take_while(|o| matches!(o, u2_assets::text::TextOp::Put { row: 0, .. })).map(|o| if let u2_assets::text::TextOp::Put { ch, .. } = o { *ch } else { 0 }).collect();
         assert_eq!(String::from_utf8(name).unwrap(), st.player.name());
         let colours = u2_assets::text::text_colours(&g.read("ega.drv").unwrap()).unwrap();
-        let fb = text_frame(&ops, &colours, &u2_assets::font8x8::FONT8X8, &[[0; 3], [1; 3], [2; 3], [3; 3], [4; 3], [5; 3], [6; 3], [7; 3], [8; 3], [9; 3], [10; 3], [11; 3], [12; 3], [13; 3], [14; 3], [15; 3]], 320, 200);
+        let fb = text_frame(
+            &ops,
+            &colours,
+            &u2_assets::font8x8::FONT8X8,
+            &[[0; 3], [1; 3], [2; 3], [3; 3], [4; 3], [5; 3], [6; 3], [7; 3], [8; 3], [9; 3], [10; 3], [11; 3], [12; 3], [13; 3], [14; 3], [15; 3]],
+            320,
+            200,
+        );
         assert!(fb.chunks(3).any(|c| c[0] == colours[2]));
         let before = st.player.clone();
         let r = st.end_ztats();
