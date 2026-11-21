@@ -407,11 +407,11 @@ impl PlayState {
     }
 
     /// 0x2562 counter overflow: append "Pass" and leave through 0x0C30
-    /// (beep, one command turn, no food). The 16-bit poll counter at
-    /// DS:0x1F/0x20 wraps after 65,536 key checks; 0x4B96 is a no-op
-    /// without SFX.DRV, so the period is those polls alone. The engine
-    /// uses an 8088 estimate of 200 cycles per poll, about 2.75 s, and
-    /// does not scale it with the message delay (it is not a 0x0911 wait).
+    /// (beep, one command turn, no food). Each poll calls 0x4B96, then
+    /// increments the 16-bit counter at DS:0x1F/0x20. With U2.CFG byte 2
+    /// = 1 that wait is one BIOS tick, so overflow is 65,536 ticks
+    /// (~59.99 min). The 2.75 s figure is only the 8088 estimate used
+    /// when 0x4B96 is a no-op (byte 2 = 0). Not a 0x0911 wait.
     pub const DIRECTION_TIMEOUT_MS: u64 = 2_750;
 
     pub fn direction_timeout(&mut self) -> TurnResult {

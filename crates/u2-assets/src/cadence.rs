@@ -50,6 +50,17 @@ impl Cadence {
     pub fn space_frame(self) -> Pace {
         self.ticks(1, false)
     }
+    /// 0x2562 direction-prompt timeout. Each poll calls 0x4B96, so with
+    /// clock sync the 16-bit counter wraps after 65,536 BIOS ticks
+    /// (~59.99 min). Without clock sync 0x4B96 is a no-op and the original
+    /// is CPU-bound; the engine then keeps the 2.75 s 8088 estimate.
+    pub fn direction_timeout(self) -> Duration {
+        if self.clock_sync {
+            BIOS_TICK * 65_536
+        } else {
+            Duration::from_millis(2_750)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -67,5 +78,7 @@ mod tests {
         assert!(c.render_poll().key_interrupts);
         assert!(!c.space_frame().key_interrupts);
         assert_eq!(c.space_frame().period, BIOS_TICK);
+        assert_eq!(c.direction_timeout().as_secs(), 3_599);
+        assert_eq!(Cadence { clock_sync: false }.direction_timeout(), Duration::from_millis(2_750));
     }
 }

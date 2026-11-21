@@ -23,14 +23,7 @@ pub mod off {
     pub const COPYRIGHT: usize = 0x04AD;
     pub const AND_ORIGIN: usize = 0x04D8;
     /// Six demonstration slides, each with two caption lines (rows 23 and 24).
-    pub const DEMO: [[usize; 2]; 6] = [
-        [0x05D8, 0x0606],
-        [0x0652, 0x0685],
-        [0x06CF, 0x06FE],
-        [0x073F, 0x0772],
-        [0x07BC, 0x07EC],
-        [0x083A, 0x086C],
-    ];
+    pub const DEMO: [[usize; 2]; 6] = [[0x05D8, 0x0606], [0x0652, 0x0685], [0x06CF, 0x06FE], [0x073F, 0x0772], [0x07BC, 0x07EC], [0x083A, 0x086C]];
 }
 
 /// Picture stems in demonstration order (PICOUT … PICMIN). The dragon shown
@@ -38,8 +31,10 @@ pub mod off {
 pub const DEMO_STEMS: [&str; 6] = ["PICOUT", "PICTWN", "PICCAS", "PICDNG", "PICSPA", "PICMIN"];
 pub const DRAGON_STEM: &str = "PICDRA";
 
-/// One DOS-time hundredth, the 0x4B96 timed path (int 21h AH=2C, DL changes).
-pub const TICK: std::time::Duration = std::time::Duration::from_millis(10);
+/// One 0x4B96 wait: int 21h AH=2C's hundredths change only on a BIOS tick
+/// (~54.9 ms), not every 10 ms. Wall-clock vs DOSBox-X (U2.CFG byte 2 = 1)
+/// matches `BIOS_TICK` at both cycles=auto and cycles=8000.
+pub const TICK: std::time::Duration = crate::cadence::BIOS_TICK;
 /// 0x888: DX = 0x60 ticks between the text slides (and before the dragon).
 pub const INTRO_TICKS: u32 = 0x60;
 /// 0x88F: DX = 0xA0 ticks on each demonstration picture.
@@ -146,14 +141,7 @@ pub fn paint_title_banner(screen: &mut Screen, t: &IntroTexts) {
 
 /// Same banner from strings already loaded with the title menu texts.
 pub fn paint_title_strings(screen: &mut Screen, ultima: &[u8], revenge: &[u8], of_the: &[u8], enchantress: &[u8], copyright: &[u8], and_origin: &[u8]) {
-    for (row, col, attr, text) in [
-        (1u8, 15u8, 1u8, ultima),
-        (3, 16, 2, revenge),
-        (5, 16, 2, of_the),
-        (7, 14, 2, enchantress),
-        (22, 6, 2, copyright),
-        (23, 15, 2, and_origin),
-    ] {
+    for (row, col, attr, text) in [(1u8, 15u8, 1u8, ultima), (3, 16, 2, revenge), (5, 16, 2, of_the), (7, 14, 2, enchantress), (22, 6, 2, copyright), (23, 15, 2, and_origin)] {
         screen.at(row, col);
         screen.color = attr;
         screen.print(text);
@@ -384,8 +372,10 @@ mod tests {
 
     #[test]
     fn wait_periods_are_the_original_tick_counts() {
-        assert_eq!(TICK, std::time::Duration::from_millis(10));
-        assert_eq!(TICK * INTRO_TICKS, std::time::Duration::from_millis(960));
-        assert_eq!(TICK * DEMO_TICKS, std::time::Duration::from_millis(1600));
+        assert_eq!(TICK, crate::cadence::BIOS_TICK);
+        assert_eq!(TICK * INTRO_TICKS, crate::cadence::BIOS_TICK * 0x60);
+        assert_eq!(TICK * DEMO_TICKS, crate::cadence::BIOS_TICK * 0xA0);
+        assert_eq!((TICK * INTRO_TICKS).as_millis(), 5_272);
+        assert_eq!((TICK * DEMO_TICKS).as_millis(), 8_788);
     }
 }

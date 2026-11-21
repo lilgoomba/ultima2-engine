@@ -531,8 +531,9 @@ then the dragon picture:
 3. `PICDRA` (index 0).
 
 Each text slide waits through 0x888 (96 iterations of 0x4B96 plus a key
-poll). Escape (AX = 0xFF1B) goes to the title menu; any other key ends the
-wait early. After `PICDRA` the Upgrade's calibrated 0x0911 delay (index 8,
+poll): with U2.CFG byte 2 = 1 that is 96 BIOS ticks (≈5.273 s). Escape
+(AX = 0xFF1B) goes to the title menu; any other key ends the wait early.
+After `PICDRA` the Upgrade's calibrated 0x0911 delay (index 8,
 five times) is zero (SPEC §22); the 5 × 0x2C00 busy loop is also
 negligible on a modern host, so the dragon is visible only briefly before
 the title, unless the demonstration loop flag (DS 0x239) is set.
@@ -547,7 +548,7 @@ than D, P or C redraws the title.
 
 **D)emonstration (0x05AF).** D sets DS 0x239 to 1 and shows six full-screen
 pictures, each with two caption lines in attribute 5 (left from the title's
-key echo at 0x4B2B), then waits 0x88F (160 iterations of 0x4B96). Escape
+key echo at 0x4B2B), then waits 0x88F (160 iterations of 0x4B96, ≈8.788 s with byte 2 = 1). Escape
 returns to the title; any other key skips the wait. After the wait, 0x558F
 clears rows 23 and 24. The slides are:
 
@@ -566,12 +567,15 @@ without clearing 0x239, so the intro and the six pictures loop until
 Escape. Alt-M in the engine still returns to the title menu without
 re-running the intro (existing restart behaviour).
 
-**0x4B96 timing.** When interrupt 0x65 AH=1 returns AL=1, 0x4B96 waits
-for one change of the DOS-time hundredths (int 21h AH=2C, DL) or a
-pending key — about 10 ms. Otherwise it is a no-op. The owned tree has
-no `SFX.DRV` / `SFXTIMED.DRV`; the engine still uses the timed period so
-the slides are visible (96 × 10 ms ≈ 0.96 s, 160 × 10 ms ≈ 1.60 s).
-F4 turbo and the message-delay option scale these waits as `Wait::Message`.
+**0x4B96 timing.** When interrupt 0x65 AH=1 returns AL=1 (the loader's
+clock-sync option, U2.CFG byte 2), 0x4B96 waits for one change of the
+DOS-time hundredths (int 21h AH=2C, DL) or a pending key. DOS hundredths
+are updated from the 18.2 Hz BIOS timer, so one change is one BIOS tick
+(≈54.925 ms), not 10 ms. Otherwise 0x4B96 is a no-op. Wall-clock vs
+DOSBox-X 2025.02.01 with byte 2 = 1, at cycles=auto and cycles=8000:
+intro text slides 5.250–5.275 s (96 ticks), demonstration pictures
+8.746–8.750 s (160 ticks). The engine uses `BIOS_TICK` for these waits.
+F4 turbo and the message-delay option scale them as `Wait::Message`.
 
 ---
 
@@ -1528,10 +1532,19 @@ uses these periods, without catching up on late host frames.
 With byte 2 = 0 the original runs at raw CPU speed. The engine then uses a
 16 ms host floor; this is an engine policy, not original behaviour.
 
-**Not measured.** Rendering time, keyboard auto-repeat and real DOS/DOSBox
-wall-clock latency have not been compared against hardware. The per-poll
-rules are verified (§20, §21), and the periods are derived from the original
-routines and the shipped configuration.
+**Wall-clock vs DOSBox-X (byte 2 = 1, 2026-11-20).** Space launch (256
+frames) was 14.12–14.17 s on both DOSBox-X (cycles=auto and 8000) and the
+engine (256 × 54.925 ms = 14.061 s). Hyperwarp after the prompts (288
+frames) was 15.76 s (DOSBox-X auto) and 15.74 s (engine) against 15.819 s
+expected. Auto and 8000 agreed to well under 5%. The plane poll and the
+ending's destruction/flyover share the same 0x4B02 wait (three ticks,
+≈164.8 ms); they were not independently timed here but follow the
+measured tick. The direction-prompt timeout (0x2562) calls 0x4B96 every
+poll, so with clock sync it is 65,536 ticks ≈ 59.99 min (no "Pass" in a
+20 s wait on DOSBox-X). The previous 2.75 s engine default was the 8088
+estimate for a no-op 0x4B96; with byte 2 = 1 the engine now uses the
+tick total. Rendering time and keyboard auto-repeat were not separately
+budgeted.
 
 ## 23. Title menu, player generation and death (owned Upgrade study, 2026-11-09)
 

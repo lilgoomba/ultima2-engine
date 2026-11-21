@@ -1618,7 +1618,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         }
         if menu.is_none() && st.pending.is_some() && st.alive() && !st.modal_active() {
             let now = std::time::Instant::now();
-            let deadline = *dir_deadline.get_or_insert(now + std::time::Duration::from_millis(u2_assets::overworld::PlayState::DIRECTION_TIMEOUT_MS));
+            let deadline = *dir_deadline.get_or_insert(now + cadence.direction_timeout());
             if now >= deadline {
                 let r = st.direction_timeout();
                 apply_play(speaker, g, &mut st, r);
