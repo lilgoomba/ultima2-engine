@@ -541,7 +541,9 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
     let texts = Texts::from_exe_bytes(&g.read("ULTIMAII.EXE").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32, a.scale)?;
+    // Original layout (SPEC §27): 20×10 tiles = 320×160 viewport plus the
+    // 40-pixel (rows 20..=24) text window, making a 320×200 screen.
+    let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale)?;
     let mut settings = Settings::load(a);
     // Testing overrides (--map, --start, --screenshot) go straight to play.
     let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
@@ -597,6 +599,7 @@ fn pick_planet(g: &GameDir, wanted: Option<&str>, player: &PlayerRecord) -> Resu
 fn ending_frame(g: &GameDir, st: &mut PlayState) {
     let Some(mut e) = st.ending.take() else { return };
     e.frame(&mut st.map, &mut st.combat_rng);
+    let before = e.text.len();
     if e.stage == u2_assets::ending::Stage::NeedEarth {
         let earth = MapId { group: u2_assets::map::MapGroup::X, number: 30 };
         match g.load_play_map(earth) {
@@ -608,6 +611,10 @@ fn ending_frame(g: &GameDir, st: &mut PlayState) {
             Err(err) => st.message = format!("{earth}: {err}"),
         }
     }
+    if e.text.len() > before {
+        st.text.text(e.text[before..].as_bytes());
+    }
+    // Title still carries the lines for automation; the text window is on screen.
     st.message = e.last_lines(5).join(" | ");
     st.ending = Some(e);
 }
@@ -943,6 +950,28 @@ fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8
     out
 }
 
+
+/// Place the 320×160 (or current) map in the top of a 320×200 framebuffer
+/// and blit the original text window (rows 20..=24) into the bottom 40 pixels.
+fn with_text_band(map_rgb: &[u8], map_w: usize, map_h: usize, fb_w: usize, fb_h: usize, ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8; 3]; 16]) -> Vec<u8> {
+    let mut out = vec![0u8; fb_w * fb_h * 3];
+    let copy_h = map_h.min(fb_h);
+    let copy_w = map_w.min(fb_w);
+    for y in 0..copy_h {
+        let s = y * map_w * 3;
+        let d = y * fb_w * 3;
+        out[d..d + copy_w * 3].copy_from_slice(&map_rgb[s..s + copy_w * 3]);
+    }
+    if !ops.is_empty() && fb_w == 320 && fb_h >= 200 {
+        let text = text_frame(ops, colours, palette, 320, 200);
+        let band = 40;
+        let src = 160 * 320 * 3;
+        let dst = (fb_h - band) * fb_w * 3;
+        out[dst..dst + band * 320 * 3].copy_from_slice(&text[src..src + band * 320 * 3]);
+    }
+    out
+}
+
 fn helm_view_frame(plots: &[(u8, u8, u8)], colours: Option<&[u8; 11]>, palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
     use u2_assets::items::{view_frame, VIEW_HEIGHT, VIEW_WIDTH};
     let frame = colours.map(|c| view_frame(c, plots)).unwrap_or_else(|| vec![0; VIEW_WIDTH * VIEW_HEIGHT]);
@@ -1164,7 +1193,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     }
     let palette = if mode == VideoMode::Cga { cga_as_16(&CGA_PALETTE_1_LOW) } else { EGA_PALETTE };
     let (tw, th) = (tiles.width, tiles.height);
-    let (fb_w, fb_h) = ((a.cols * tw) as u32, (a.rows * th) as u32);
+    let (map_w, map_h) = ((a.cols * tw) as u32, (a.rows * th) as u32);
+    let (fb_w, fb_h) = (map_w, map_h + 40);
 
     let title = "ultima2-engine";
     let Ui { canvas, events, .. } = ui;
@@ -1227,11 +1257,11 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         };
         observer.write(&st, modal);
         let (fb_left, fb_top, fb) = if let Some(plots) = st.helm_view.as_ref() {
-            (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, fb_w as usize, fb_h as usize))
+            (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, map_w as usize, map_h as usize))
         } else if let Some(space) = st.space.as_ref() {
-            (0, 0, render_space(space, fb_w as usize, fb_h as usize))
+            (0, 0, render_space(space, map_w as usize, map_h as usize))
         } else if st.in_dungeon() {
-            (0, 0, crawl_frame(st.crawl_view.as_ref(), st.crawl_tables.as_ref(), &palette, fb_w as usize, fb_h as usize))
+            (0, 0, crawl_frame(st.crawl_view.as_ref(), st.crawl_tables.as_ref(), &palette, map_w as usize, map_h as usize))
         } else if let Some(u2_assets::ending::Stage::Flyover { x, y }) = st.ending.as_ref().map(|e| e.stage.clone()) {
             // SPEC §27: the flyover renders MAPX30 as a wrapping world (DS 0x12 =
             // 0xFF) with the rocket (DS 0x13 = 0x28) at the centre.
@@ -1254,6 +1284,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             (left, top, fb)
         };
         let _ = (fb_left, fb_top);
+        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &st.text.ops, &text_colours, &palette);
         canvas.clear();
         if let Some(m) = menu.as_ref() {
             text_tex.update(None, &text_frame(&m.draw(), &text_colours, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
@@ -2071,6 +2102,13 @@ mod tests {
         ending_frame(&g, &mut st);
         assert_eq!(st.ending.as_ref().unwrap().stage, Stage::Flyover { x: 0, y: 1 });
         assert!(st.message.contains("Found in Ultima ]I[-D ]II[-P!"));
+        let puts: Vec<_> = st.text.ops.iter().filter_map(|o| match *o {
+            u2_assets::text::TextOp::Put { row, ch, attr, .. } => Some((row, ch, attr)),
+            _ => None,
+        }).collect();
+        assert!(puts.iter().any(|&(r, c, a)| r == 23 && c == b'F' && a == 15), "closing line on row 23, attr 15: {puts:?}");
+        assert!(puts.iter().all(|&(r, _, _)| (20..=23).contains(&r)));
+        assert!(st.text.ops.iter().any(|o| matches!(o, u2_assets::text::TextOp::Scroll { right: 0x28 })));
         st.finish_turn();
         assert!(st.alive());
     }

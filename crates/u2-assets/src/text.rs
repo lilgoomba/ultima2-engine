@@ -76,6 +76,30 @@ impl Default for TextWriter {
     }
 }
 
+impl TextWriter {
+    /// Mid-game message window (rows 20..=23, attribute 15, right margin 40).
+    /// A typical command leaves the cursor on row 22; the ending does not
+    /// reset it (SPEC §27).
+    pub fn message_area() -> Self {
+        TextWriter { col: 0, row: 22, right: 0x28, left: 0, attr: 15, ops: Vec::new() }
+    }
+    /// Keep ending (and other) text in the message window when the cursor is
+    /// still on the map. Isolated ending references start at row 0 only
+    /// because their DS is the EXE default, not a mid-game cursor.
+    pub fn ensure_message_window(&mut self) {
+        if self.row < 20 {
+            self.row = 22;
+            self.col = self.left;
+        }
+        if self.right < 0x27 {
+            self.right = 0x28;
+        }
+        if self.ops.is_empty() && self.attr == 0 {
+            self.attr = 15;
+        }
+    }
+}
+
 /// The 256 strings printed by 0x528C (index n: the text after the n-th NUL
 /// from file offset 0x4E60; index 0 is left empty).
 pub fn name_strings(exe: &[u8]) -> Vec<Vec<u8>> {
@@ -241,5 +265,34 @@ mod tests {
         assert_eq!((w.col, w.row), (2, 0x17));
         let px = render(&w.ops, &[15; 8]);
         assert!(px.contains(&15));
+    }
+
+    #[test]
+    fn ending_poem_scrolls_in_the_message_window_in_attribute_15() {
+        // Mid-game slay path: "Attack--East--HIT!!!" has just been drawn on
+        // row 22; DEAD begins with two CRs, then 64 destruction frames, then
+        // FORCE and SAVED (owned Upgrade study, SPEC §27).
+        let mut w = TextWriter::message_area();
+        w.at(20, 22);
+        w.text(b"Attack--East--HIT!!!");
+        w.text(crate::ending::DEAD.as_bytes());
+        let after_dead: Vec<_> = w.ops.iter().rev().filter_map(|o| match *o {
+            TextOp::Put { row, ch, attr, .. } => Some((row, ch, attr)),
+            _ => None,
+        }).take(24).collect();
+        assert!(after_dead.iter().all(|(_, _, a)| *a == 15));
+        assert!(after_dead.iter().all(|(r, _, _)| *r == 23), "{after_dead:?}");
+        assert_eq!(w.row, 23);
+        w.text(crate::ending::FORCE.as_bytes());
+        w.text(crate::ending::SAVED.as_bytes());
+        let last: Vec<u8> = w.ops.iter().rev().filter_map(|o| match *o {
+            TextOp::Put { row: 23, ch, .. } => Some(ch),
+            TextOp::Scroll { .. } => None,
+            TextOp::Put { .. } => None,
+        }).take(29).collect::<Vec<_>>().into_iter().rev().collect();
+        assert_eq!(std::str::from_utf8(&last).unwrap(), "Found in Ultima ]I[-D ]II[-P!");
+        assert_eq!((w.col, w.row, w.attr, w.right), (29, 23, 15, 0x28));
+        let nscroll = w.ops.iter().filter(|o| matches!(o, TextOp::Scroll { right: 0x28 })).count();
+        assert_eq!(nscroll, 9, "two CRs in DEAD plus trailing, then FORCE/SAVED");
     }
 }

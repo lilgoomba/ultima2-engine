@@ -1793,15 +1793,26 @@ prints "Minax cries: Die fool!" and the hits' high BCD byte drops by one
 (100 hits); a borrow is immediate death.
 
 **Ending (0x74A0).** Slaying Minax restores her square and never returns to
-the command loop. It prints "Minax is dead!! / All her works shall die!",
-then 64 frames: each writes cell 0x74 at 64 random squares (x = rnd & 63,
-then y) and renders. Then "You feel a strange force!", the 4096 cells of
-MAPX30 replace the map, and the closing lines ("You have saved the universe,
-… Found in Ultima ]I[-D ]II[-P!"). The view becomes the wrapping world
-renderer (DS 0x12 = 0xFF) with the rocket tile (DS 0x13 = 0x28), the
-position starts at (0,0), and an endless loop advances y by one per frame
-and x by one when the new y is a multiple of 4. Keys are only read for hot
-keys. Frames are paced like the render poll (§22).
+the command loop. It prints through the ordinary text system (0x5203, §28)
+into the existing message window: it does not clear the screen, move the
+cursor, or change the attribute or margins. A mid-game cursor is already in
+rows 20–23 with attribute 15, left margin 0 and right margin 40 (DS 0x31 =
+0x28). The printed stream (CR = 0x8D) is "Minax is dead!! / All her works
+shall die!", then 64 frames, then "You feel a strange force!", the 4096
+cells of MAPX30, then the closing lines ("You have saved the universe,
+… Found in Ultima ]I[-D ]II[-P!"). Each CR past row 23 scrolls rows 20–23
+up, so the poem sits on the bottom lines in attribute 15 (the EGA table's
+entry 7: white) while the 320×160 map viewport (20×10 tiles) stays above.
+
+Each of the 64 destruction frames writes cell 0x74 at 64 random squares
+(x = rnd & 63, then y) and calls the frame-render wait (0x4B02): the same
+render poll as plane flight (§22), three BIOS ticks (≈164.8 ms) when U2.CFG
+byte 2 is 1. There is no extra wait between the force line, the map load
+and the closing lines. The view then becomes the wrapping world renderer
+(DS 0x12 = 0xFF) with the rocket tile (DS 0x13 = 0x28), the position starts
+at (0,0), and an endless loop advances y by one per frame and x by one when
+the new y is a multiple of 4. Each flyover frame uses the same 0x4B02 wait.
+Keys are only read for hot keys.
 
 **Reference.** 4,000 original runs (U2_FIRE_REFERENCE): F on ship and other
 crafts, A on Minax (teleports and slayings, stopping at 0x74A0) and castle
@@ -1811,10 +1822,16 @@ boundary, death and printed text match. 200 ending runs
 view bytes, margin and all printed text up to the first flyover frame (the
 MAPX30 load is skipped in the harness and done by the engine).
 
-**Provisional.** The castle reference uses valid BCD hits only. The ending's
-text is shown in the status line rather than the original text window; the
-monster picture during destruction is the normal overhead view. Hot keys are
-honoured throughout the ending (the original reads them only in the flyover).
+**Provisional.** The castle reference uses valid BCD hits only. The monster
+picture during destruction is the normal overhead view. Hot keys are honoured
+throughout the ending (the original reads them only in the flyover). Glyphs
+are still the public-domain 8×8 font, not the BIOS font (§28). Wall-clock
+latency versus DOS/DOSBox is not measured; the periods are those of §22,
+confirmed as 64 × 0x4B02 during destruction and the same wait in the flyover
+loop. The F1 message-delay option still classifies destruction as a
+text-and-animation wait (so 0% delay runs those frames back to back) and the
+flyover as a poll; at the default 100% delay and with turbo off, both use
+the original render-poll period.
 
 ## 28. Z)tats and the text window (owned Upgrade study, 2026-11-09)
 

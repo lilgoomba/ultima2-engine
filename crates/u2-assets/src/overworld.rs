@@ -114,6 +114,9 @@ pub struct PlayState {
     pub crawl_view: Option<crate::crawl::TurnOut>,
     /// Set once Minax is slain; the game is over and only the ending runs.
     pub ending: Option<crate::ending::Ending>,
+    /// The original text window (rows 20..=23). Ending text is drawn here
+    /// (SPEC §27); other play messages follow in a later pass.
+    pub text: crate::text::TextWriter,
     pub message: String,
     pub turns: u32,
     pub pending: Option<PendingCmd>,
@@ -167,6 +170,7 @@ impl PlayState {
             crawl_tables: None,
             crawl_view: None,
             ending: None,
+            text: crate::text::TextWriter::message_area(),
             message: String::new(),
             turns: 0,
             pending: None,
@@ -960,6 +964,8 @@ impl PlayState {
             AttackOutcome::Hit { damage, killed, .. } => TurnResult::Combat { dealt: damage, killed },
             AttackOutcome::MinaxFled => TurnResult::Combat { dealt: 0, killed: false },
             AttackOutcome::MinaxSlain => {
+                self.text.ensure_message_window();
+                self.text.text(crate::ending::DEAD.as_bytes());
                 self.ending = Some(crate::ending::Ending::start());
                 TurnResult::Won
             }
