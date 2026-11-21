@@ -1368,7 +1368,12 @@ anchor (vertical x=ship, y±3; horizontal y=ship, x±3, centre drawn once)
 in the colour at driver 0x110 (8, dark grey, on the owned copy). View
 keys erase the previous plus (0x6EC4) before the anchor moves; the engine
 redraws the whole frame each time. The 40-pixel message window sits under
-the play window as in §27.
+the play window as in §27. The status column is stamped at column 30
+(0x1E) of rows 20–23 with two leading spaces plus "Fuel=" / "Xeno=" /
+"Yako=" / "Zabo=" and two BCD digits, all in attribute 0, so the visible
+text occupies columns 32–38 and replaces the H.P./Food/Exp./Gold block
+for the whole space session.
+
 
 The anchor is normally (128,64). Left sets (32,64), Right (223,64), Climb
 (128,16) and Dive (128,111). These view keys never change coordinates, fuel or
@@ -1915,13 +1920,14 @@ prints "Minax cries: Die fool!" and the hits' high BCD byte drops by one
 the command loop. It prints through the ordinary text system (0x5203, §28)
 into the existing message window: it does not clear the screen, move the
 cursor, or change the attribute or margins. A mid-game cursor is already in
-rows 20–23 with attribute 15, left margin 0 and right margin 40 (DS 0x31 =
-0x28). The printed stream (CR = 0x8D) is "Minax is dead!! / All her works
+rows 20–23 with attribute 0 (cyan on the EGA table; pixel-diff vs DOSBox-X,
+2026-11-20), left margin 0 and right margin 40 (DS 0x31 = 0x28). The printed stream (CR = 0x8D) is "Minax is dead!! / All her works
 shall die!", then 64 frames, then "You feel a strange force!", the 4096
 cells of MAPX30, then the closing lines ("You have saved the universe,
 … Found in Ultima ]I[-D ]II[-P!"). Each CR past row 23 scrolls rows 20–23
-up, so the poem sits on the bottom lines in attribute 15 (the EGA table's
-entry 7: white) while the 320×160 map viewport (20×10 tiles) stays above.
+up, so the poem sits on the bottom lines in the current play-message
+attribute (0, cyan on the EGA table) while the 320×160 map viewport
+(20×10 tiles) stays above.
 
 Each of the 64 destruction frames writes cell 0x74 at 64 random squares
 (x = rnd & 63, then y) and calls the frame-render wait (0x4B02): the same
@@ -1964,8 +1970,8 @@ driver maps attributes 0..7 through its table at offset 0xF9 (cyan, magenta,
 white, magenta, red, red, blue, white on the owned copy) and draws the BIOS
 ROM font; attribute 7 also inverts the cell. The engine inverts only when
 the attribute byte is exactly 7 (black glyphs on the table colour); attribute
-15, used by ending text, maps to the same table index but is drawn as white
-on black. 0x53EB moves the cursor.
+15 maps to the same table index but is drawn as white on black. Ending text
+keeps the mid-game play-message attribute 0 (cyan), matching DOSBox-X. 0x53EB moves the cursor.
 
 **Play screen (0x52F9 / 0x0A6C).** The 320×200 window is 25 text rows. The
 map occupies rows 0–19 (320×160). Rows 20–23 are the message window.

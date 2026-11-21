@@ -95,16 +95,17 @@ impl TextWriter {
     pub fn message_area() -> Self {
         TextWriter { col: 0, row: 23, right: PLAY_RIGHT, left: 0, attr: 0, ops: Vec::new() }
     }
-    /// Ending text (SPEC §27) uses the same four rows but attribute 15 and
-    /// the full width (right margin 0x28). Isolated ending references start
-    /// at row 0 only because their DS is the EXE default, not a mid-game cursor.
+    /// Ending text (SPEC §27) uses the same four rows and the full width
+    /// (right margin 0x28). It does not change the attribute: a mid-game
+    /// command cursor is already attribute 0 (cyan on the EGA table).
+    /// Isolated ending references start at row 0 only because their DS is
+    /// the EXE default, not a mid-game cursor.
     pub fn ensure_message_window(&mut self) {
         if self.row < 20 {
             self.row = 23;
             self.col = self.left;
         }
         self.right = 0x28;
-        self.attr = 15;
     }
     /// Replay puts and scrolls into a short ops list of the visible 4-line
     /// window so a long session does not re-blit thousands of commands.
@@ -169,6 +170,26 @@ pub fn status_ops(hits: [u8; 2], food: [u8; 2], exp: [u8; 2], gold: [u8; 2], ega
     pair(21, b"Food=", food, true);
     pair(22, b"Exp.=", exp, false);
     pair(23, b"Gold=", gold, false);
+    w.ops
+}
+
+/// Space status column (file 0x6BB0 path): the cursor is set to column 30
+/// (0x1E) of rows 20..=23 and each label is printed with two leading spaces
+/// ("  Fuel=" …), so the visible text occupies columns 32..=38. Two BCD
+/// digits follow, all in attribute 0. This replaces the H.P./Food/Exp./Gold
+/// block for the whole space session (launch, warp, orbit and prompts).
+pub fn space_status_ops(fuel: u8, coords: [u8; 3]) -> Vec<TextOp> {
+    let mut w = TextWriter { col: STATUS_COL, row: 20, right: 0x28, left: 0, attr: 0, ops: Vec::new() };
+    let mut pair = |row: u8, label: &[u8], value: u8| {
+        w.at(STATUS_COL, row);
+        w.attr = 0;
+        w.text(label);
+        w.bcd(value);
+    };
+    pair(20, b"  Fuel=", fuel);
+    pair(21, b"  Xeno=", coords[0]);
+    pair(22, b"  Yako=", coords[1]);
+    pair(23, b"  Zabo=", coords[2]);
     w.ops
 }
 
@@ -360,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn ending_poem_scrolls_in_the_message_window_in_attribute_15() {
+    fn ending_poem_scrolls_in_the_message_window_in_attribute_0() {
         // Mid-game slay path: "Attack--East--HIT!!!" has just been drawn on
         // row 22; DEAD begins with two CRs, then 64 destruction frames, then
         // FORCE and SAVED (owned Upgrade study, SPEC §27).
@@ -379,7 +400,7 @@ mod tests {
             })
             .take(24)
             .collect();
-        assert!(after_dead.iter().all(|(_, _, a)| *a == 15));
+        assert!(after_dead.iter().all(|(_, _, a)| *a == 0));
         assert!(after_dead.iter().all(|(r, _, _)| *r == 23), "{after_dead:?}");
         assert_eq!(w.row, 23);
         w.text(crate::ending::FORCE.as_bytes());
@@ -399,7 +420,7 @@ mod tests {
             .rev()
             .collect();
         assert_eq!(std::str::from_utf8(&last).unwrap(), "Found in Ultima ]I[-D ]II[-P!");
-        assert_eq!((w.col, w.row, w.attr, w.right), (29, 23, 15, 0x28));
+        assert_eq!((w.col, w.row, w.attr, w.right), (29, 23, 0, 0x28));
         let nscroll = w.ops.iter().filter(|o| matches!(o, TextOp::Scroll { right: 0x28 })).count();
         assert_eq!(nscroll, 9, "two CRs in DEAD plus trailing, then FORCE/SAVED");
     }
@@ -532,5 +553,28 @@ mod tests {
             })
             .collect();
         assert_eq!(hit_digits, vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn space_status_ops_stamps_two_space_labels_and_two_bcd_digits() {
+        let ops = space_status_ops(0x11, [6, 2, 3]);
+        let line = |row: u8| -> String {
+            ops.iter()
+                .filter_map(|o| match *o {
+                    TextOp::Put { row: r, ch, col, .. } if r == row && col >= STATUS_COL => Some(ch as char),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(line(20), "  Fuel=11");
+        assert_eq!(line(21), "  Xeno=06");
+        assert_eq!(line(22), "  Yako=02");
+        assert_eq!(line(23), "  Zabo=03");
+        // Visible label starts at column 32; columns 30-31 are the two spaces.
+        let first = ops.iter().find_map(|o| match *o {
+            TextOp::Put { row: 20, col, ch, .. } if ch == b'F' => Some(col),
+            _ => None,
+        });
+        assert_eq!(first, Some(STATUS_COL + 2));
     }
 }

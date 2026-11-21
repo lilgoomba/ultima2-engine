@@ -1541,14 +1541,18 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         let mut band_ops = st.text.ops.clone();
         if st.ending.is_none() && st.helm_view.is_none() && menu.is_none() && ztats_screen.is_none() {
             let p = &st.player;
-            let pair = |o| [p.byte(o), p.byte(o + 1)];
-            band_ops.extend(u2_assets::text::status_ops(
-                pair(u2_assets::save::off::HITS),
-                pair(u2_assets::save::off::FOOD),
-                pair(u2_assets::save::off::EXP),
-                pair(u2_assets::save::off::GOLD),
-                mode != VideoMode::Cga,
-            ));
+            if let Some(space) = st.space.as_ref() {
+                band_ops.extend(u2_assets::text::space_status_ops(p.byte(u2_assets::save::off::ITEMS + 15), space.coords));
+            } else {
+                let pair = |o| [p.byte(o), p.byte(o + 1)];
+                band_ops.extend(u2_assets::text::status_ops(
+                    pair(u2_assets::save::off::HITS),
+                    pair(u2_assets::save::off::FOOD),
+                    pair(u2_assets::save::off::EXP),
+                    pair(u2_assets::save::off::GOLD),
+                    mode != VideoMode::Cga,
+                ));
+            }
         }
         let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &palette);
         canvas.clear();
@@ -2393,7 +2397,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(puts.iter().any(|&(r, c, a)| r == 23 && c == b'F' && a == 15), "closing line on row 23, attr 15: {puts:?}");
+        assert!(puts.iter().any(|&(r, c, a)| r == 23 && c == b'F' && a == 0), "closing line on row 23, attr 0: {puts:?}");
         assert!(puts.iter().all(|&(r, _, _)| (20..=23).contains(&r)));
         assert!(st.text.ops.iter().any(|o| matches!(o, u2_assets::text::TextOp::Scroll { right: 0x28 })));
         st.finish_turn();

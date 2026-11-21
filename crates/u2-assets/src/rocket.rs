@@ -274,7 +274,8 @@ pub fn launch(p: &mut PlayerRecord, rules: &SpaceRules, live: (u8, u8)) -> Launc
         messages: vec![msg::LAUNCH_ROCKET, msg::PREPARE_LAUNCH],
     };
     p.set_byte(fuel, bcd_dec(p.byte(fuel)));
-    s.messages.extend([msg::FUEL, msg::XENO, msg::YAKO, msg::ZABO]);
+    // Fuel/Xeno/Yako/Zabo are stamped in the status column (space_status_ops),
+    // not printed as message-window lines.
     s.stars.populate(rules);
     s.begin_warp(rules);
     Launch::Started(Box::new(s))
