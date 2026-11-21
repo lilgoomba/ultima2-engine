@@ -27,13 +27,25 @@ pub fn play_view_origin(x: u8, y: u8, cols: usize, rows: usize, wrap: bool, map_
 /// is used for non-wrapping maps (DS:0x12, view byte 4 = grass tile 2).
 /// `water_scroll` is a vertical pixel offset applied to tile 0 (water).
 pub fn render_world(map: &WorldMap, tiles: &TileSet, palette: &[Rgb; 16], left: isize, top: isize, cols: usize, rows: usize) -> Vec<u8> {
-    render_world_ex(map, tiles, palette, left, top, cols, rows, false, 0, None)
+    render_world_ex(map, tiles, palette, left, top, cols, rows, false, 0, None, None)
 }
 
 /// View-buffer encoding of DS:0x12 = 4 on village/town/castle: grass (tile 2).
 pub const TOWN_FILL_TILE: u8 = 2;
 
-pub fn render_world_ex(map: &WorldMap, tiles: &TileSet, palette: &[Rgb; 16], left: isize, top: isize, cols: usize, rows: usize, wrap: bool, water_scroll: u8, fill: Option<u8>) -> Vec<u8> {
+pub fn render_world_ex(
+    map: &WorldMap,
+    tiles: &TileSet,
+    palette: &[Rgb; 16],
+    left: isize,
+    top: isize,
+    cols: usize,
+    rows: usize,
+    wrap: bool,
+    water_scroll: u8,
+    fill: Option<u8>,
+    cell_water: Option<&[u8]>,
+) -> Vec<u8> {
     let (tw, th) = (tiles.width, tiles.height);
     let pitch = cols * tw * 3;
     let mut out = vec![0u8; pitch * rows * th];
@@ -59,7 +71,7 @@ pub fn render_world_ex(map: &WorldMap, tiles: &TileSet, palette: &[Rgb; 16], lef
             if t >= tiles.len() {
                 continue;
             }
-            let scroll = if t == 0 { water_scroll as usize } else { 0 };
+            let scroll = if t == 0 { cell_water.and_then(|p| p.get(cy * cols + cx).copied()).unwrap_or(water_scroll) as usize } else { 0 };
             blit_tile(&mut out, pitch, cx * tw, cy * th, cols * tw, &tiles.tiles[t], tw, th, palette, scroll);
         }
     }
@@ -224,7 +236,7 @@ mod tests {
         tiles_data[2][0] = 2; // grass pixel (0,0)
         let tiles = TileSet { width: 16, height: 16, tiles: tiles_data };
         let map = WorldMap::parse(&vec![0u8; 4096]).unwrap();
-        let fb = render_world_ex(&map, &tiles, &EGA_PALETTE, 0, 57, 1, 10, false, 0, Some(TOWN_FILL_TILE));
+        let fb = render_world_ex(&map, &tiles, &EGA_PALETTE, 0, 57, 1, 10, false, 0, Some(TOWN_FILL_TILE), None);
         // rows 0..6 are in-map (y=57..63); 7..9 are fill (y=64..66)
         let in_map = 6 * 16 * 16 * 3; // last in-map row starts at row 6 of the 10
                                       // y=63 is row 6; y=64 is row 7 — fill grass colour index 2
@@ -259,7 +271,7 @@ mod tests {
         let tiles = TileSet { width: 16, height: 16, tiles: vec![tile0] };
         let bytes = vec![0u8; 4096]; // all water
         let map = WorldMap::parse(&bytes).unwrap();
-        let fb = render_world_ex(&map, &tiles, &EGA_PALETTE, 0, 0, 1, 1, false, 8, None);
+        let fb = render_world_ex(&map, &tiles, &EGA_PALETTE, 0, 0, 1, 1, false, 8, None, None);
         // source row 8 (was colour 0) lands at destination row 0
         assert_eq!(&fb[0..3], &EGA_PALETTE[0]);
         // source row 0 (colour 9) lands at destination row 8

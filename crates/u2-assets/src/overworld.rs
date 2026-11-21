@@ -135,8 +135,23 @@ pub struct PlayState {
     pub combat_rng: CombatRng,
     pub combat_status: CombatStatus,
     pub movement_phase: bool,
-    /// Vertical pixel offset of water (tile 0) when blitting, 0..=15.
+    /// RAM / newly-drawn water phase (tile 0), 0..=15. Displayed cells
+    /// may lag this when skip-redraw (0x4AAD / DS:0x54E) keeps old pixels.
     pub water_scroll: u8,
+    water_cell_phase: Vec<u8>,
+    water_view_left: isize,
+    water_view_top: isize,
+    water_view_map: Option<MapId>,
+    water_view_cols: usize,
+    water_view_rows: usize,
+    /// The first camera-moving blit after a load redraws every water cell.
+    water_full_next: bool,
+    /// Phase used for on-screen cells and for a new-map blit. Updated on
+    /// the first horizontal pan (which is a full redraw); a vertical pan
+    /// keeps this value (pixel-diff vs DOSBox-X, 2026-11-20).
+    water_shown: u8,
+    /// Set by arrive(): the next blit is a new place at current RAM.
+    water_place_entry: bool,
     /// Speaker effects queued by a finished turn (CS:0BB9 / CS:1354).
     pub pending_effects: Vec<crate::speaker::Effect>,
     /// Death is a subtraction borrow, not simply a zero hit-point balance.
@@ -157,6 +172,20 @@ pub struct PlayState {
 
 /// Historical name used by the first outdoor-movement milestone.
 pub type OutdoorState = PlayState;
+
+fn view_delta(new: isize, old: isize, size: usize, wrap: bool) -> isize {
+    let d = new - old;
+    if !wrap || size == 0 {
+        return d;
+    }
+    let s = size as isize;
+    let d = d.rem_euclid(s);
+    if d > s / 2 {
+        d - s
+    } else {
+        d
+    }
+}
 
 impl PlayState {
     pub fn new(player: PlayerRecord, map: WorldMap, map_id: MapId) -> Self {
@@ -189,7 +218,16 @@ impl PlayState {
             combat_rng: CombatRng::from_clock(),
             combat_status: CombatStatus::default(),
             movement_phase: false,
-            water_scroll: 8,
+            water_scroll: 0,
+            water_cell_phase: Vec::new(),
+            water_view_left: 0,
+            water_view_top: 0,
+            water_view_map: None,
+            water_view_cols: 0,
+            water_view_rows: 0,
+            water_full_next: true,
+            water_shown: 0,
+            water_place_entry: false,
             pending_effects: Vec::new(),
             game_over: false,
             printed: Vec::new(),
@@ -235,11 +273,21 @@ impl PlayState {
     /// Caller invokes once after resolving a completed command, never for an
     /// intermediate prompt or failed world load. The binary owns this boundary.
     pub fn finish_turn(&mut self) {
+        self.finish_turn_with_water(true);
+    }
+
+    /// `reveal_water` is set only when a dirty blit will show the new phase
+    /// (a move that recentres the camera). Invalid moves, Pass, and a place
+    /// entry still run the rest of the command cycle; skip-redraw (DS:0x54E
+    /// = 0xFF) leaves the on-screen water where it was, and a new map is
+    /// drawn from that same displayed phase (pixel-diff vs DOSBox-X, 2026-11-20).
+    pub fn finish_turn_with_water(&mut self, reveal_water: bool) {
         self.play_line_done = true;
         // After "Cmd: " the original rotates the water tile 4 rows (ega.drv fn 5
-        // four times). Idle skip-redraw (DS:0x54E = 0xFF) hides that until a
-        // dirty blit; a move or map change reveals scroll 8+4N.
-        if !self.in_dungeon() {
+        // four times). Idle skip-redraw hides that until a dirty blit. A
+        // scripted pixel-diff vs DOSBox-X (CP11, MAPX30 at 15,25) matches
+        // displayed scroll 0 at idle and 4N after N camera-moving turns.
+        if reveal_water && !self.in_dungeon() {
             self.water_scroll = self.water_scroll.wrapping_add(4);
         }
         if !self.alive() || self.in_dungeon() || self.modal_active() {
@@ -291,7 +339,88 @@ impl PlayState {
         self.combat_status.tick();
     }
 
-    /// Food on the verified walking/horse/taxi door-entry path.
+    /// A new map reloads the water tile from EGATILES (phase 0). The
+    /// following finish_turn / dirty blit reveals 4.
+    pub fn reset_water_view(&mut self) {
+        // Keep water_shown / water_scroll: a new place is drawn at the
+        // already-displayed phase (0 if only a vertical step, 4 after East).
+        self.water_cell_phase.clear();
+        self.water_view_map = None;
+        self.water_place_entry = true;
+    }
+
+    /// Per-cell water phase for this frame. Unchanged screen cells keep
+    /// the phase they were last drawn at (skip-redraw); a 1-tile camera
+    /// pan only paints the new edge at `water_scroll`. The first pan
+    /// after load is a full redraw (pixel-diff vs DOSBox-X, 2026-11-20).
+    pub fn prepare_water_phases(&mut self, left: isize, top: isize, cols: usize, rows: usize, wrap: bool, map_w: usize, map_h: usize) -> Vec<u8> {
+        let size = cols.saturating_mul(rows);
+        let same = self.water_view_map == Some(self.map_id) && self.water_view_cols == cols && self.water_view_rows == rows && self.water_cell_phase.len() == size;
+        let left_changed = same && left != self.water_view_left;
+        // First horizontal pan after load: full redraw at the current RAM
+        // phase (East from CP11 is 4). A vertical-only pan keeps water_shown
+        // (South from idle stays 0).
+        if self.water_place_entry {
+            // Arrive/Enter: dirty blit of the current RAM phase (South then
+            // Enter reveals the +4 from South). Do not increment again.
+            self.water_place_entry = false;
+            self.water_shown = self.water_scroll;
+            let phases = vec![self.water_shown; size];
+            self.water_cell_phase = phases.clone();
+            self.water_view_left = left;
+            self.water_view_top = top;
+            self.water_view_map = Some(self.map_id);
+            self.water_view_cols = cols;
+            self.water_view_rows = rows;
+            return phases;
+        }
+        if self.water_cell_phase.is_empty() || !same {
+            let phases = vec![self.water_shown; size];
+            self.water_cell_phase = phases.clone();
+            self.water_view_left = left;
+            self.water_view_top = top;
+            self.water_view_map = Some(self.map_id);
+            self.water_view_cols = cols;
+            self.water_view_rows = rows;
+            return phases;
+        }
+        if self.water_full_next && left_changed {
+            self.water_shown = self.water_scroll;
+            let phases = vec![self.water_shown; size];
+            self.water_cell_phase = phases.clone();
+            self.water_view_left = left;
+            self.water_view_top = top;
+            self.water_full_next = false;
+            return phases;
+        }
+        if left == self.water_view_left && top == self.water_view_top {
+            return self.water_cell_phase.clone();
+        }
+        let dl = view_delta(left, self.water_view_left, map_w, wrap);
+        let dt = view_delta(top, self.water_view_top, map_h, wrap);
+        if dl.abs() as usize >= cols || dt.abs() as usize >= rows {
+            let phases = vec![self.water_shown; size];
+            self.water_cell_phase = phases.clone();
+            self.water_view_left = left;
+            self.water_view_top = top;
+            return phases;
+        }
+        let mut newp = vec![self.water_shown; size];
+        for ty in 0..rows as isize {
+            for tx in 0..cols as isize {
+                let sx = tx + dl;
+                let sy = ty + dt;
+                if sx >= 0 && sy >= 0 && sx < cols as isize && sy < rows as isize {
+                    newp[ty as usize * cols + tx as usize] = self.water_cell_phase[sy as usize * cols + sx as usize];
+                }
+            }
+        }
+        self.water_cell_phase = newp.clone();
+        self.water_view_left = left;
+        self.water_view_top = top;
+        newp
+    }
+
     pub fn pay_door_food(&mut self) -> TurnResult {
         self.consume_food(transport::movement_cost(self.transport))
     }
@@ -299,6 +428,7 @@ impl PlayState {
     /// Commit a successfully loaded era transition. Restore source terrain
     /// before caching it, preserve craft, and do not create an arrival door.
     pub fn arrive_era(&mut self, dest: MapId, landing: (u8, u8), map: WorldMap, monsters: MapMonsters) {
+        self.reset_water_view();
         if let Some(table) = &self.time_doors {
             table.close(&self.player, self.map_id, &mut self.map);
         }
@@ -468,6 +598,11 @@ impl PlayState {
             _ => "",
         };
         if !dir.is_empty() {
+            // A fresh command must reprint the direction even when the
+            // previous line was the same word ("East" then "East--Invalid
+            // move!"). show() would otherwise treat an exact repeat as an
+            // empty suffix and leave "Cmd: --Invalid move!" on the new line.
+            self.message.clear();
             self.show(dir);
         }
         if self.combat_status.sleep != 0 {
@@ -522,7 +657,14 @@ impl PlayState {
                 TurnResult::Dead
             }
             GroundAttempt::Blocked | GroundAttempt::Door => {
-                self.show(if self.combat_status.legs != 0 { "Legs paralyzed!" } else { "Invalid move!" });
+                let fail = if self.combat_status.legs != 0 { "Legs paralyzed!" } else { "Invalid move!" };
+                // The direction was already echoed ("East"); the original then
+                // appends "--Invalid move!" on the same Cmd: line.
+                if !dir.is_empty() {
+                    self.show(format!("{dir}--{fail}"));
+                } else {
+                    self.show(fail);
+                }
                 TurnResult::Blocked
             }
             GroundAttempt::Moved => {
@@ -603,6 +745,7 @@ impl PlayState {
 
     /// Load an overhead destination (town/castle/planet).
     pub fn arrive(&mut self, dest: MapId, map: WorldMap, monsters: MapMonsters, talk: Option<TalkFile>) {
+        self.reset_water_view();
         self.talk = talk;
         self.crawl = None;
         self.crawl_view = None;
@@ -1444,9 +1587,31 @@ mod tests {
     fn walk_block_enter_food_and_wrap() {
         let (p, map) = grass_world();
         let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
-        assert_eq!(st.water_scroll, 8);
+        assert_eq!(st.water_scroll, 0);
         st.finish_turn();
-        assert_eq!(st.water_scroll, 12);
+        assert_eq!(st.water_scroll, 4);
+        // Idle blit is uniform 0; the first camera pan is a full redraw at 4;
+        // the next pan keeps on-screen cells and paints the new edge at 8.
+        st.water_scroll = 0;
+        st.water_full_next = true;
+        st.water_cell_phase.clear();
+        let p0 = st.prepare_water_phases(6, 20, 20, 10, true, 64, 64);
+        assert!(p0.iter().all(|&p| p == 0));
+        st.water_scroll = 4;
+        let p1 = st.prepare_water_phases(7, 20, 20, 10, true, 64, 64);
+        assert!(p1.iter().all(|&p| p == 4), "first pan is a full redraw");
+        assert!(!st.water_full_next);
+        st.water_scroll = 8;
+        let p2 = st.prepare_water_phases(6, 20, 20, 10, true, 64, 64);
+        assert_eq!(p2[0], 4, "new west column keeps the displayed phase");
+        assert!(p2[1..20].iter().all(|&p| p == 4), "shifted cells keep phase 4");
+        // A vertical-only first pan from idle stays at 0 (South from CP11).
+        let mut vert = PlayState::new(st.player.clone(), st.map.clone(), st.map_id);
+        vert.water_scroll = 4;
+        let v0 = vert.prepare_water_phases(6, 20, 20, 10, true, 64, 64);
+        assert!(v0.iter().all(|&p| p == 0));
+        let v1 = vert.prepare_water_phases(6, 21, 20, 10, true, 64, 64);
+        assert!(v1.iter().all(|&p| p == 0), "vertical first pan does not reveal 4");
         assert_eq!(st.try_move(0, -1), TurnResult::Moved); // to (5,4) grass
         assert_eq!(st.message, "North");
         assert_eq!((st.player.x(), st.player.y()), (5, 4));

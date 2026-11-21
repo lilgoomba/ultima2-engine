@@ -205,15 +205,25 @@ column 9, row 5 at the map edge.
 A DOSBox-X pixel-diff of MAPX30 at (15, 25) confirmed left = 6, top = 20
 (the party sits on screen column 9, row 5, not 10).
 
-Water (tile 0) is drawn with a vertical wrap of 8 pixels relative to
-`EGATILES` as stored. Every water cell on an idle overworld frame used
-that same offset, and 0x4AAD skips redraw of unchanged cells (view-buffer
-bit 0x80), so the phase is stable while idle. After "Cmd: " the original
-calls ega.drv function 5 four times, rotating the water tile up by four
-rows (and function 6 once for the force-field tile, view 0x2E). Those
-RAM rotates are hidden while DS:0x54E is 0xFF; a dirty blit (a move or
-a new map) reveals scroll 8+4N after N completed command-wait cycles.
-The engine keeps `water_scroll` on that same 8+4N clock.
+Water (tile 0) is drawn with a vertical wrap (`water_scroll`) of the
+16-row tile. After "Cmd: " the original calls ega.drv function 5 four
+times, rotating the water tile up by four rows (and function 6 once for
+the force-field tile, view 0x2E). Those RAM rotates are hidden while
+DS:0x54E is 0xFF; a dirty blit (a move or a new map) reveals the new
+phase. A scripted pixel-diff vs DOSBox-X (2026-11-20) of the official
+CP11 overworld (MAPX30 at 15,25, a watery window) matches displayed
+scroll 0 at idle and 4N after N completed command turns, not 8+4N.
+The engine keeps a RAM `water_scroll` on that 4N clock. Skip-redraw
+(0x4AAD, DS:0x54E = 0xFF) means unchanged screen cells keep the phase
+they were last drawn at. A scripted CP11 sequence vs DOSBox-X
+(2026-11-20, America/Los_Angeles) was 100% exact at idle (scroll 0),
+after East (a full redraw at 4), and after each following Pass (the
+picture stays frozen). A first-step South does not reveal 4; the view
+stays at 0. A blocked move echoes `East--Invalid move!` on the same
+`Cmd: ` line. A new place is a dirty blit of the current RAM phase;
+the South-then-Enter town frame was a one-step (4-row) water-phase
+mismatch in some runs (DOSBox appeared at 0 or 4), so town entry is
+not claimed at 100%.
 
 ---
 
@@ -1368,7 +1378,10 @@ anchor (vertical x=ship, y±3; horizontal y=ship, x±3, centre drawn once)
 in the colour at driver 0x110 (8, dark grey, on the owned copy). View
 keys erase the previous plus (0x6EC4) before the anchor moves; the engine
 redraws the whole frame each time. The 40-pixel message window sits under
-the play window as in §27. The status column is stamped at column 30
+the play window as in §27. The starfield starts with that window cleared:
+"Launch--Rocket" and "Prepare for launch!" were printed on the overhead
+view, and the first space line is "Hyperwarp engaged!" (pixel-diff vs
+DOSBox-X, 2026-11-20). The status column is stamped at column 30
 (0x1E) of rows 20–23 with two leading spaces plus "Fuel=" / "Xeno=" /
 "Yako=" / "Zabo=" and two BCD digits, all in attribute 0, so the visible
 text occupies columns 32–38 and replaces the H.P./Food/Exp./Gold block

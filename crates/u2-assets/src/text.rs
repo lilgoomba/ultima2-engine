@@ -95,6 +95,13 @@ impl TextWriter {
     pub fn message_area() -> Self {
         TextWriter { col: 0, row: 23, right: PLAY_RIGHT, left: 0, attr: 0, ops: Vec::new() }
     }
+    /// Drop every put/scroll and return to a fresh play message window
+    /// (row 23, column 0, attribute 0, right margin 0x1D). The space view
+    /// does this before "Hyperwarp engaged!" so the launch headings, which
+    /// were printed on the overhead screen, do not remain under the starfield.
+    pub fn clear_message_window(&mut self) {
+        *self = Self::message_area();
+    }
     /// Ending text (SPEC §27) uses the same four rows and the full width
     /// (right margin 0x28). It does not change the attribute: a mid-game
     /// command cursor is already attribute 0 (cyan on the EGA table).
@@ -378,6 +385,29 @@ mod tests {
         assert_eq!((w.col, w.row), (2, 0x17));
         let px = render(&w.ops, &[15; 8]);
         assert!(px.contains(&15));
+    }
+
+    #[test]
+    fn clear_message_window_drops_prior_puts_and_resets_the_cursor() {
+        let mut w = TextWriter::message_area();
+        w.text(b"Launch--Rocket");
+        w.text(&[0x0D]);
+        w.text(b"Prepare for launch!");
+        assert!(w.ops.iter().any(|o| matches!(o, TextOp::Put { ch: b'P', .. })));
+        w.clear_message_window();
+        assert!(w.ops.is_empty());
+        assert_eq!((w.col, w.row, w.attr, w.right, w.left), (0, 23, 0, PLAY_RIGHT, 0));
+        w.text(b"Hyperwarp engaged!");
+        let line: String = w
+            .ops
+            .iter()
+            .filter_map(|o| match *o {
+                TextOp::Put { ch, .. } => Some(ch as char),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(line, "Hyperwarp engaged!");
+        assert!(!line.contains("Prepare"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Full working-engine release readiness
 
-Status: **NO-GO / incomplete** (updated 2026-11-20 afternoon, America/Los_Angeles). The official character is Minax-ready (checkpoint 11). The ending sequence was reached on a *copy* of that save with God mode, turbo and 0% message delay, including a Q/relaunch/resume at the castle grass. A God-off attempt with turbo and fast messages only (faithful combat rules) landed one blow and died on the return walk; the uncheated packaged ending is still unverified. Do not declare GO while stand-ins remain.
+Status: **NO-GO / incomplete** (updated 2026-11-20 evening, America/Los_Angeles). The official character is Minax-ready (checkpoint 11). The ending sequence was reached on a *copy* of that save with God mode, turbo and 0% message delay, including a Q/relaunch/resume at the castle grass. A God-off attempt with turbo and fast messages only (faithful combat rules) landed one blow and died on the return walk; the uncheated packaged ending is still unverified. Do not declare GO while stand-ins remain.
 This is the canonical, durable gameplay/release checklist. Update it with every
 milestone; do not replace an untested row with “done” because a menu works.
 The maintainer/agent owns playtesting; user retests are welcome, never a gate
@@ -211,6 +211,77 @@ CI must be observed green for the pushed commit; Linux/Windows green does not
 mean owned-data/reference tests ran there. Compare owned-file and draft hashes
 before/after. The GUI harness writes only a new temporary directory and checks
 all original hashes; retained temp logs/screenshots assist failure diagnosis.
+
+
+## Verified DOSBox-X pixel-diff and pacing (20 Nov 2026 evening, America/Los_Angeles)
+
+Scripted captures in `u2-reference/playthrough/runs/visual-547ba2c/` against
+DOSBox-X 2025.02.01 (`cycles=auto`) and the engine (`--scale 1`, IBM BIOS 8×8
+font). Same keystroke sequence on both sides. Official FILE stayed CP11
+(`09ea050341de16de01b405b833a1fadb8e74446bf79dde19aa0f225266a4d3c2`).
+
+### Water and town (one scripted sequence)
+
+Overworld session: idle, East, Pass, Pass. Fresh session: South, Enter-Town.
+
+| Screen | Exact | Notes |
+|---|---:|---|
+| water0 (idle, MAPX30 15,25) | **100.00%** (64000/64000) | Displayed scroll 0, not 8+4N. HUD 100%. |
+| water1 (East, 16,25) | **100.00%** | First East is a full water redraw at 4. |
+| water2 (Pass) | **100.00%** | Skip-redraw freezes water; HUD “Pass”. |
+| water3 (Pass) | **100.00%** | Same. |
+| on_town (South, 15,26) | **100.00%** | A first-step South does not reveal 4. |
+| town (Enter, MAPX32 31,62) | 91.60% (58624/64000) | HUD 100%. Leftover is a 4-row water-phase offset on 56 tiles. DOSBox was seen at both phase 0 and 4 across runs (entry-phase race). Not claimed at 100%. |
+
+A blocked East now echoes `East--Invalid move!` on the same `Cmd: ` line (the
+previous jam was `EastInvalid move!`). West/South pans after East still have
+per-cell skip-redraw edge cases (new edges / bottom rows) and were not used
+in the 100% sequence.
+
+### Space
+
+| Screen | Exact | Notes |
+|---|---:|---|
+| space-orbit | **100.00%** (64000/64000) | Message window is cleared on “Hyperwarp engaged!”; “Prepare for launch!” does not scroll into the starfield. |
+| space-warp | 95.61% (61192/64000) | Mid-launch starburst; best of 32×32 frames. Residual is launch-line/phase, not the orbit clear. |
+
+Space Fuel/Xeno/Yako/Zabo HUD is drawn (commit `547ba2c`).
+
+### Ending
+
+| Screen | Exact | Notes |
+|---|---:|---|
+| ending-destruction | 85.08% (54451/64000) | First castle frame after slay, both still on the castle. Ruin squares are CombatRng (clock-seeded); not synced with DOSBox (no DS dump of the 6 RNG bytes). |
+| ending-flyover-00..07 | 81–85%, poem HUD **100%** | Index-aligned from the first Earth+poem frame (cyan attribute 0). |
+| ending-flyover-best | 89.42% (57232/64000) | Best of a 96×51 burst (`dos[43]` vs `eng[23]`); poem HUD 100%. Map cameras are not on the same (x,y). |
+
+DOSBox-X finished the 64 destruction frames much faster than the engine’s
+derived 10.5 s render-poll pacing (often only a couple of castle frames were
+caught even at 30 ms sampling). Seeding the RNG to match DOSBox was not
+practical this window.
+
+### Other screens still standing (prior windows)
+
+| Screen | Exact |
+|---|---:|
+| dungeon dark / lit | **100%** |
+| ending poem HUD (cyan) | **100%** |
+
+### Pacing (already calibrated in `eeca423`, SPEC §22)
+
+U2.CFG byte 2 = 1 (clock sync). `BIOS_TICK` = 54,925,439 ns.
+
+| Loop | Before | DOSBox auto / 8000 | Expected | Calibrated? |
+|---|---:|---:|---|---|
+| Intro slide | 960 ms | 5250–5275 ms | 5272.8 ms | yes, TICK→BIOS_TICK |
+| Demo picture | 1600 ms | 8.746–8.750 s | 8788.1 ms | yes |
+| Direction timeout | 2750 ms | no Pass in 20 s | 59.99 min if clock_sync | yes |
+| Space frame / launch / hyperwarp | already within 5% | agreed auto vs 8000 | 54.925 / 14.061 / 15.819 s | no change |
+| Plane poll, ending destruction/flyover | derived 3-tick 0x4B02 | not independently timed; DOSBox destruction is much shorter than 10.5 s | 164.776 ms / 10.546 s | derived only |
+
+### Single remaining deferred item
+
+The **uncheated official Minax kill** and packaged ending, from CP11 (or a later official outdoor Q), without God mode. Turbo and 0% message delay are allowed. Everything above is presentation/parity work; this is the one remaining official-run gate.
 
 ## Next bounded milestone
 

@@ -897,7 +897,13 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
             }
             return;
         }
-        TurnResult::NeedPlace { dest } => load_place(g, st, dest),
+        TurnResult::NeedPlace { dest } => {
+            // The new-map blit reveals the already-advanced RAM phase from
+            // the last overworld command (South then Enter stays at 4).
+            load_place(g, st, dest);
+            st.finish_turn_with_water(false);
+            return;
+        }
         TurnResult::NeedEra { dest, landing } => {
             if let Err(e) = travel_era(g, st, dest, landing) {
                 st.show(format!("Time door failed: {e}"));
@@ -1225,6 +1231,15 @@ fn drain_exe_messages(st: &mut PlayState, exe: &Exe, log: &mut std::collections:
     for m in std::mem::take(&mut st.exe_messages) {
         let text = exe.inline_message(m);
         let text = if m == u2_assets::rocket::msg::IS_DEAD { format!("{}{}", st.player.name(), exe.s(m as usize).trim_end()) } else { text };
+        // The starfield starts with a fresh message window. Launch headings
+        // ("Launch--Rocket", "Prepare for launch!") were printed on the
+        // overhead view; DOSBox-X warp/orbit screens show "Hyperwarp
+        // engaged!" as the first line (2026-11-20 pixel-diff).
+        if m == u2_assets::rocket::msg::ENGAGED {
+            st.text.clear_message_window();
+            log.clear();
+            *open = false;
+        }
         // The orbit line and its planet name are one printed sentence.
         if previous == Some(u2_assets::rocket::msg::ORBITING) {
             if let Some(last) = log.back_mut() {
@@ -1454,6 +1469,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             && st.alive();
         if play_idle && !cmd_prompted {
             st.text.text(b"Cmd: ");
+            // Each new prompt is a fresh command line; clear so a repeated
+            // direction echo ("East" after "East") is drawn again.
+            st.message.clear();
             cmd_prompted = true;
         }
         // 0x0AE3: after 256 key polls in the command wait, a plane (DS:0x13 =
@@ -1511,7 +1529,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             }
             let wrap = true;
             let (left, top) = u2_assets::render::play_view_origin(32, 32, a.cols, a.rows, wrap, view.width, view.height);
-            let mut fb = u2_assets::render::render_world_ex(&view, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll, None);
+            let mut fb = u2_assets::render::render_world_ex(&view, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll, None, None);
             u2_assets::render::overlay_tile_ex(&mut fb, view.width, view.height, &tiles, &palette, left, top, a.cols, a.rows, 32, 32, (u2_assets::ending::ACTOR / 2) as usize, wrap);
             (left, top, fb)
         } else {
@@ -1519,7 +1537,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             let wrap = st.map_id.number % 10 == 0;
             let (left, top) = u2_assets::render::play_view_origin(st.player.x(), st.player.y(), a.cols, a.rows, wrap, st.map.width, st.map.height);
             let fill = if wrap { None } else { Some(u2_assets::render::TOWN_FILL_TILE) };
-            let mut fb = u2_assets::render::render_world_ex(&st.map, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll, fill);
+            let phases = st.prepare_water_phases(left, top, a.cols, a.rows, wrap, st.map.width, st.map.height);
+            let mut fb = u2_assets::render::render_world_ex(&st.map, &tiles, &palette, left, top, a.cols, a.rows, wrap, st.water_scroll, fill, Some(&phases));
             u2_assets::render::overlay_tile_ex(
                 &mut fb,
                 st.map.width,
