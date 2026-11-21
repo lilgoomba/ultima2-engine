@@ -2,6 +2,8 @@
 //! title menu, generates characters and plays outdoor and town maps, shops,
 //! boarding, combat and dungeon crawling. `--preview` is the map viewer.
 
+mod audio;
+
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::pixels::PixelFormatEnum;
@@ -295,6 +297,7 @@ struct Ui {
     _sdl: sdl2::Sdl,
     canvas: sdl2::render::Canvas<sdl2::video::Window>,
     events: sdl2::EventPump,
+    speaker: audio::Speaker,
     fb_w: u32,
     fb_h: u32,
 }
@@ -309,13 +312,22 @@ fn open_ui(fb_w: u32, fb_h: u32, scale: u32) -> Result<Ui, String> {
         Err(_) => video.window(title, fb_w * scale, fb_h * scale).build().map_err(|e| e.to_string())?.into_canvas().software().build().map_err(|e| e.to_string())?,
     };
     let events = sdl.event_pump()?;
-    Ok(Ui { _sdl: sdl, canvas, events, fb_w, fb_h })
+    let speaker = audio::Speaker::open(&sdl);
+    Ok(Ui { _sdl: sdl, canvas, events, speaker, fb_w, fb_h })
 }
 
 /// PC set-1 scan codes of the letter keys (for Alt/Ctrl combinations).
 fn letter_scan(c: u8) -> u8 {
     const ROWS: [(&[u8], u8); 3] = [(b"qwertyuiop", 0x10), (b"asdfghjkl", 0x1E), (b"zxcvbnm", 0x2C)];
     ROWS.iter().find_map(|(row, base)| row.iter().position(|&x| x == c).map(|i| base + i as u8)).unwrap_or(0)
+}
+
+fn ctrl_s(spk: &mut audio::Speaker, key: u2_assets::generation::Key) -> bool {
+    if key.ascii == 0x13 {
+        spk.toggle();
+        return true;
+    }
+    false
 }
 
 /// The BIOS keystroke (ASCII, scan code) a US keyboard produces for an SDL key.
@@ -581,6 +593,7 @@ fn show_intro(
                     Event::KeyDown { keycode: Some(Keycode::F4), .. } => { settings.toggle_turbo(); }
                     Event::KeyDown { keycode: Some(k), keymod, .. } => {
                         let Some(key) = bios_key(k, keymod) else { continue };
+                        if ctrl_s(&mut ui.speaker, key) { continue; }
                         match u2_assets::generation::hotkey(key) {
                             Some(u2_assets::generation::Hotkey::Exit) => exit = true,
                             Some(u2_assets::generation::Hotkey::Restart) => to_title = true,
@@ -646,6 +659,7 @@ fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::
                 }
                 Event::KeyDown { keycode: Some(k), keymod, .. } => {
                     let Some(key) = bios_key(k, keymod) else { continue };
+                    let _ = ctrl_s(&mut ui.speaker, key);
                     let out = fe.key(t, key);
                     if out != Outcome::Continue {
                         return Ok(out);
@@ -894,6 +908,15 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
         _ => {}
     }
     st.finish_turn();
+}
+
+fn apply_play(spk: &mut audio::Speaker, g: &GameDir, st: &mut PlayState, r: TurnResult) {
+    let hit = match r {
+        TurnResult::Combat { .. } => Some(true),
+        _ => None,
+    };
+    spk.play_turn(&st.message, hit);
+    apply_result(g, st, r);
 }
 
 /// The modal selector gets first refusal on keys, before movement/quit/shop
@@ -1333,7 +1356,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let (fb_w, fb_h) = (map_w, map_h + 40);
 
     let title = "ultima2-engine";
-    let Ui { canvas, events, .. } = ui;
+    let Ui { canvas, events, speaker, .. } = ui;
     let tc = canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, fb_w, fb_h).map_err(|e| e.to_string())?;
     let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
@@ -1478,7 +1501,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             // runs the dungeon phase without reading a key.
             std::thread::sleep(q.scaled(Duration::from_millis(16), Wait::Message));
             let r = st.crawl_key(u2_assets::crawl::Key::Pass);
-            apply_result(g, &mut st, r);
+            apply_play(speaker, g, &mut st, r);
             continue;
         }
         if menu.is_none() && !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {
@@ -1509,13 +1532,14 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 Event::KeyDown { keycode: Some(Keycode::F4), .. } => st.message = settings.toggle_turbo().into(),
                 Event::KeyDown { keycode: Some(k), keymod, .. } => {
                     let bios = bios_key(k, keymod);
+                    if bios.is_some_and(|key| ctrl_s(speaker, key)) { continue; }
                     // Y reads raw keys (0x7DE6): no hot keys, echoed until Return.
                     if yelling {
                         if let Some(key) = bios {
                             if st.yell_key(key.ascii) {
                                 yelling = false;
                                 let r = st.finish_yell();
-                                apply_result(g, &mut st, r);
+                                apply_play(speaker, g, &mut st, r);
                             }
                         }
                         continue;
@@ -1532,7 +1556,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         if bios.is_some() {
                             ztats_screen = None;
                             let r = st.end_ztats();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         continue;
                     }
@@ -1566,7 +1590,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         // 0x514D: Ctrl-S and the speed keys return no key.
                         if bios.is_some_and(|key| key.ascii != 0x13) {
                             let r = st.close_helm_view();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         continue;
                     }
@@ -1631,7 +1655,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                             } else if let TurnResult::Service { kind } = r {
                                 service = open_service(&mut st, &exe, service_rules, kind);
                             } else {
-                                apply_result(g, &mut st, r);
+                                apply_play(speaker, g, &mut st, r);
                             }
                         };
                         continue;
@@ -1653,20 +1677,20 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         Keycode::P => {
                             {
                                 let r = st.pass();
-                                apply_result(g, &mut st, r);
+                                apply_play(speaker, g, &mut st, r);
                             };
                         }
                         Keycode::Space | Keycode::Period => {
                             let r = st.wait();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::E => {
                             let r = st.enter();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::U => {
                             let r = st.start_unlock();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::L => {
                             let r = st.launch();
@@ -1678,49 +1702,49 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                                 space_keys.clear();
                                 next_space_poll = std::time::Instant::now() + q.scaled(space_pace.period, space_wait(&st));
                             }
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::B => {
                             let r = st.board();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::X => {
                             let r = st.exit_craft();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::O => {
                             let r = st.offer();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::T => {
                             let r = st.transact();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::A => {
                             {
                                 let r = st.start_attack();
-                                apply_result(g, &mut st, r);
+                                apply_play(speaker, g, &mut st, r);
                             };
                         }
                         Keycode::K => {
                             let r = st.climb();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::D => {
                             let r = st.descend();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::G => {
                             let r = st.get();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::S => {
                             let r = st.start_steal();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::V => {
                             let r = st.view();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::Z => match st.ztats() {
                             Some(ops) => ztats_screen = Some(ops),
@@ -1728,27 +1752,27 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         },
                         Keycode::F => {
                             let r = st.fire();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::C => {
                             let r = st.cast();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::I => {
                             let r = st.ignite();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::N => {
                             let r = st.negate();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::H => {
                             let r = st.hyper();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::J => {
                             let r = st.jump();
-                            apply_result(g, &mut st, r);
+                            apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::Y => {
                             st.start_yell();
@@ -1783,7 +1807,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         if st.flight.is_some() && (now >= next_flight_poll || (flight_pace.key_interrupts && !flight_keys.is_empty())) {
             let input = flight_keys.pop_front().unwrap_or(u2_assets::flight::FlightInput::Continue);
             let r = st.flight_poll(input);
-            apply_result(g, &mut st, r);
+            apply_play(speaker, g, &mut st, r);
             next_flight_poll = now + q.scaled(flight_pace.period, Wait::Poll);
             if st.flight.is_none() {
                 flight_keys.clear();
@@ -1797,7 +1821,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         while st.space.is_some() && now >= next_space_poll && batch > 0 {
             let key = if st.space.as_ref().is_some_and(|s| s.reads_key()) { space_keys.pop_front() } else { None };
             let r = st.space_poll(key);
-            apply_result(g, &mut st, r);
+            apply_play(speaker, g, &mut st, r);
             let period = q.scaled(space_pace.period, space_wait(&st));
             next_space_poll += period;
             if next_space_poll <= now {
@@ -1814,7 +1838,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             if std::time::Instant::now() >= next_space_poll || (flight_pace.key_interrupts && !space_keys.is_empty()) {
                 if space_keys.pop_front().is_some() {
                     let r = st.landing_key();
-                    apply_result(g, &mut st, r);
+                    apply_play(speaker, g, &mut st, r);
                     space_keys.clear();
                 } else {
                     st.landing_step();

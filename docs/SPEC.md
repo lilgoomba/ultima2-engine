@@ -1945,3 +1945,54 @@ of exact attribute 7. If the user places a 1,024- or 2,048-byte 8×8 dump
 at run time (BIOS MSB-left rows, converted to bit-0-left). Otherwise it
 uses the public-domain font8x8_basic fallback. The 320×200 text screen is
 scaled into the play window.
+
+## 29. PC-speaker sound (owned Upgrade study, 2026-11-20)
+
+**No driver.** The owned tree has no `SFX.DRV` / `SFXTIMED.DRV`. Every
+effect is a near call into speaker routines in `ULTIMAII.EXE` at file
+0x5E95..0x61FC (CS:0000 is file 0x200). Those program PIT timer 2 in
+mode 3 (command 0xB6 to port 0x43) with a period in BX, write the period
+to port 0x42, and turn the speaker on through port 0x61 (OR 3) unless
+the mute flag is set.
+
+**Mute (DS:0x54D).** 0 plays; a non-zero value (Ctrl-S XOR 0xFF at
+0x517B) skips every effect. The flag starts at 0. Ctrl-S is otherwise
+reported as no key.
+
+**Duration.** 0x5ED2 retunes the PIT to BX and delays CX times, each
+time counting down DS:0x58C. No store to that word was found; it is in
+DS, not the CS image, and is treated as 0, so each tick is one inner
+`dec`/`jns` iteration. Durations are converted at a 4.772727 MHz 8088
+estimate of 36 cycles per tick (~7.54 µs). Wall-clock vs DOSBox is not
+measured. 0x5EED (used only by the unused 0x610D routine) is a tighter
+`dec cx` loop and is not reproduced.
+
+**Entry points and measured parameters** (file offsets):
+
+* 0x5E95 beep: period 0x500 (~932 Hz), 0x4000 ticks (~124 ms). Called
+  from 0x0C30 (invalid move) and the darkness / torch / gremlin / strong
+  magic messages.
+* 0x60C7 phrase 0 (table CS:0x5D9B, file 0x5F9B): period 0x4000
+  (~73 Hz), 0x0500 ticks. Paralysis (not the Legs/Arms lines) and the
+  missing Brass Button line. Phrase indices 1 and 2 exist as data but
+  have no callers. A periodic 0x60C7 also fires in the command-wait
+  loop (0x0AE3) when DS:0x13 is 0x26; that idle tick is not yet hooked.
+* 0x5FA9 sweep: AX start, BX end, CX step, DX slice count, BP duration
+  (halved for the 0x5ED2 tick count). A step of 0xFFFF is rewritten to
+  1 and the sweep starts at the end, downward. Wrappers:
+  0x603B (trap), 0x60AC, 0x60D7 (hit / Minax is dead), 0x60F2 (idol,
+  ring, field, and four times after a trap), 0x61A6 (HIT!!! follow-up,
+  strange force), 0x61C3 (Legs/Arms paralysis, boots/cloak, missile,
+  sleep), 0x61E0 (Attack-- and Miss).
+* 0x6083 falling tone: period starts at 0x800 and falls by 0x40; ticks
+  start at 0x100 and fall by 2, until the period is signed-negative
+  (33 slices). Failed casts, no spell, need wand or staff.
+
+**Playback.** The engine expands those parameters into square-wave
+tones through SDL audio. It never packages recorded samples. Opening
+the device is best-effort: a missing output stays silent. The host maps
+the messages and combat results at the measured call sites (a trap
+plays 0x603B then 0x60F2 four times; an overworld HIT!!! plays 0x61E0,
+0x60D7 and 0x61A6; a dungeon "Hit!" plays 0x60D7 alone; a miss plays
+0x61E0 twice). 0x60AC and the space-loop 0x5ED2 (CX=1) clicks are not
+yet hooked. Theme selection (`EGATHEME`) is still open.
