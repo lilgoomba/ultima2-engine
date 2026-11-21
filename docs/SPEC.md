@@ -2056,12 +2056,13 @@ at CS:1354) are not yet identified well enough to hook. The space-loop
 0x5ED2 (CX=1) click at CS:6C4C / 726B is played once per space frame.
 The command-wait idle tick at 0x0AE3 plays 0x60C7 (phrase 0) when
 DS:0x13 is 0x26 (a plane), once per render-poll period. Theme
-selection is done by the Upgrade's `u2cfg`, which installs the chosen
-`EGATHEME.*` / `CGATHEME.*` / `VGATHEME.*` files into the game folder;
-`ULTIMAII.EXE` only opens `EGATILES` and the pictures, and so does the
-engine. The owned `U2.CFG` names `ALT` but the folder `EGATILES` does
-not match `EGATHEME.ALT`; the engine follows the EXE and reads the
-game-folder files, not the unused theme directory.
+selection is taken from the last three bytes of `U2.CFG` (the owned file
+names `ALT`). A DOSBox-X pixel-diff of the overworld showed the original
+drawing `EGATHEME.ALT/EGATILES` while leaving the game-folder `EGATILES`
+untouched on disk, so the engine loads `EGATHEME.{name}/EGATILES` (or
+the CGA counterpart) when that folder is present and falls back to the
+installed tiles otherwise. `u2cfg` can also install a theme into the
+game folder; that path is not required for the owned ALT set.
 
 **Message-area fixture.** Play-screen messages use rows 20–23, attribute
 0, right margin 0x1D (columns 0..=29, flush with status at 30). A unit fixture writes several scrolled lines

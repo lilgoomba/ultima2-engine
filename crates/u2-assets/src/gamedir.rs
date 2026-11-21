@@ -106,9 +106,53 @@ impl GameDir {
         Ok(std::fs::read(p)?)
     }
 
+    /// ASCII theme name in the last three bytes of `U2.CFG` (e.g. "ALT").
+    /// Absent or non-alphanumeric bytes mean no theme is selected.
+    pub fn theme_name(&self) -> Option<String> {
+        let bytes = self.find("U2.CFG").and_then(|p| std::fs::read(p).ok())?;
+        if bytes.len() < 11 {
+            return None;
+        }
+        let raw = &bytes[8..11];
+        if !raw.iter().all(u8::is_ascii_alphanumeric) {
+            return None;
+        }
+        Some(raw.iter().map(|b| *b as char).collect())
+    }
+
+    /// `EGATHEME.{name}/EGATILES` (or the CGA counterpart) when `U2.CFG` names
+    /// a theme whose folder is present. The original applies this at runtime
+    /// without copying over the game-folder `EGATILES` (verified by a
+    /// pixel-diff of DOSBox-X against `EGATHEME.ALT` with the owned CFG).
+    fn find_theme_tiles(&self, mode: VideoMode) -> Option<PathBuf> {
+        let theme = self.theme_name()?;
+        let folder = match mode {
+            VideoMode::Ega => format!("EGATHEME.{theme}"),
+            VideoMode::Cga => format!("CGATHEME.{theme}"),
+        };
+        let file = mode.world_tiles().file_name;
+        for sub in SUBDIRS {
+            let dir = self.root.join(sub);
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().eq_ignore_ascii_case(&folder) && e.path().is_dir() {
+                    let Ok(inner) = std::fs::read_dir(e.path()) else { continue };
+                    for f in inner.flatten() {
+                        if f.file_name().to_string_lossy().eq_ignore_ascii_case(file) {
+                            return Some(f.path());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     pub fn load_tiles(&self, mode: VideoMode) -> Result<TileSet> {
         let spec = mode.world_tiles();
-        TileSet::decode_spec(&self.read(spec.file_name)?, &spec)
+        let path = self.find_theme_tiles(mode).or_else(|| self.find(spec.file_name));
+        let path = path.ok_or_else(|| AssetError::NotFound(spec.file_name.to_string()))?;
+        TileSet::decode_spec(&std::fs::read(path)?, &spec)
     }
 
     pub fn load_map(&self, id: MapId) -> Result<AnyMap> {
@@ -546,6 +590,28 @@ mod tests {
         p.set_map_id(MapId::parse("MAPX32").unwrap()).unwrap();
         assert!(g.write_player_u2(&p, &[], &[]).is_err());
         assert_eq!(std::fs::read(save_dir.join("player")).unwrap(), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn load_tiles_prefers_the_cfg_theme_folder_over_installed_tiles() {
+        let root = std::env::temp_dir().join(format!("u2-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("EGATHEME.ALT")).unwrap();
+        let installed = vec![0u8; EGA_TILES.expected_size()];
+        let mut themed = vec![0u8; EGA_TILES.expected_size()];
+        themed[0] = 0x12;
+        std::fs::write(root.join("EGATILES"), &installed).unwrap();
+        std::fs::write(root.join("EGATHEME.ALT").join("EGATILES"), &themed).unwrap();
+        std::fs::write(root.join("U2.CFG"), [0, 0, 1, 2, 0, 1, 0, 0, b'A', b'L', b'T']).unwrap();
+        let g = GameDir::new(&root).unwrap();
+        let set = g.load_tiles(VideoMode::Ega).unwrap();
+        assert_eq!(g.theme_name().as_deref(), Some("ALT"));
+        assert_eq!(set.pixel(0, 0, 0), 0x1);
+        assert_eq!(set.pixel(0, 1, 0), 0x2);
+        std::fs::remove_dir_all(root.join("EGATHEME.ALT")).unwrap();
+        let set = g.load_tiles(VideoMode::Ega).unwrap();
+        assert_eq!(set.pixel(0, 0, 0), 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 
