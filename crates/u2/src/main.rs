@@ -1120,8 +1120,6 @@ fn apply_result(g: &GameDir, st: &mut PlayState, r: TurnResult) {
             return;
         }
         TurnResult::NeedPlace { dest } => {
-            // The new-map blit reveals the already-advanced RAM phase from
-            // the last overworld command (South then Enter stays at 4).
             load_place(g, st, dest);
             st.finish_turn_with_water(false);
             return;
@@ -1653,6 +1651,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     // Keys typed during space/landing stay in a 15-key BIOS-style buffer.
     let mut space_keys: std::collections::VecDeque<u2_assets::rocket::SpaceKey> = std::collections::VecDeque::new();
     let mut next_space_poll = std::time::Instant::now();
+    // Water at the Cmd: prompt (and other 0x4B02 map frames) advances one
+    // 4-row step per render wait (three BIOS ticks with clock sync).
+    let mut next_water_poll = std::time::Instant::now() + settings.qol.scaled(flight_pace.period, Wait::Poll);
     let mut was_landing = false;
     let mut log = std::collections::VecDeque::new();
     let mut line_open = false;
@@ -1665,6 +1666,18 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     loop {
         // The engine options the game honours (docs/ENHANCEMENTS.md).
         let q = settings.qol;
+        // Idle water (SPEC §3): while the overhead or town map is shown,
+        // rotate tile 0 up four rows once per 0x4B02 wait. F1, Ztats, the
+        // helm view, space and dungeons do not animate it. Turbo (Wait::Poll)
+        // shortens the period; the default is the original three BIOS ticks.
+        if menu.is_none() && ztats_screen.is_none() && st.helm_view.is_none() && st.space.is_none() && !st.in_dungeon() {
+            let now = std::time::Instant::now();
+            if now >= next_water_poll {
+                st.advance_water();
+                let period = q.scaled(flight_pace.period, Wait::Poll);
+                next_water_poll = now + period;
+            }
+        }
         st.god_mode = q.god_mode;
         st.food.mode = q.food_use;
         drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
@@ -1889,6 +1902,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         let paused = menu_opened.elapsed();
                         next_flight_poll += paused;
                         next_space_poll += paused;
+                        next_water_poll += paused;
                     }
                     if settings.video != old {
                         if let Ok(set) = g.load_tiles(settings.video) {

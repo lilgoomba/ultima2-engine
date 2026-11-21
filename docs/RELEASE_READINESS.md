@@ -234,9 +234,17 @@ Overworld session: idle, East, Pass, Pass. Fresh session: South, Enter-Town.
 | town (Enter, MAPX32 31,62) | 91.60% (58624/64000) | HUD 100%. Leftover is a 4-row water-phase offset on 56 tiles. DOSBox was seen at both phase 0 and 4 across runs (entry-phase race). Not claimed at 100%. |
 
 A blocked East now echoes `East--Invalid move!` on the same `Cmd: ` line (the
-previous jam was `EastInvalid move!`). West/South pans after East still have
-per-cell skip-redraw edge cases (new edges / bottom rows) and were not used
-in the 100% sequence.
+previous jam was `EastInvalid move!`).
+
+**21 Nov 2026 (America/Los_Angeles), DOSBox-X 2025.02.01 cycles=8000.** A
+time series with no keys showed that water is **not** command-clocked and
+does not freeze after Pass. At `Cmd: ` (overworld and town) the original
+rotates tile 0 up four rows every three BIOS ticks (mean 0.166 s / 3.02
+ticks; expected 164.776 ms, the 0x4B02 wait). The 100% stills above were
+same-phase snapshots of that clock; the 91.60% town gap was a one-step
+phase offset from capturing the two sides at different idle times. The
+engine now uses that 0x4B02 period (turbo shortens it; the default is
+the original). Evidence: `u2-reference/playthrough/runs/water-anim/`.
 
 ### Space
 

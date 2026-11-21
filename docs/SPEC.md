@@ -216,24 +216,32 @@ A DOSBox-X pixel-diff of MAPX30 at (15, 25) confirmed left = 6, top = 20
 (the party sits on screen column 9, row 5, not 10).
 
 Water (tile 0) is drawn with a vertical wrap (`water_scroll`) of the
-16-row tile. After "Cmd: " the original calls ega.drv function 5 four
-times, rotating the water tile up by four rows (and function 6 once for
-the force-field tile, view 0x2E). Those RAM rotates are hidden while
-DS:0x54E is 0xFF; a dirty blit (a move or a new map) reveals the new
-phase. A scripted pixel-diff vs DOSBox-X (2026-11-20) of the official
-CP11 overworld (MAPX30 at 15,25, a watery window) matches displayed
-scroll 0 at idle and 4N after N completed command turns, not 8+4N.
-The engine keeps a RAM `water_scroll` on that 4N clock. Skip-redraw
-(0x4AAD, DS:0x54E = 0xFF) means unchanged screen cells keep the phase
-they were last drawn at. A scripted CP11 sequence vs DOSBox-X
-(2026-11-20, America/Los_Angeles) was 100% exact at idle (scroll 0),
-after East (a full redraw at 4), and after each following Pass (the
-picture stays frozen). A first-step South does not reveal 4; the view
-stays at 0. A blocked move echoes `East--Invalid move!` on the same
-`Cmd: ` line. A new place is a dirty blit of the current RAM phase;
-the South-then-Enter town frame was a one-step (4-row) water-phase
-mismatch in some runs (DOSBox appeared at 0 or 4), so town entry is
-not claimed at 100%.
+16-row tile: destination row `y` takes source row `(y + scroll) mod 16`,
+so each step rotates the tile up. At the `Cmd: ` prompt the original
+animates water while it waits for a key, on both the overworld and in
+towns. A time series vs DOSBox-X 2025.02.01 (cycles=8000, U2.CFG byte
+2 = 1, official CP11 on MAPX30 at 15,25, no keys) on 21 Nov 2026
+(America/Los_Angeles) measured one step of **four rows** every **three
+BIOS ticks** (mean 0.166 s / 3.02 ticks over 35 intervals; expected
+3 × 54.9254 ms = 164.776 ms, the same 0x4B02 render wait as plane
+flight and the ending). The phase visits 0, 4, 8, 12 and wraps. All
+on-screen water cells move together (85 on that overworld window, 56
+in the entered town). The same clock continues after Pass and after
+East; earlier still-frame diffs that looked frozen or “4N after N
+commands” were snapshots of this clock, not a command-only stepper.
+The previous 91.6% town pixel gap was a one-step (4-row) phase offset
+from capturing the two sides at different idle times.
+
+The first paint after load is scroll 0; the first step appears one
+wait later. Dungeons (first-person) and space (starfield) have no
+overhead water tile and do not use this animation. EGA and CGA share
+the same 16-row tile and the same command-loop clock; the engine
+applies the same scroll to both. Function 6 (force-field tile, view
+0x2E) is a separate one-shot rotate and is not this animation. The
+engine steps water on that 0x4B02 period while the overhead or town
+map is shown (F1 and Ztats pause it). Turbo (`Wait::Poll`) shortens
+the period four times; the default is the original three-tick wait.
+`--screenshot` exits after the first frame, so it stays at scroll 0.
 
 ---
 
