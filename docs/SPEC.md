@@ -89,7 +89,7 @@ case-insensitively.
 | `PICDRA` | 16,512 | Same, plus a 128-byte trailer | VERIFIED (original data) [M-trailer] |
 | `PICDNG.EGA`, `PICDRA.EGA`, `PICSPA.EGA` | 64,000 | Upgrade EGA pictures, 320×200 (§9) | VERIFIED (original data) |
 | `PICCAS.IDX`, `PICMIN.IDX`, `PICOUT.IDX`, `PICTWN.IDX` | 200 | Companion index for some CGA pictures | size VERIFIED; layout UNKNOWN |
-| `EGATHEME.* / EGATILES` | 8,320 | Alternate Upgrade tile sets | size VERIFIED; selection UNKNOWN |
+| `EGATHEME.* / EGATILES` | 8,320 | Alternate Upgrade tile sets | size VERIFIED; selected by `u2cfg`, not the EXE |
 | `U2.CFG` | 11 | Upgrade config (ends with an ASCII theme name, e.g. `ALT`) | partly |
 | `u2up*`, `u2-*.pat`, `*.drv` | various | Upgrade patcher, patches, display drivers | not read by the engine |
 
@@ -1816,7 +1816,10 @@ play window rather than the original layout.
 **Below-ground letters.** The 7,600-row item-command reference includes
 types 4 and 5 for G, I, U, V, N, H and J; those handlers match the
 original on dungeon and tower maps. S (steal) and Y have no type 4/5
-rows in that fixture set (S is a shop crime). K, D, A and C are covered
+rows in that fixture set (S is a shop crime: the shared handler only
+stocks on map types 1–2, so types 0, 4 and 5 print "No luck!" and leave
+the inventory unchanged). Y is the same prompt-and-echo as overhead and
+ends through 0x0C33 and the dungeon phase. K, D, A and C are covered
 by the dungeon and cast references (§25, §26).
 
 **Direction-prompt idle timeout (0x2562).** Only the four direction codes
@@ -1947,11 +1950,14 @@ Hits and Food: if the high BCD byte is 0, 0x55DF sets the attribute
 attribute to 0. Exp. and Gold always use the current attribute (0 after
 Food). Labels and ordinary play text use attribute 0 (colour-table cyan,
 11, on the owned EGA copy). Food hundredths are not shown. After the four
-lines, the right margin is set to 0x1D (29) so messages stay in columns
-0–28 and do not overwrite the status, and 0x53EB moves the cursor to
-(0, 23). Scrolls (driver 0x33) use that 0x1D margin, so columns 30–39 are
-not scrolled; the engine overlays the status each frame so the numbers
-stay current. On maps other than dungeons the loop then prints "Cmd: "
+lines, the right margin is set to 0x1D (29) so messages stay to the left of the status. 0x5203 increments the column
+and then `cmp`s the right margin against it (`jb` wraps). With right =
+0x1D, characters occupy columns 0..=29 and wrap on the increment to 30,
+so a full line sits flush against the status labels at column 30 (for
+example "Killed--Go" immediately followed by "Food="). 0x53EB then moves
+the cursor to (0, 23). Scrolls (driver 0x33) use that 0x1D margin, so
+columns 30–39 are not scrolled; the engine overlays the status each frame
+so the numbers stay current. On maps other than dungeons the loop then prints "Cmd: "
 (0x0A7E, string at 0x0A81) at that cursor. The dungeon loop 0x29C0 also
 prints "Cmd: " after the same status redraw. A direction prompt continues
 on the same line ("Attack--"); there is no new "Cmd: " and no CR until
@@ -2026,7 +2032,7 @@ measured. 0x5EED (used only by the unused 0x610D routine) is a tighter
   (~73 Hz), 0x0500 ticks. Paralysis (not the Legs/Arms lines) and the
   missing Brass Button line. Phrase indices 1 and 2 exist as data but
   have no callers. A periodic 0x60C7 also fires in the command-wait
-  loop (0x0AE3) when DS:0x13 is 0x26; that idle tick is not yet hooked.
+  loop (0x0AE3) when DS:0x13 is 0x26 (a plane); the engine plays this once per render-poll period while the command wait is idle.
 * 0x5FA9 sweep: AX start, BX end, CX step, DX slice count, BP duration
   (halved for the 0x5ED2 tick count). A step of 0xFFFF is rewritten to
   1 and the sweep starts at the end, downward. Wrappers:
@@ -2044,11 +2050,21 @@ the device is best-effort: a missing output stays silent. The host maps
 the messages and combat results at the measured call sites (a trap
 plays 0x603B then 0x60F2 four times; an overworld HIT!!! plays 0x61E0,
 0x60D7 and 0x61A6; a dungeon "Hit!" plays 0x60D7 alone; a miss plays
-0x61E0 twice). 0x60AC and the space-loop 0x5ED2 (CX=1) clicks are not
-yet hooked. Theme selection (`EGATHEME`) is still open.
+0x61E0 twice). 0x60AC is hooked at the Fire "Direct-" prompt (CS:35ED).
+Two other 0x60AC sites (a planet-only loop at CS:0BB9 and a comparison
+at CS:1354) are not yet identified well enough to hook. The space-loop
+0x5ED2 (CX=1) click at CS:6C4C / 726B is played once per space frame.
+The command-wait idle tick at 0x0AE3 plays 0x60C7 (phrase 0) when
+DS:0x13 is 0x26 (a plane), once per render-poll period. Theme
+selection is done by the Upgrade's `u2cfg`, which installs the chosen
+`EGATHEME.*` / `CGATHEME.*` / `VGATHEME.*` files into the game folder;
+`ULTIMAII.EXE` only opens `EGATILES` and the pictures, and so does the
+engine. The owned `U2.CFG` names `ALT` but the folder `EGATILES` does
+not match `EGATHEME.ALT`; the engine follows the EXE and reads the
+game-folder files, not the unused theme directory.
 
 **Message-area fixture.** Play-screen messages use rows 20–23, attribute
-0, right margin 0x1D. A unit fixture writes several scrolled lines
+0, right margin 0x1D (columns 0..=29, flush with status at 30). A unit fixture writes several scrolled lines
 (including a longer clue-length sentence) and checks that ink stays in
 those rows, every Put uses attribute 0, and scrolls use margin 0x1D. The
 status column is overlaid separately. Ending text still uses attribute 15

@@ -120,7 +120,7 @@ def run(app, original):
         until(lambda: '+300 hits.' in title())
         assert 'Hits:5299' in title() and 'Gold:9944' in title(), title()
         keys('o')
-        until(lambda: 'Offer gold-direction?' in title())
+        until(lambda: 'Offer gold direct-' in title())
         before = title()
         keys('Escape', 'q')
         assert title() == before

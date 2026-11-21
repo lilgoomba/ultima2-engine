@@ -1175,6 +1175,10 @@ fn drain_printed(st: &mut PlayState, exe: &Exe, log: &mut std::collections::VecD
             u2_assets::items::Out::Char(c) => bytes.push(c),
         }
     }
+    // Dungeon letters (and the 0x29C0 loop) emit "Cmd: " in the printed
+    // stream; the host already drew that prompt while idle. Skip a leading
+    // duplicate so the line does not read "Cmd: Cmd: Ignite Torch".
+    let bytes = if bytes.starts_with(b"Cmd: ") && st.text.current_line() == b"Cmd: " { bytes[5..].to_vec() } else { bytes };
     if !bytes.is_empty() {
         st.text.text(&bytes);
     }
@@ -1412,6 +1416,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut log = std::collections::VecDeque::new();
     let mut line_open = false;
     let mut cmd_prompted = false;
+    let mut last_plane_tick = std::time::Instant::now();
     let mut observer = Observer::from_env();
     // The options menu (F1): open over the game, which waits meanwhile.
     let mut menu: Option<OptionsMenu> = None;
@@ -1445,6 +1450,17 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         if play_idle && !cmd_prompted {
             st.text.text(b"Cmd: ");
             cmd_prompted = true;
+        }
+        // 0x0AE3: after 256 key polls in the command wait, a plane (DS:0x13 =
+        // 0x26) plays 0x60C7 (phrase 0), then the frame render and the usual
+        // delays. The host plays that tick once per render-poll period.
+        if play_idle && st.transport == u2_assets::rules::TransportKind::Plane {
+            let now = std::time::Instant::now();
+            let period = q.scaled(flight_pace.period, Wait::Poll);
+            if now >= last_plane_tick + period {
+                speaker.play(u2_assets::speaker::Effect::Phrase0);
+                last_plane_tick = now;
+            }
         }
         st.text.compact();
         let modal = if menu.is_some() {
@@ -1902,6 +1918,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         while st.space.is_some() && now >= next_space_poll && batch > 0 {
             let key = if st.space.as_ref().is_some_and(|s| s.reads_key()) { space_keys.pop_front() } else { None };
             let r = st.space_poll(key);
+            // CS:6C4C / 726B: 0x5ED2 with CX=1 once per space frame.
+            speaker.play(u2_assets::speaker::Effect::SpaceClick);
             apply_play(speaker, g, &mut st, r);
             let period = q.scaled(space_pace.period, space_wait(&st));
             next_space_poll += period;

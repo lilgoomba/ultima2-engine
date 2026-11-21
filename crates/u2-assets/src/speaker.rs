@@ -57,6 +57,8 @@ pub enum Effect {
     Magic,
     /// 0x61E0. "Attack--" and "--Miss".
     Swing,
+    /// Space-loop 0x5ED2 with CX=1 (one tick, a click).
+    SpaceClick,
 }
 
 impl Effect {
@@ -72,6 +74,8 @@ impl Effect {
             Effect::Force => sweep(0x2F8, 0x320, 0xFFFF, 0x50, 0xF00),
             Effect::Magic => sweep(0x492, 0x4C0, 0xFFFF, 0x5C, 0xB00),
             Effect::Swing => sweep(0x400, 0x1000, 1, 0x200, 0x80),
+            // Mid-range of the CS:726B random period (0x100 + (rnd & 0x1F00)).
+            Effect::SpaceClick => vec![Tone { divisor: 0x1000, ticks: 1 }],
         }
     }
 }
@@ -195,6 +199,10 @@ pub fn effects_for(message: &str, combat_hit: Option<bool>) -> Vec<Effect> {
     if m.contains("ARGH! A trap!") {
         return vec![Effect::Trap, Effect::Protect, Effect::Protect, Effect::Protect, Effect::Protect];
     }
+    // 0x60AC, immediately after "Fire Direct-" and before the direction key.
+    if m.contains("Fire Direct-") {
+        return vec![Effect::Sweep60ac];
+    }
     if m.contains("Need wand or staff!") || m.contains("No spell!") || m.contains("Failed!") {
         return vec![Effect::CastFail];
     }
@@ -306,6 +314,7 @@ mod tests {
         assert_eq!(effects_for("Need wand or staff!", None), vec![Effect::CastFail]);
         assert_eq!(effects_for("Attack--Pass", None), vec![Effect::Beep]);
         assert_eq!(effects_for("Pass", None), vec![]);
+        assert_eq!(effects_for("Fire Direct-", None), vec![Effect::Sweep60ac]);
         assert_eq!(effects_for("", Some(true)), vec![Effect::Swing, Effect::Hit, Effect::Force]);
     }
 

@@ -1066,25 +1066,21 @@ impl PlayState {
                 TurnResult::Service { kind: crate::services::ServiceKind::Npc { cell: npc.cell, behavior: self.monsters.behavior(i) } }
             }
             shops::ShopTarget::None => {
-                self.show("No response (dungeon/space transactions remain unsupported).");
+                self.show("Funny, no response!");
                 TurnResult::Blocked
             }
         }
     }
 
-    /// O pays an adjacent active NPC, not a counter. Dungeon/space command
-    /// routing is not covered by the overhead reference study.
+    /// O pays an adjacent active NPC, not a counter. The prompt is the
+    /// original "Offer gold direct-"; no target prints "Offer to whom?".
     pub fn offer(&mut self) -> TurnResult {
         if !self.alive() {
             return TurnResult::Dead;
         }
         self.movement_phase = false;
-        if self.in_dungeon() {
-            self.show("Dungeon offering is not implemented.");
-            return TurnResult::Blocked;
-        }
         self.pending = Some(PendingCmd::Offer);
-        self.show("Offer gold-direction?");
+        self.show("Offer gold direct-");
         TurnResult::NeedDirection
     }
 
@@ -1306,6 +1302,13 @@ impl PlayState {
     }
 
     pub fn finish_yell(&mut self) -> TurnResult {
+        if self.in_dungeon() {
+            return self.crawl_turn(|c, p, r, sl, _, t| {
+                let mut o = crate::crawl::TurnOut::default();
+                let end = c.finish(p, r, sl, false, &mut o, t);
+                (end, o)
+            });
+        }
         self.printed.push(crate::items::Out::Char(0x0D));
         self.consume_food(0);
         TurnResult::Passed

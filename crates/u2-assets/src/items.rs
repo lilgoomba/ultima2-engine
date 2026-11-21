@@ -624,6 +624,21 @@ mod tests {
     }
 
     #[test]
+    fn steal_on_a_planet_or_below_ground_is_no_luck() {
+        // S is a shop crime (types 1–2). Types 0, 4 and 5 have no type 4/5
+        // rows in the 7,600-row fixture, but the same handler exits through
+        // "No luck!" before the stock tables (the map-type gate is 1 | 2).
+        for typ in [0u8, 4, 5] {
+            let mut s = state(typ);
+            s.player[p::CLASS] = 3;
+            let before = s.player.clone();
+            assert_eq!(s.steal(1, 0), End::Turn);
+            assert!(s.out.contains(&Out::Msg(msg::NO_LUCK)));
+            assert_eq!(s.player, before);
+        }
+    }
+
+    #[test]
     fn negate_and_ignite_use_bcd_counts() {
         let mut s = state(0);
         s.player[p::COIN] = 0x10;

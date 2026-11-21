@@ -68,6 +68,18 @@ impl TextWriter {
         self.col = col;
         self.row = row;
     }
+    /// Bytes currently on this row, columns 0..col, from the ops list.
+    pub fn current_line(&self) -> Vec<u8> {
+        let mut line = vec![b' '; self.col as usize];
+        for op in &self.ops {
+            if let TextOp::Put { col, row, ch, .. } = *op {
+                if row == self.row && (col as usize) < line.len() {
+                    line[col as usize] = ch;
+                }
+            }
+        }
+        line
+    }
 }
 
 impl Default for TextWriter {
@@ -450,6 +462,44 @@ mod tests {
     }
 
     #[test]
+    fn wrap_at_play_margin_uses_columns_0_through_29() {
+        // 0x5203: after inc col, cmp right,col / jb CR. Right 0x1D therefore
+        // draws columns 0..=29 and wraps on the increment to 30, flush with
+        // the status labels at column 30.
+        let mut w = TextWriter::message_area();
+        w.at(0, 23);
+        w.text(b"012345678901234567890123456789X");
+        let cols: Vec<u8> = w
+            .ops
+            .iter()
+            .filter_map(|o| match *o {
+                TextOp::Put { row: 23, col, ch: b'X', .. } => Some(col),
+                _ => None,
+            })
+            .collect();
+        assert!(w.ops.iter().any(|o| matches!(o, TextOp::Scroll { right: PLAY_RIGHT })));
+        assert_eq!(cols, vec![0], "the 31st character wraps to column 0 of the next message row, never column 30");
+        assert!(cols.iter().all(|&c| c < 30));
+        let last_on_23: Option<u8> = w
+            .ops
+            .iter()
+            .filter_map(|o| match *o {
+                TextOp::Put { row: 23, col, ch, .. } if ch != b'X' => Some(col),
+                _ => None,
+            })
+            .max();
+        assert_eq!(last_on_23, Some(29));
+        let xcol: Vec<(u8, u8)> = w
+            .ops
+            .iter()
+            .filter_map(|o| match *o {
+                TextOp::Put { row, col, ch: b'X', .. } => Some((row, col)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(xcol, vec![(23, 0)]);
+    }
+
     fn status_ops_puts_labels_and_four_bcd_digits() {
         let ops = status_ops([0x04, 0x00], [0x00, 0x14], [0x00, 0x00], [0x12, 0x34], true);
         let line = |row: u8| -> String {
