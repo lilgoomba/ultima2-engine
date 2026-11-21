@@ -1469,9 +1469,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             && st.alive();
         if play_idle && !cmd_prompted {
             st.text.text(b"Cmd: ");
-            // Each new prompt is a fresh command line; clear so a repeated
-            // direction echo ("East" after "East") is drawn again.
-            st.message.clear();
+            // Do not clear st.message here: the window title (and the
+            // playtest harness) still carries the finished command until
+            // the next show(). try_move clears before a new direction echo.
             cmd_prompted = true;
         }
         // 0x0AE3: after 256 key polls in the command wait, a plane (DS:0x13 =
