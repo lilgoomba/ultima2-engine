@@ -5,6 +5,7 @@
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::pixels::PixelFormatEnum;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -60,8 +61,8 @@ original game; F4 toggles turbo. They are kept in
 ~/.config/ultima2-engine/config.toml, never in PLAYER (see ENHANCEMENTS.md).
 Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
-shows the title menu: P plays the saved game, C generates a character (D, the
-demonstration, is not implemented). Alt-R restarts from the save, Alt-M returns
+shows the intro and the title menu: P plays the saved game, C generates a
+character, D runs the demonstration. Alt-R restarts from the save, Alt-M returns
 to the title, Alt-X quits. Step into a door;
 P waits without food cost.
 --preview opens the scrollable map viewer. For a demo without game files:
@@ -486,22 +487,144 @@ fn menu_event(menu: &mut OptionsMenu, settings: &mut Settings, k: Keycode) -> bo
 }
 
 /// Title menu / generation screen loop. The text screen is shown in the
-/// window title (presentation stand-in: no original font is available).
-fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd, settings: &mut Settings) -> Result<u2_assets::generation::Outcome, String> {
+/// Composite a 320×200 RGB frame: optional full-screen picture (EGA preferred,
+/// otherwise CGA) with text ops drawn on top. Text uses the EGA palette and the
+/// driver's attribute table; pixels the text did not touch keep the picture.
+fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMode)>, ops: &[u2_assets::text::TextOp], colours: &[u8; 8]) -> Vec<u8> {
+    let mut rgb = vec![0u8; 320 * 200 * 3];
+    if let Some((img, mode)) = picture {
+        let pal: [[u8; 3]; 16] = match *mode {
+            VideoMode::Ega => EGA_PALETTE,
+            VideoMode::Cga => cga_as_16(&CGA_PALETTE_1_LOW),
+        };
+        for (i, &px) in img.pixels.iter().enumerate() {
+            rgb[i * 3..i * 3 + 3].copy_from_slice(&pal[px as usize & 15]);
+        }
+    }
+    let mut idx = vec![0xffu8; 320 * 200];
+    u2_assets::text::render_into(ops, colours, &mut idx);
+    for (i, &v) in idx.iter().enumerate() {
+        if v != 0xff {
+            rgb[i * 3..i * 3 + 3].copy_from_slice(&EGA_PALETTE[v as usize & 15]);
+        }
+    }
+    rgb
+}
+
+fn present_rgb(ui: &mut Ui, tex: &mut sdl2::render::Texture, rgb: &[u8], status: &str) -> Result<(), String> {
+    debug_assert_eq!((ui.fb_w, ui.fb_h), (320, 200));
+    tex.update(None, rgb, 320 * 3).map_err(|e| e.to_string())?;
+    ui.canvas.clear();
+    ui.canvas.copy(tex, None, None)?;
+    ui.canvas.present();
+    ui.canvas.window_mut().set_title(status).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn load_intro_pictures(g: &GameDir) -> HashMap<String, (u2_assets::pictures::IndexedImage, VideoMode)> {
+    let mut pictures = HashMap::new();
+    for stem in u2_assets::intro::DEMO_STEMS.iter().copied().chain(std::iter::once(u2_assets::intro::DRAGON_STEM)) {
+        if let Ok(img) = g.load_screen_picture(stem) {
+            pictures.insert(stem.to_string(), img);
+        }
+    }
+    pictures
+}
+
+/// Intro and D)emonstration (SPEC §10, §23). Escape returns to the title;
+/// any other key ends the current wait. F1/F4 remain engine keys.
+fn show_intro(
+    ui: &mut Ui,
+    intro: &mut u2_assets::intro::Intro,
+    texts: &u2_assets::intro::IntroTexts,
+    pictures: &HashMap<String, (u2_assets::pictures::IndexedImage, VideoMode)>,
+    colours: &[u8; 8],
+    settings: &mut Settings,
+) -> Result<u2_assets::generation::Outcome, String> {
     use u2_assets::generation::Outcome;
-    let blank = vec![0u8; (ui.fb_w * ui.fb_h * 3) as usize];
+    use u2_assets::intro::Step;
     let tc = ui.canvas.texture_creator();
-    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, ui.fb_w, ui.fb_h).map_err(|e| e.to_string())?;
+    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
+    let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
+    let mut menu: Option<OptionsMenu> = None;
+    loop {
+        let ops = intro.text_ops(texts);
+        let picture = intro.picture_stem().and_then(|s| pictures.get(s));
+        let rgb = composite_screen(picture, &ops, colours);
+        let labels: Vec<String> = intro.lines(texts).into_iter().map(|l| String::from_utf8_lossy(&l.text).trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let shown = if menu.is_some() { "Options (F1)".to_string() } else { labels.join(" | ") };
+        let wait = settings.qol.scaled(u2_assets::intro::TICK * intro.wait_ticks(), Wait::Message);
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            if let Some(m) = menu.as_ref() {
+                text_tex.update(None, &text_frame(&m.draw(), colours, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+                ui.canvas.clear();
+                ui.canvas.copy(&text_tex, None, None)?;
+                ui.canvas.present();
+                ui.canvas.window_mut().set_title("ultima2-engine  Options (F1)").map_err(|e| e.to_string())?;
+            } else {
+                present_rgb(ui, &mut tex, &rgb, &format!("ultima2-engine  {shown}"))?;
+            }
+            let mut skip = false;
+            let mut to_title = false;
+            let mut exit = false;
+            for ev in ui.events.poll_iter() {
+                match ev {
+                    Event::Quit { .. } => exit = true,
+                    Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
+                        if !menu_event(menu.as_mut().expect("open"), settings, k) {
+                            menu = None;
+                        }
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::F1), .. } => menu = Some(OptionsMenu::new(settings.qol)),
+                    Event::KeyDown { keycode: Some(Keycode::F4), .. } => { settings.toggle_turbo(); }
+                    Event::KeyDown { keycode: Some(k), keymod, .. } => {
+                        let Some(key) = bios_key(k, keymod) else { continue };
+                        match u2_assets::generation::hotkey(key) {
+                            Some(u2_assets::generation::Hotkey::Exit) => exit = true,
+                            Some(u2_assets::generation::Hotkey::Restart) => to_title = true,
+                            Some(u2_assets::generation::Hotkey::Reload) => { /* consumed; intro does not play */ }
+                            None if key.ascii == 0x1B => to_title = true,
+                            None => skip = true,
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if exit {
+                return Ok(Outcome::Exit);
+            }
+            if to_title {
+                return Ok(Outcome::Restart);
+            }
+            if menu.is_none() && (skip || std::time::Instant::now() >= deadline) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        match intro.advance() {
+            Step::Show => {}
+            Step::Title => return Ok(Outcome::Restart),
+        }
+    }
+}
+
+/// Title menu and generation, drawn in the 320×200 window (SPEC §23).
+fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd, settings: &mut Settings, colours: &[u8; 8]) -> Result<u2_assets::generation::Outcome, String> {
+    use u2_assets::generation::Outcome;
+    let tc = ui.canvas.texture_creator();
+    let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
     let mut text_tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
     let mut menu: Option<OptionsMenu> = None;
     loop {
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         ui.canvas.clear();
         if let Some(m) = menu.as_ref() {
-            text_tex.update(None, &text_frame(&m.draw(), &DEFAULT_TEXT_COLOURS, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            text_tex.update(None, &text_frame(&m.draw(), colours, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
             ui.canvas.copy(&text_tex, None, None)?;
         } else {
-            tex.update(None, &blank, ui.fb_w as usize * 3).map_err(|e| e.to_string())?;
+            let rgb = composite_screen(None, &fe.screen.ops(), colours);
+            tex.update(None, &rgb, 320 * 3).map_err(|e| e.to_string())?;
             ui.canvas.copy(&tex, None, None)?;
         }
         ui.canvas.present();
@@ -534,21 +657,34 @@ fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::
     }
 }
 
-/// Original start-up flow (SPEC §23): title menu, P plays the saved game,
-/// C generates a character; no saved character asks to create one.
+/// Original start-up flow (SPEC §23): intro, title menu, P plays the saved
+/// game, C generates a character, D runs the demonstration; no saved character
+/// asks to create one.
 fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     use u2_assets::generation::{FrontEnd, Outcome, Texts};
     let mode = a.mode.or_else(|| g.detect_video_mode()).ok_or("no EGATILES / CGATILES found")?;
     let tiles = g.load_tiles(mode).map_err(|e| e.to_string())?;
-    let texts = Texts::from_exe_bytes(&g.read("ULTIMAII.EXE").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let exe = g.read("ULTIMAII.EXE").map_err(|e| e.to_string())?;
+    let texts = Texts::from_exe_bytes(&exe).map_err(|e| e.to_string())?;
+    let intro_texts = u2_assets::intro::IntroTexts::from_exe_bytes(&exe).map_err(|e| e.to_string())?;
+    let pictures = load_intro_pictures(g);
+    let colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
     // Original layout (SPEC §27): 20×10 tiles = 320×160 viewport plus the
     // 40-pixel (rows 20..=24) text window, making a 320×200 screen.
     let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale)?;
     let mut settings = Settings::load(a);
     // Testing overrides (--map, --start, --screenshot) go straight to play.
     let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
+    let mut show_startup_intro = !play;
     loop {
         let (saved, template) = g.player_records().map_err(|e| e.to_string())?;
+        if show_startup_intro {
+            show_startup_intro = false;
+            match show_intro(&mut ui, &mut u2_assets::intro::Intro::startup(), &intro_texts, &pictures, &colours, &mut settings)? {
+                Outcome::Exit => return Ok(()),
+                _ => {}
+            }
+        }
         let mut fe = if play {
             match FrontEnd::play_check(&texts, &saved, &template) {
                 Some(fe) => fe,
@@ -568,14 +704,20 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
         } else {
             FrontEnd::title(&texts, &saved, &template)
         };
-        match front_end(&mut ui, &texts, &mut fe, &mut settings)? {
+        match front_end(&mut ui, &texts, &mut fe, &mut settings, &colours)? {
             Outcome::Exit => return Ok(()),
             Outcome::Created => {
                 g.write_new_character(&fe.record).map_err(|e| e.to_string())?;
                 play = true;
             }
             Outcome::Play => play = true,
-            Outcome::Restart | Outcome::Demo | Outcome::Continue => play = false,
+            Outcome::Demo => {
+                match show_intro(&mut ui, &mut u2_assets::intro::Intro::demonstration(), &intro_texts, &pictures, &colours, &mut settings)? {
+                    Outcome::Exit => return Ok(()),
+                    _ => play = false,
+                }
+            }
+            Outcome::Restart | Outcome::Continue => play = false,
         }
     }
 }

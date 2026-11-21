@@ -218,8 +218,14 @@ pub fn text_colours(driver: &[u8]) -> Option<[u8; 8]> {
 /// Text screen pixels (320×200 palette indices): the ops applied in order to
 /// a cleared screen; scrolls move rows 20..=23 up within columns 0..=right.
 pub fn render(ops: &[TextOp], colours: &[u8; 8]) -> Vec<u8> {
+    let mut px = vec![0u8; 320 * 200];
+    render_into(ops, colours, &mut px);
+    px
+}
+
+/// Draw `ops` into an existing 320×200 index buffer (for captions over a picture).
+pub fn render_into(ops: &[TextOp], colours: &[u8; 8], px: &mut [u8]) {
     const W: usize = 320;
-    let mut px = vec![0u8; W * 200];
     for op in ops {
         match *op {
             TextOp::Put { col, row, ch, attr } => {
@@ -229,9 +235,14 @@ pub fn render(ops: &[TextOp], colours: &[u8; 8]) -> Vec<u8> {
                 }
                 let glyph = crate::font8x8::FONT8X8[(ch & 0x7F) as usize];
                 let c = colours[attr as usize & 7];
+                // Attribute 7 inverts the cell (SPEC §28). Attribute 15 (the
+                // message window) also maps to table index 7 but is not described
+                // as inverse, so only the exact attribute byte 7 is inverted.
+                let invert = attr == 7;
+                let (fg, bg) = if invert { (0, c) } else { (c, 0) };
                 for (dy, bits) in glyph.iter().enumerate() {
                     for dx in 0..8 {
-                        px[(y0 + dy) * W + x0 + dx] = if bits >> dx & 1 != 0 { c } else { 0 };
+                        px[(y0 + dy) * W + x0 + dx] = if bits >> dx & 1 != 0 { fg } else { bg };
                     }
                 }
             }
@@ -246,7 +257,6 @@ pub fn render(ops: &[TextOp], colours: &[u8; 8]) -> Vec<u8> {
             }
         }
     }
-    px
 }
 
 #[cfg(test)]
@@ -294,5 +304,37 @@ mod tests {
         assert_eq!((w.col, w.row, w.attr, w.right), (29, 23, 15, 0x28));
         let nscroll = w.ops.iter().filter(|o| matches!(o, TextOp::Scroll { right: 0x28 })).count();
         assert_eq!(nscroll, 9, "two CRs in DEAD plus trailing, then FORCE/SAVED");
+    }
+
+    #[test]
+    fn attribute_7_inverts_the_cell_but_attribute_15_stays_white_on_black() {
+        let colours = [1, 2, 3, 4, 5, 6, 7, 15];
+        let inv = render(&[TextOp::Put { col: 0, row: 0, ch: b'A', attr: 7 }], &colours);
+        let ink = render(&[TextOp::Put { col: 0, row: 0, ch: b'A', attr: 15 }], &colours);
+        let glyph = crate::font8x8::FONT8X8[b'A' as usize];
+        // Pick a pixel that is on in 'A' and one that is off.
+        let mut on = None;
+        let mut off = None;
+        for (dy, bits) in glyph.iter().enumerate() {
+            for dx in 0..8 {
+                if bits >> dx & 1 != 0 {
+                    on = Some(dy * 320 + dx);
+                } else {
+                    off = Some(dy * 320 + dx);
+                }
+            }
+        }
+        let on = on.expect("glyph A has ink");
+        let off = off.expect("glyph A has a background pixel");
+        assert_eq!((inv[on], inv[off]), (0, 15), "attr 7: black ink on colour-table white");
+        assert_eq!((ink[on], ink[off]), (15, 0), "attr 15: white ink on black");
+    }
+
+    #[test]
+    fn render_into_writes_over_an_existing_picture() {
+        let mut px = vec![9u8; 320 * 200];
+        render_into(&[TextOp::Put { col: 0, row: 0, ch: b' ', attr: 5 }], &[11, 13, 15, 13, 12, 12, 9, 15], &mut px);
+        assert_eq!(px[0], 0, "a space blanks the 8×8 cell over the picture");
+        assert_eq!(px[8], 9, "pixels outside the cell are left alone");
     }
 }

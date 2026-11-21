@@ -487,16 +487,72 @@ repeated fill).
 **`PIC*.IDX`.** 200 bytes. The values are not a monotonic offset table.
 Layout: **UNKNOWN**. The engine keeps the raw 200 bytes.
 
-Which picture is shown when (title, town, dungeon, space, ending) is
-UNKNOWN pending a study of how `ULTIMAII.EXE` selects them.
+Which picture is shown when is described in §10.
 
 ---
 
 ## 10. Pictures (when they are shown)
 
-Which picture is shown when (title, town, dungeon, space, ending) is
-UNKNOWN pending a fuller study of how `ULTIMAII.EXE` selects them.
-See §9 for the pixel formats.
+See §9 for the pixel formats. Pictures are loaded at run time from the
+user's game files and are never packaged with the engine. Driver function
+0x2D (thunk 0x4E39, picture index in AL) is the loader; the engine prefers
+a `STEM.EGA` file when one exists and otherwise uses the CGA `STEM` file.
+The owned Upgrade copy has EGA files for `PICDRA`, `PICDNG` and `PICSPA`
+only. How `EGATHEME.*` chooses an alternate picture is still UNKNOWN.
+Which picture a town, dungeon, space or ending sequence shows during play
+is still UNKNOWN.
+
+**Start-up intro (file offsets 0x0330–0x0441).** After a clear that resets
+the text attribute (DS 0x23E) to 0, the program shows two text slides and
+then the dragon picture:
+
+1. "Origin" at (column 16, row 10) and "proudly presents" at (11, 12).
+2. "Part ][" at (16, 8), "of the #1 best selling" at (9, 10),
+   "fantasy role-playing game" at (7, 12), "by Lord British" at (12, 14).
+3. `PICDRA` (index 0).
+
+Each text slide waits through 0x888 (96 iterations of 0x4B96 plus a key
+poll). Escape (AX = 0xFF1B) goes to the title menu; any other key ends the
+wait early. After `PICDRA` the Upgrade's calibrated 0x0911 delay (index 8,
+five times) is zero (SPEC §22); the 5 × 0x2C00 busy loop is also
+negligible on a modern host, so the dragon is visible only briefly before
+the title, unless the demonstration loop flag (DS 0x239) is set.
+
+**Title menu (0x0442).** A clear, then the banner and the Type/Choice
+block already modelled in §23: "Ultima ][" at (15, 1) in attribute 1;
+"Revenge" at (16, 3), "of  the" at (16, 5) and "Enchantress" at (14, 7)
+in attribute 2; "(C)-1983,1989 by Lord British" at (6, 22) and
+"and Origin" at (15, 23) in attribute 2; then "Type -", the D/P/C lines
+and "Choice:" in attribute 0. There is no title picture. Any key other
+than D, P or C redraws the title.
+
+**D)emonstration (0x05AF).** D sets DS 0x239 to 1 and shows six full-screen
+pictures, each with two caption lines in attribute 5 (left from the title's
+key echo at 0x4B2B), then waits 0x88F (160 iterations of 0x4B96). Escape
+returns to the title; any other key skips the wait. After the wait, 0x558F
+clears rows 23 and 24. The slides are:
+
+| Index | File | Row 23 (column 0) | Row 24 column |
+|---|---|---|---|
+| 1 | `PICOUT` | Battle Strange Creatures | 0 |
+| 2 | `PICTWN` | Search for Clues in Careless Words | 2 |
+| 3 | `PICCAS` | Plead with Medieval Kings | 4 |
+| 4 | `PICDNG` | Traverse Deep Dark Deadly Dungeons | 1 |
+| 5 | `PICSPA` | Travel Throughout the Galaxy | 1 |
+| 6 | `PICMIN` | And Conquer Time Itself to Battle | 8 |
+
+(The second line of each pair is the companion caption at the column
+above.) After `PICMIN` the program jumps back to the first intro slide
+without clearing 0x239, so the intro and the six pictures loop until
+Escape. Alt-M in the engine still returns to the title menu without
+re-running the intro (existing restart behaviour).
+
+**0x4B96 timing.** When interrupt 0x65 AH=1 returns AL=1, 0x4B96 waits
+for one change of the DOS-time hundredths (int 21h AH=2C, DL) or a
+pending key — about 10 ms. Otherwise it is a no-op. The owned tree has
+no `SFX.DRV` / `SFXTIMED.DRV`; the engine still uses the timed period so
+the slides are visible (96 × 10 ms ≈ 0.96 s, 160 × 10 ms ≈ 1.60 s).
+F4 turbo and the message-delay option scale these waits as `Wait::Message`.
 
 ---
 
@@ -1454,8 +1510,8 @@ key through the normal key reader:
 * C runs generation and then loads the game;
 * any other key redraws the title.
 
-The key reader upper-cases letters. The engine reproduces the menu choices but
-not the intro pictures or the demonstration (presentation, not yet studied).
+The key reader upper-cases letters. The engine reproduces the intro, the title banner and menu, and the
+D)emonstration (pictures loaded from the user's files; §10).
 
 **Which PLAYER is read.** Loading prefers `PLAYER.U2/PLAYER` and falls back to
 the root `PLAYER`; writing always goes to `PLAYER.U2/PLAYER` (the folder is
@@ -1561,7 +1617,7 @@ under Xvfb: title, no-character prompt, generation, Q save, world reset,
 Replace/N, starvation death, ignored keys, Alt-R, Alt-M and Alt-X.
 
 **Not reproduced.** These remain open:
-* the intro, title pictures and demonstration;
+* (the intro, title banner and demonstration are in §10);
 * the bell sound, and the original font and screen layout (the engine shows
   the modelled text screen in the window title);
 * the scrolling message area around the death text;
@@ -1843,7 +1899,10 @@ with the current attribute (DS 0x23E) at (column, row); the column then
 advances, and past the right margin (DS 0x31) it wraps as a CR. The EGA
 driver maps attributes 0..7 through its table at offset 0xF9 (cyan, magenta,
 white, magenta, red, red, blue, white on the owned copy) and draws the BIOS
-ROM font; attribute 7 also inverts the cell. 0x53EB moves the cursor.
+ROM font; attribute 7 also inverts the cell. The engine inverts only when
+the attribute byte is exactly 7 (black glyphs on the table colour); attribute
+15, used by the message window, maps to the same table index but is drawn
+as white on black. 0x53EB moves the cursor.
 
 **Z)tats (0x4768).** Clears the screen, sets left margin 1 and right margin
 38, and prints: the name (attribute 2); "A Level", PLAYER 0x20 as BCD, Male

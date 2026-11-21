@@ -307,6 +307,18 @@ impl GameDir {
     pub fn load_ega_picture(&self, name: &str) -> Result<IndexedImage> {
         decode_ega_screen(&self.read(name)?)
     }
+
+    /// A full-screen picture, preferring `STEM.EGA` when that file exists and
+    /// falling back to the CGA `STEM` file. The original loader is driver
+    /// function 0x2D with picture index in AL (SPEC §10).
+    pub fn load_screen_picture(&self, stem: &str) -> Result<(IndexedImage, VideoMode)> {
+        let ega = format!("{stem}.EGA");
+        if self.find(&ega).is_some() {
+            Ok((self.load_ega_picture(&ega)?, VideoMode::Ega))
+        } else {
+            Ok((self.load_cga_picture(stem)?, VideoMode::Cga))
+        }
+    }
 }
 
 /// Preserve an existing DOS filename's case. Never leave a truncated save

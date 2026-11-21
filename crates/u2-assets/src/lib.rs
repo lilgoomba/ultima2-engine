@@ -54,6 +54,7 @@ pub mod battle;
 
 pub mod flight;
 pub mod generation;
+pub mod intro;
 pub mod items;
 
 pub mod cadence;

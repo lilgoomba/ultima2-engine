@@ -448,3 +448,42 @@ fn equipment_prompts_use_the_owned_executable_names_for_every_choice() {
         }
     }
 }
+
+#[test]
+fn intro_and_demo_strings_come_from_the_owned_exe() {
+    let Some(g) = game_dir() else { return };
+    let t = u2_assets::intro::IntroTexts::from_exe_bytes(&g.read("ULTIMAII.EXE").unwrap()).unwrap();
+    assert_eq!(t.origin, b"Origin");
+    assert_eq!(t.part, b"Part ][");
+    assert_eq!(t.ultima, b"Ultima ][");
+    assert_eq!(t.revenge, b"Revenge");
+    assert!(t.copyright.starts_with(b"(C)-1983,1989"));
+    assert_eq!(t.demo[0][0], b"        Battle Strange Creatures");
+    assert_eq!(t.demo[5][1], b"Minax the Enchantress");
+    let mut intro = u2_assets::intro::Intro::startup();
+    assert_eq!(intro.picture_stem(), None);
+    intro.advance();
+    intro.advance();
+    assert_eq!(intro.picture_stem(), Some("PICDRA"));
+    let demo = u2_assets::intro::Intro::demonstration();
+    assert_eq!(demo.picture_stem(), Some("PICOUT"));
+    assert_eq!(demo.lines(&t)[0].attr, 5);
+    assert_eq!(demo.lines(&t)[0].row, 0x17);
+}
+
+#[test]
+fn screen_pictures_prefer_ega_and_fall_back_to_cga() {
+    let Some(g) = game_dir() else { return };
+    if g.find("PICDRA.EGA").is_some() {
+        let (img, mode) = g.load_screen_picture("PICDRA").unwrap();
+        assert_eq!(mode, VideoMode::Ega);
+        assert_eq!((img.width, img.height), (SCREEN_W, SCREEN_H));
+        assert_eq!(img.pixels, g.load_ega_picture("PICDRA.EGA").unwrap().pixels);
+    }
+    if g.find("PICOUT").is_some() && g.find("PICOUT.EGA").is_none() {
+        let (img, mode) = g.load_screen_picture("PICOUT").unwrap();
+        assert_eq!(mode, VideoMode::Cga);
+        assert_eq!(img.pixels, g.load_cga_picture("PICOUT").unwrap().pixels);
+    }
+    assert!(g.load_screen_picture("PICNOPE").is_err(), "a missing picture must fail closed");
+}

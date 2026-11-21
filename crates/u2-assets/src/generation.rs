@@ -32,6 +32,12 @@ pub mod off {
     pub const TITLE_TYPE: usize = 0x04F0;
     pub const TITLE_CHOICES: [usize; 3] = [0x0504, 0x052B, 0x0557];
     pub const TITLE_PROMPT: usize = 0x0581;
+    pub const TITLE_ULTIMA: usize = 0x0453;
+    pub const TITLE_REVENGE: usize = 0x046A;
+    pub const TITLE_OF_THE: usize = 0x047F;
+    pub const TITLE_ENCHANTRESS: usize = 0x0494;
+    pub const TITLE_COPYRIGHT: usize = 0x04AD;
+    pub const TITLE_AND_ORIGIN: usize = 0x04D8;
     /// Name table read by the summary printer (CS 0x4C60).
     pub const NAME_TABLE: usize = 0x4E60;
     /// Four (scan code, translated byte) pairs used by the key reader.
@@ -61,6 +67,12 @@ pub struct Texts {
     pub title_type: Vec<u8>,
     pub title_choices: [Vec<u8>; 3],
     pub title_prompt: Vec<u8>,
+    pub title_ultima: Vec<u8>,
+    pub title_revenge: Vec<u8>,
+    pub title_of_the: Vec<u8>,
+    pub title_enchantress: Vec<u8>,
+    pub title_copyright: Vec<u8>,
+    pub title_and_origin: Vec<u8>,
     key_table: [(u8, u8); 4],
     /// CS segment image (load image, zero padded to 64 KiB) for the summary
     /// name table, which the original indexes without bounds.
@@ -104,6 +116,12 @@ impl Texts {
             title_type: inline(off::TITLE_TYPE)?,
             title_choices: [inline(off::TITLE_CHOICES[0])?, inline(off::TITLE_CHOICES[1])?, inline(off::TITLE_CHOICES[2])?],
             title_prompt: inline(off::TITLE_PROMPT)?,
+            title_ultima: inline(off::TITLE_ULTIMA)?,
+            title_revenge: inline(off::TITLE_REVENGE)?,
+            title_of_the: inline(off::TITLE_OF_THE)?,
+            title_enchantress: inline(off::TITLE_ENCHANTRESS)?,
+            title_copyright: inline(off::TITLE_COPYRIGHT)?,
+            title_and_origin: inline(off::TITLE_AND_ORIGIN)?,
             key_table: [(k[0], k[1]), (k[2], k[3]), (k[4], k[5]), (k[6], k[7])],
             code,
         })
@@ -319,6 +337,21 @@ impl Screen {
     pub fn lines(&self) -> Vec<String> {
         self.cells.iter().map(|r| r.iter().map(|&(c, _)| if (0x20..0x7F).contains(&c) { c as char } else { ' ' }).collect::<String>().trim_end().to_string()).collect()
     }
+
+    /// Drawn cells as text ops. Spaces in attribute 0 (the cleared background)
+    /// are omitted so a picture under a demonstration caption stays visible
+    /// outside the printed lines; spaces in any other attribute are kept.
+    pub fn ops(&self) -> Vec<crate::text::TextOp> {
+        let mut ops = Vec::new();
+        for (r, row) in self.cells.iter().enumerate() {
+            for (c, &(ch, attr)) in row.iter().enumerate() {
+                if ch != b' ' || attr != 0 {
+                    ops.push(crate::text::TextOp::Put { col: c as u8, row: r as u8, ch, attr });
+                }
+            }
+        }
+        ops
+    }
 }
 
 /// x86 DAA after an 8-bit add.
@@ -378,7 +411,7 @@ enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Continue,
-    /// Demonstration chosen on the title menu (not implemented).
+    /// Demonstration chosen on the title menu (SPEC §10, §23).
     Demo,
     /// Load the saved game and play (title P, or Alt-R).
     Play,
@@ -417,7 +450,7 @@ impl FrontEnd {
         FrontEnd { screen: Screen::default(), record: record(saved), saved: record(saved), template: record(template), points: 0x90, phase: Phase::Title }
     }
 
-    /// The title menu (after the intro, which is not reproduced).
+    /// The title menu (after the intro, SPEC §23).
     pub fn title(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
         let mut f = FrontEnd::new(saved, template);
         f.draw_title(t);
@@ -455,6 +488,15 @@ impl FrontEnd {
 
     fn draw_title(&mut self, t: &Texts) {
         self.screen.clear();
+        crate::intro::paint_title_strings(
+            &mut self.screen,
+            &t.title_ultima,
+            &t.title_revenge,
+            &t.title_of_the,
+            &t.title_enchantress,
+            &t.title_copyright,
+            &t.title_and_origin,
+        );
         self.screen.at(0x0B, 5);
         self.screen.print(&t.title_type);
         for (i, s) in t.title_choices.iter().enumerate() {
@@ -781,6 +823,12 @@ mod tests {
             put(o, b"choice");
         }
         put(off::TITLE_PROMPT, b"Choice:");
+        put(off::TITLE_ULTIMA, b"Ultima");
+        put(off::TITLE_REVENGE, b"Revenge");
+        put(off::TITLE_OF_THE, b"of  the");
+        put(off::TITLE_ENCHANTRESS, b"Enchantress");
+        put(off::TITLE_COPYRIGHT, b"(C)");
+        put(off::TITLE_AND_ORIGIN, b"and Origin");
         e[off::KEY_TABLE..off::KEY_TABLE + 8].copy_from_slice(&[0x48, 0x0E, 0x50, 0x19, 0x4D, 0x05, 0x4B, 0x17]);
         e
     }
@@ -867,7 +915,12 @@ mod tests {
         assert_eq!(f.key(&t, Key::new(0x13, 0x1F)), Outcome::Continue, "Ctrl-S is consumed");
         assert_eq!(f.key(&t, Key::new(0, 0x13)), Outcome::Play);
         let mut title = FrontEnd::title(&t, &saved, &template);
+        assert!(title.screen.lines()[1].contains("Ultima"));
+        assert!(title.screen.lines()[3].contains("Revenge"));
+        assert_eq!(title.screen.cells[1][15].1, 1);
         assert_eq!(title.key(&t, Key::new(b'p', 0x19)), Outcome::Play);
+        assert_eq!(title.key(&t, Key::new(b'x', 0)), Outcome::Continue, "any other key redraws the title");
+        assert!(title.screen.lines()[1].contains("Ultima"));
         let mut dead = saved;
         dead[0x1B..0x24].fill(0x99);
         apply_death(&mut dead);
