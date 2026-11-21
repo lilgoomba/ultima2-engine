@@ -882,6 +882,13 @@ impl Crawl {
         sub2(player, p::HITS, damage)
     }
 
+    /// The 0x135F phase alone, used on dungeon entry after "Enter-Dungeon".
+    pub fn entry_phase(&mut self, player: &mut [u8], rng: &mut CombatRng, sleep: &mut u8, t: &Tables) -> (End, TurnOut) {
+        let mut o = TurnOut::default();
+        let end = self.phase(player, rng, sleep, &mut o, t);
+        (end, o)
+    }
+
     /// 0x6200: the view bytes, and with a lit torch the picture.
     pub fn render(&mut self, o: &mut TurnOut, t: &Tables) {
         if self.light != 0 {

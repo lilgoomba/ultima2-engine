@@ -1067,8 +1067,10 @@ fn render_space(space: &u2_assets::rocket::Space, colours: ([u8; 4], u8), palett
 /// The dungeon window (SPEC §25): the driver's plots at (16,16) in colour
 /// 15 and the monster picture as 4x4 blocks, on the 320x200 screen.
 fn crawl_frame(view: Option<&u2_assets::crawl::TurnOut>, tables: Option<&u2_assets::crawl::Tables>, palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
+    // Lines are plotted at (16,16) in the 320×160 map band (SPEC §25), not
+    // in a 320×200 buffer that is then squashed into 160 rows.
     const SW: usize = 320;
-    const SH: usize = 200;
+    const SH: usize = 160;
     let mut frame = vec![0u8; SW * SH];
     let mut put = |x: usize, y: usize, c: u8| {
         if x < SW && y < SH {

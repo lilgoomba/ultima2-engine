@@ -236,6 +236,12 @@ impl PlayState {
     /// intermediate prompt or failed world load. The binary owns this boundary.
     pub fn finish_turn(&mut self) {
         self.play_line_done = true;
+        // After "Cmd: " the original rotates the water tile 4 rows (ega.drv fn 5
+        // four times). Idle skip-redraw (DS:0x54E = 0xFF) hides that until a
+        // dirty blit; a move or map change reveals scroll 8+4N.
+        if !self.in_dungeon() {
+            self.water_scroll = self.water_scroll.wrapping_add(4);
+        }
         if !self.alive() || self.in_dungeon() || self.modal_active() {
             return;
         }
@@ -393,6 +399,7 @@ impl PlayState {
         if self.in_dungeon() {
             return self.crawl_key(crate::crawl::Key::Pass);
         }
+        self.show("Pass");
         if self.combat_status.sleep != 0 {
             return TurnResult::Passed;
         }
@@ -433,6 +440,9 @@ impl PlayState {
         self.message.clear();
         self.pending = None;
         self.movement_phase = false;
+        if !self.in_dungeon() {
+            self.show("Pass");
+        }
         if self.in_dungeon() {
             return self.crawl_key(crate::crawl::Key::Pass);
         }
@@ -449,6 +459,16 @@ impl PlayState {
         self.pending = None;
         if self.in_dungeon() {
             return self.move_dungeon(dx, dy);
+        }
+        let dir = match (dx.signum(), dy.signum()) {
+            (0, -1) => "North",
+            (0, 1) => "South",
+            (1, 0) => "East",
+            (-1, 0) => "West",
+            _ => "",
+        };
+        if !dir.is_empty() {
+            self.show(dir);
         }
         if self.combat_status.sleep != 0 {
             self.show("Asleep");
@@ -508,13 +528,17 @@ impl PlayState {
             GroundAttempt::Moved => {
                 self.player.set_pos(nx, ny);
                 self.movement_phase = !self.movement_phase;
-                self.show(if raw / 4 == 1 {
+                // show("") would wipe the direction echo ("North", ...) just printed.
+                let extra = if raw / 4 == 1 {
                     "Swamp: 5 hits lost."
                 } else if raw / 4 == 23 {
                     "Force field crossed (ring protects if owned)."
                 } else {
                     ""
-                });
+                };
+                if !extra.is_empty() {
+                    self.show(extra);
+                }
                 TurnResult::Moved
             }
         }
@@ -547,7 +571,17 @@ impl PlayState {
             if self.outdoors() {
                 self.overworld_stash = Some((self.map_id, self.map.clone(), self.monsters.clone()));
             }
-            self.show(format!("Entering {dest}"));
+            // The handler prints "Enter" then the place suffix on the same Cmd: line
+            // (file 0x358C + 0x3613..0x36F0: "-Village", "-Town", "-Castle", "-Tower", "-Dungeon").
+            let suffix = match terrain {
+                crate::map::Terrain::Village => "-Village",
+                crate::map::Terrain::Town => "-Town",
+                crate::map::Terrain::Castle => "-Castle",
+                crate::map::Terrain::Tower => "-Tower",
+                crate::map::Terrain::DungeonEntrance => "-Dungeon",
+                _ => "",
+            };
+            self.show(format!("Enter{suffix}"));
             TurnResult::NeedPlace { dest }
         } else if self.map_id.kind() == Some(MapKind::Town) {
             // E on an edge door / road also leaves a walled town.
@@ -582,7 +616,6 @@ impl PlayState {
                     if let Some((wx, wy)) = self.return_position.take() {
                         self.player.set_pos(wx, wy);
                     }
-                    self.show_line(format!("{}", dest));
                     return;
                 }
                 self.overworld_stash = Some((id, stashed, stashed_mon));
@@ -600,7 +633,6 @@ impl PlayState {
             let (x, y) = entry_square(&self.map);
             self.player.set_pos(x, y);
         }
-        self.show_line(format!("{}", dest));
     }
 
     /// Enter a dungeon (map type 5) or tower (4): the level file and its
@@ -615,7 +647,16 @@ impl PlayState {
         self.crawl_view = Some(crate::crawl::TurnOut::default());
         self.map_id = dest;
         self.pending = None;
-        self.show_line(format!("{}", dest));
+        // 0x0C33 then the dungeon phase (0x135F): "It's dark!" when unlit.
+        // A leading CR keeps that line off "Cmd: Enter-Dungeon".
+        if self.crawl_tables.is_some() {
+            self.printed.push(crate::items::Out::Char(0x0D));
+            let _ = self.dungeon_entry_phase();
+        }
+    }
+
+    fn dungeon_entry_phase(&mut self) -> TurnResult {
+        self.crawl_turn(|c, p, r, sl, _, t| c.entry_phase(p, r, sl, t))
     }
 
     /// One dungeon/tower command through `f`, then the dungeon phase. The
@@ -1403,7 +1444,11 @@ mod tests {
     fn walk_block_enter_food_and_wrap() {
         let (p, map) = grass_world();
         let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        assert_eq!(st.water_scroll, 8);
+        st.finish_turn();
+        assert_eq!(st.water_scroll, 12);
         assert_eq!(st.try_move(0, -1), TurnResult::Moved); // to (5,4) grass
+        assert_eq!(st.message, "North");
         assert_eq!((st.player.x(), st.player.y()), (5, 4));
         assert_eq!(st.player.food_hundredths(), 981);
         assert_eq!(st.turns, 1);
@@ -1417,7 +1462,7 @@ mod tests {
         assert_eq!(st.try_move(2, 0), TurnResult::Moved);
         assert_eq!((st.player.x(), st.player.y()), (7, 5));
         assert_eq!(st.enter(), TurnResult::NeedPlace { dest: MapId { group: MapGroup::X, number: 22 } });
-        assert!(st.message.contains("MAPX22"));
+        assert!(st.message.contains("Enter-Town"));
         assert_eq!(st.return_position, Some((7, 5)));
 
         st.player.set_pos(0, 0);

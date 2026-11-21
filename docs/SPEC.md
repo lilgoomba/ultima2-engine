@@ -208,8 +208,12 @@ A DOSBox-X pixel-diff of MAPX30 at (15, 25) confirmed left = 6, top = 20
 Water (tile 0) is drawn with a vertical wrap of 8 pixels relative to
 `EGATILES` as stored. Every water cell on an idle overworld frame used
 that same offset, and 0x4AAD skips redraw of unchanged cells (view-buffer
-bit 0x80), so the phase is stable while idle. How the offset advances on
-a dirty redraw (turns, etc.) is still being measured.
+bit 0x80), so the phase is stable while idle. After "Cmd: " the original
+calls ega.drv function 5 four times, rotating the water tile up by four
+rows (and function 6 once for the force-field tile, view 0x2E). Those
+RAM rotates are hidden while DS:0x54E is 0xFF; a dirty blit (a move or
+a new map) reveals scroll 8+4N after N completed command-wait cycles.
+The engine keeps `water_scroll` on that same 8+4N clock.
 
 ---
 
@@ -1764,7 +1768,7 @@ Implemented in `crates/u2-assets/src/crawl.rs`; compared with 4,000 original
 turns (`tests/dungeon_reference.rs`, opt-in `U2_DUNGEON_REFERENCE`). Offsets are
 file offsets (CS IP + 0x200); DS is at file 0x7610.
 
-**Entry.** E on a tower (tile 7, map ones digit 4) or dungeon entrance (tile 9,
+**Entry.** E prints "Enter" then "-Village", "-Town", "-Castle", "-Tower" or "-Dungeon" on the same Cmd: line; it does not print the map file name. A first dungeon phase then prints "It's dark!" when the torch is unlit. E on a tower (tile 7, map ones digit 4) or dungeon entrance (tile 9,
 digit 5) loads the level file (16 levels × 256 bytes) at DS 0x1800 and its MON
 file at DS 0x137. The party starts on level 0 at (5,5) facing east
 (dx,dy = 1,0); DS:0/1 hold x,y and DS:2/3 dx,dy. PLAYER 0x24/0x25 keeps the
@@ -1825,8 +1829,7 @@ draws and driver calls all match (3,601 turns, 397 deaths, 5 surface exits;
 lines, plot hash/count, monster draws and driver calls) matches the owned
 executions, including the MONSTERS + driver 0x24 picture. A unit fixture
 draws a walled corridor with a distance-2 creature and checks the monster
-call and plot stability. The engine still scales the 320×160 view into the
-play window rather than the original layout.
+call and plot stability. The first-person picture is plotted at (16, 16) in the 320×160 map band, colour 15; the message window stays in rows 20–23 and is not part of that scale.
 
 **Below-ground letters.** The 7,600-row item-command reference includes
 types 4 and 5 for G, I, U, V, N, H and J; those handlers match the
