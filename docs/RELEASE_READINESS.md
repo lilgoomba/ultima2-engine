@@ -156,7 +156,7 @@ Remaining stand-ins and presentation gaps (none of these are waived):
 - Flyover timing versus DOS/DOSBox is not measured (§22).
 - Intro, title banner and D demonstration are drawn in the 320×200 window from the user's PIC* / PIC*.EGA files and EXE strings. Glyphs are still the public-domain 8×8 font. The dragon after the text slides is brief on this Upgrade (calibrated delay is zero, §22). Wall-clock vs DOSBox is not measured.
 - Sound is not implemented.
-- Glyphs use a public-domain 8×8 font, not the BIOS/CGA font.
+- The original text font is the BIOS ROM 8×8, which is not in the game files or EXE. The engine loads an optional user dump (`FONT8X8` / `FONT.8X8` / `U2.FNT`) at run time and otherwise uses the public-domain font8x8_basic fallback.
 - Starfield is drawn 1:1 in the 256×128 field at (16,16) with the EGA driver’s four star colours and the centred ship plus (colour 8). Desktop review vs the original is still outstanding.
 - Message-area scrolling and long-clue presentation are not at parity.
 - Dungeon monster-picture output is not fixture-compared.
@@ -223,6 +223,6 @@ logs and checkpoint saves. On 20 Nov, `cargo test --workspace --locked`
 passed (219 tests, 0 failed; `LIBRARY_PATH` needed for the SDL2 linker
 symlink). All 12 packaged smokes passed on AppImage `aa1b986` after the
 playtest scripts were updated to the original wording (not engine bugs).
-Sound, fonts, and DOSBox wall-clock pacing measurement remain open. Ending text is on
+Sound and DOSBox wall-clock pacing measurement remain open. The original BIOS font is not in the game files; a user dump can be loaded at run time, otherwise the public-domain fallback is used. Ending text is on
 screen in the message window and the intro, demonstration and starfield are drawn from the user’s files (20 Nov 2026).
 Keep every step evidence-backed. Do not declare GO while stand-ins remain.

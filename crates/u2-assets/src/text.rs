@@ -218,13 +218,23 @@ pub fn text_colours(driver: &[u8]) -> Option<[u8; 8]> {
 /// Text screen pixels (320×200 palette indices): the ops applied in order to
 /// a cleared screen; scrolls move rows 20..=23 up within columns 0..=right.
 pub fn render(ops: &[TextOp], colours: &[u8; 8]) -> Vec<u8> {
+    render_with(ops, colours, &crate::font8x8::FONT8X8)
+}
+
+/// Like [`render`], with a caller-supplied 8×8 font (user dump or fallback).
+pub fn render_with(ops: &[TextOp], colours: &[u8; 8], font: &crate::font8x8::Font) -> Vec<u8> {
     let mut px = vec![0u8; 320 * 200];
-    render_into(ops, colours, &mut px);
+    render_into_with(ops, colours, &mut px, font);
     px
 }
 
 /// Draw `ops` into an existing 320×200 index buffer (for captions over a picture).
 pub fn render_into(ops: &[TextOp], colours: &[u8; 8], px: &mut [u8]) {
+    render_into_with(ops, colours, px, &crate::font8x8::FONT8X8);
+}
+
+/// Like [`render_into`], with a caller-supplied 8×8 font.
+pub fn render_into_with(ops: &[TextOp], colours: &[u8; 8], px: &mut [u8], font: &crate::font8x8::Font) {
     const W: usize = 320;
     for op in ops {
         match *op {
@@ -233,7 +243,7 @@ pub fn render_into(ops: &[TextOp], colours: &[u8; 8], px: &mut [u8]) {
                 if x0 + 8 > W || y0 + 8 > 200 {
                     continue;
                 }
-                let glyph = crate::font8x8::FONT8X8[(ch & 0x7F) as usize];
+                let glyph = font[(ch & 0x7F) as usize];
                 let c = colours[attr as usize & 7];
                 // Attribute 7 inverts the cell (SPEC §28). Attribute 15 (the
                 // message window) also maps to table index 7 but is not described

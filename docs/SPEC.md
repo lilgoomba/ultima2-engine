@@ -1934,5 +1934,14 @@ sexes, races, classes, ready items, counts and inventories (one in eight
 fully stocked): every drawn character's column, row, code and attribute
 matches in order. No run reached the scroll; the scroll is unit-tested only.
 
-**Provisional.** The glyphs are a public-domain 8×8 font (font8x8_basic),
-not the BIOS font; the 320×200 text screen is scaled into the play window.
+**Font.** The EGA driver writes each character through BIOS int 10h AH=9,
+after mapping attributes 0..7 through the 0xF9 table (0x47D). The glyphs
+themselves are the BIOS ROM 8×8 font, which is not in the game files, the
+EXE, or any driver on the owned copy, and is not packaged with the engine.
+Attribute 7 is inverted after the write by XOR 0x0F over the 8×8 cell
+(0x484), which for table colour 15 is black on white — the engine's invert
+of exact attribute 7. If the user places a 1,024- or 2,048-byte 8×8 dump
+(`FONT8X8`, `FONT.8X8` or `U2.FNT`) in the game folder, the engine loads it
+at run time (BIOS MSB-left rows, converted to bit-0-left). Otherwise it
+uses the public-domain font8x8_basic fallback. The 320×200 text screen is
+scaled into the play window.

@@ -319,6 +319,18 @@ impl GameDir {
             Ok((self.load_cga_picture(stem)?, VideoMode::Cga))
         }
     }
+
+    /// An optional user 8×8 font dump in the game folder. `None` if none is
+    /// present (the engine then uses the public-domain fallback). A file of
+    /// the wrong size fails closed.
+    pub fn load_user_font(&self) -> Result<Option<crate::font8x8::Font>> {
+        for name in crate::font8x8::USER_FONT_NAMES {
+            if self.find(name).is_some() {
+                return Ok(Some(crate::font8x8::from_bios_dump(&self.read(name)?)?));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Preserve an existing DOS filename's case. Never leave a truncated save

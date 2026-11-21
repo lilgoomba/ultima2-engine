@@ -1,8 +1,13 @@
-//! 8x8 glyphs for U+0000..U+007F from font8x8_basic.h by Daniel Hepper,
-//! released into the public domain (based on public-domain VGA fonts by
-//! Marcel Sondaar / IBM). The original game draws text with the BIOS ROM
-//! font, which is not available; this stand-in is a presentation choice.
-//! Bit 0 of each row byte is the leftmost pixel.
+//! 8×8 glyphs and a runtime loader for an optional user font (SPEC §28).
+//!
+//! The original draws text with the BIOS ROM font through the EGA driver's
+//! int 10h AH=9 path. That ROM is not in the game files or the EXE, and it
+//! is not packaged here. [`FONT8X8`] is the public-domain fallback
+//! (font8x8_basic.h by Daniel Hepper, based on public-domain VGA fonts by
+//! Marcel Sondaar). If the user places a 1,024- or 2,048-byte 8×8 dump
+//! (`FONT8X8`, `FONT.8X8` or `U2.FNT`) in the game folder, it is loaded at
+//! run time and never committed. BIOS dumps are MSB-left; this crate stores
+//! bit 0 as the leftmost pixel.
 pub const FONT8X8: [[u8; 8]; 128] = [
     [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
     [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
@@ -133,3 +138,51 @@ pub const FONT8X8: [[u8; 8]; 128] = [
     [0x6E, 0x3B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
     [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
 ];
+
+pub type Font = [[u8; 8]; 128];
+
+/// Names looked up, case-insensitively, in the user's game folder.
+pub const USER_FONT_NAMES: [&str; 3] = ["FONT8X8", "FONT.8X8", "U2.FNT"];
+
+/// Reverse the bits of a row so a BIOS-style MSB-left byte becomes bit-0-left.
+pub fn msb_row_to_lsb(row: u8) -> u8 {
+    row.reverse_bits()
+}
+
+/// A 1,024-byte (128 glyphs) or 2,048-byte (256 glyphs, first 128 used)
+/// BIOS-style dump. Wrong sizes fail closed.
+pub fn from_bios_dump(data: &[u8]) -> Result<Font, crate::error::AssetError> {
+    let rows = match data.len() {
+        1024 | 2048 => data,
+        n => {
+            return Err(crate::error::AssetError::BadSize { what: "8×8 font".into(), expected: "1024 or 2048".into(), got: n });
+        }
+    };
+    let mut font = [[0u8; 8]; 128];
+    for i in 0..128 {
+        for r in 0..8 {
+            font[i][r] = msb_row_to_lsb(rows[i * 8 + r]);
+        }
+    }
+    Ok(font)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bios_dump_reverses_rows_and_rejects_bad_sizes() {
+        assert!(from_bios_dump(&[0u8; 10]).is_err());
+        let mut d = vec![0u8; 1024];
+        // Glyph 'A' (0x41): one row 0b1000_0001 (MSB left: pixels 0 and 7).
+        d[0x41 * 8 + 2] = 0b1000_0001;
+        let font = from_bios_dump(&d).unwrap();
+        assert_eq!(font[0x41][2], 0b1000_0001u8.reverse_bits());
+        assert_eq!(font[0x41][2] & 1, 1, "leftmost BIOS bit becomes bit 0");
+        assert_eq!(font[0][0], 0);
+        let mut d2 = vec![0u8; 2048];
+        d2[0x41 * 8 + 2] = 0b1000_0000;
+        assert_eq!(from_bios_dump(&d2).unwrap()[0x41][2] & 1, 1);
+    }
+}

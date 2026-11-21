@@ -490,7 +490,7 @@ fn menu_event(menu: &mut OptionsMenu, settings: &mut Settings, k: Keycode) -> bo
 /// Composite a 320×200 RGB frame: optional full-screen picture (EGA preferred,
 /// otherwise CGA) with text ops drawn on top. Text uses the EGA palette and the
 /// driver's attribute table; pixels the text did not touch keep the picture.
-fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMode)>, ops: &[u2_assets::text::TextOp], colours: &[u8; 8]) -> Vec<u8> {
+fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMode)>, ops: &[u2_assets::text::TextOp], colours: &[u8; 8], font: &u2_assets::font8x8::Font) -> Vec<u8> {
     let mut rgb = vec![0u8; 320 * 200 * 3];
     if let Some((img, mode)) = picture {
         let pal: [[u8; 3]; 16] = match *mode {
@@ -502,7 +502,7 @@ fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMo
         }
     }
     let mut idx = vec![0xffu8; 320 * 200];
-    u2_assets::text::render_into(ops, colours, &mut idx);
+    u2_assets::text::render_into_with(ops, colours, &mut idx, font);
     for (i, &v) in idx.iter().enumerate() {
         if v != 0xff {
             rgb[i * 3..i * 3 + 3].copy_from_slice(&EGA_PALETTE[v as usize & 15]);
@@ -539,6 +539,7 @@ fn show_intro(
     texts: &u2_assets::intro::IntroTexts,
     pictures: &HashMap<String, (u2_assets::pictures::IndexedImage, VideoMode)>,
     colours: &[u8; 8],
+    font: &u2_assets::font8x8::Font,
     settings: &mut Settings,
 ) -> Result<u2_assets::generation::Outcome, String> {
     use u2_assets::generation::Outcome;
@@ -550,14 +551,14 @@ fn show_intro(
     loop {
         let ops = intro.text_ops(texts);
         let picture = intro.picture_stem().and_then(|s| pictures.get(s));
-        let rgb = composite_screen(picture, &ops, colours);
+        let rgb = composite_screen(picture, &ops, colours, font);
         let labels: Vec<String> = intro.lines(texts).into_iter().map(|l| String::from_utf8_lossy(&l.text).trim().to_string()).filter(|s| !s.is_empty()).collect();
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { labels.join(" | ") };
         let wait = settings.qol.scaled(u2_assets::intro::TICK * intro.wait_ticks(), Wait::Message);
         let deadline = std::time::Instant::now() + wait;
         loop {
             if let Some(m) = menu.as_ref() {
-                text_tex.update(None, &text_frame(&m.draw(), colours, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+                text_tex.update(None, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
                 ui.canvas.clear();
                 ui.canvas.copy(&text_tex, None, None)?;
                 ui.canvas.present();
@@ -610,7 +611,7 @@ fn show_intro(
 }
 
 /// Title menu and generation, drawn in the 320×200 window (SPEC §23).
-fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd, settings: &mut Settings, colours: &[u8; 8]) -> Result<u2_assets::generation::Outcome, String> {
+fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::generation::FrontEnd, settings: &mut Settings, colours: &[u8; 8], font: &u2_assets::font8x8::Font) -> Result<u2_assets::generation::Outcome, String> {
     use u2_assets::generation::Outcome;
     let tc = ui.canvas.texture_creator();
     let mut tex = tc.create_texture_streaming(PixelFormatEnum::RGB24, 320, 200).map_err(|e| e.to_string())?;
@@ -620,10 +621,10 @@ fn front_end(ui: &mut Ui, t: &u2_assets::generation::Texts, fe: &mut u2_assets::
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         ui.canvas.clear();
         if let Some(m) = menu.as_ref() {
-            text_tex.update(None, &text_frame(&m.draw(), colours, &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            text_tex.update(None, &text_frame(&m.draw(), colours, font,  &EGA_PALETTE, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
             ui.canvas.copy(&text_tex, None, None)?;
         } else {
-            let rgb = composite_screen(None, &fe.screen.ops(), colours);
+            let rgb = composite_screen(None, &fe.screen.ops(), colours, font);
             tex.update(None, &rgb, 320 * 3).map_err(|e| e.to_string())?;
             ui.canvas.copy(&tex, None, None)?;
         }
@@ -669,6 +670,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     let intro_texts = u2_assets::intro::IntroTexts::from_exe_bytes(&exe).map_err(|e| e.to_string())?;
     let pictures = load_intro_pictures(g);
     let colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
+    let font = g.load_user_font().map_err(|e| e.to_string())?.unwrap_or(u2_assets::font8x8::FONT8X8);
     // Original layout (SPEC §27): 20×10 tiles = 320×160 viewport plus the
     // 40-pixel (rows 20..=24) text window, making a 320×200 screen.
     let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale)?;
@@ -680,7 +682,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
         let (saved, template) = g.player_records().map_err(|e| e.to_string())?;
         if show_startup_intro {
             show_startup_intro = false;
-            match show_intro(&mut ui, &mut u2_assets::intro::Intro::startup(), &intro_texts, &pictures, &colours, &mut settings)? {
+            match show_intro(&mut ui, &mut u2_assets::intro::Intro::startup(), &intro_texts, &pictures, &colours, &font, &mut settings)? {
                 Outcome::Exit => return Ok(()),
                 _ => {}
             }
@@ -704,7 +706,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
         } else {
             FrontEnd::title(&texts, &saved, &template)
         };
-        match front_end(&mut ui, &texts, &mut fe, &mut settings, &colours)? {
+        match front_end(&mut ui, &texts, &mut fe, &mut settings, &colours, &font)? {
             Outcome::Exit => return Ok(()),
             Outcome::Created => {
                 g.write_new_character(&fe.record).map_err(|e| e.to_string())?;
@@ -712,7 +714,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
             }
             Outcome::Play => play = true,
             Outcome::Demo => {
-                match show_intro(&mut ui, &mut u2_assets::intro::Intro::demonstration(), &intro_texts, &pictures, &colours, &mut settings)? {
+                match show_intro(&mut ui, &mut u2_assets::intro::Intro::demonstration(), &intro_texts, &pictures, &colours, &font, &mut settings)? {
                     Outcome::Exit => return Ok(()),
                     _ => play = false,
                 }
@@ -1072,8 +1074,8 @@ fn crawl_frame(view: Option<&u2_assets::crawl::TurnOut>, tables: Option<&u2_asse
 /// The text attributes' colours when the driver table is not at hand.
 const DEFAULT_TEXT_COLOURS: [u8; 8] = [11, 13, 15, 13, 12, 12, 9, 15];
 
-fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
-    let frame = u2_assets::text::render(ops, colours);
+fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], font: &u2_assets::font8x8::Font, palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
+    let frame = u2_assets::text::render_with(ops, colours, font);
     let mut out = vec![0u8; w * h * 3];
     for y in 0..h {
         for x in 0..w {
@@ -1087,7 +1089,7 @@ fn text_frame(ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8
 
 /// Place the 320×160 (or current) map in the top of a 320×200 framebuffer
 /// and blit the original text window (rows 20..=24) into the bottom 40 pixels.
-fn with_text_band(map_rgb: &[u8], map_w: usize, map_h: usize, fb_w: usize, fb_h: usize, ops: &[u2_assets::text::TextOp], colours: &[u8; 8], palette: &[[u8; 3]; 16]) -> Vec<u8> {
+fn with_text_band(map_rgb: &[u8], map_w: usize, map_h: usize, fb_w: usize, fb_h: usize, ops: &[u2_assets::text::TextOp], colours: &[u8; 8], font: &u2_assets::font8x8::Font, palette: &[[u8; 3]; 16]) -> Vec<u8> {
     let mut out = vec![0u8; fb_w * fb_h * 3];
     let copy_h = map_h.min(fb_h);
     let copy_w = map_w.min(fb_w);
@@ -1097,7 +1099,7 @@ fn with_text_band(map_rgb: &[u8], map_w: usize, map_h: usize, fb_w: usize, fb_h:
         out[d..d + copy_w * 3].copy_from_slice(&map_rgb[s..s + copy_w * 3]);
     }
     if !ops.is_empty() && fb_w == 320 && fb_h >= 200 {
-        let text = text_frame(ops, colours, palette, 320, 200);
+        let text = text_frame(ops, colours, font, palette, 320, 200);
         let band = 40;
         let src = 160 * 320 * 3;
         let dst = (fb_h - band) * fb_w * 3;
@@ -1342,6 +1344,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut ztats_screen: Option<Vec<u2_assets::text::TextOp>> = None;
     let text_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
     let space_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::rocket::space_colours(&d)).unwrap_or((u2_assets::rocket::DEFAULT_STAR_COLOURS, u2_assets::rocket::DEFAULT_SHIP_COLOUR));
+    let font = g.load_user_font().map_err(|e| e.to_string())?.unwrap_or(u2_assets::font8x8::FONT8X8);
 
     let mut flight_keys = std::collections::VecDeque::new();
     let mut next_flight_poll = std::time::Instant::now();
@@ -1419,15 +1422,15 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             (left, top, fb)
         };
         let _ = (fb_left, fb_top);
-        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &st.text.ops, &text_colours, &palette);
+        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &st.text.ops, &text_colours, &font, &palette);
         canvas.clear();
         if let Some(m) = menu.as_ref() {
-            text_tex.update(None, &text_frame(&m.draw(), &text_colours, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            text_tex.update(None, &text_frame(&m.draw(), &text_colours, &font, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
             canvas.copy(&text_tex, None, None)?;
         } else if let Some(ops) = ztats_screen.as_ref() {
             // The 320x200 text screen gets its own texture so SDL upscales it
             // without dropping glyph rows.
-            text_tex.update(None, &text_frame(ops, &text_colours, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
+            text_tex.update(None, &text_frame(ops, &text_colours, &font, &palette, 320, 200), 320 * 3).map_err(|e| e.to_string())?;
             canvas.copy(&text_tex, None, None)?;
         } else {
             tex.update(None, &fb, fb_w as usize * 3).map_err(|e| e.to_string())?;
@@ -2263,7 +2266,7 @@ mod tests {
             ops.iter().take_while(|o| matches!(o, u2_assets::text::TextOp::Put { row: 0, .. })).map(|o| if let u2_assets::text::TextOp::Put { ch, .. } = o { *ch } else { 0 }).collect();
         assert_eq!(String::from_utf8(name).unwrap(), st.player.name());
         let colours = u2_assets::text::text_colours(&g.read("ega.drv").unwrap()).unwrap();
-        let fb = text_frame(&ops, &colours, &[[0; 3], [1; 3], [2; 3], [3; 3], [4; 3], [5; 3], [6; 3], [7; 3], [8; 3], [9; 3], [10; 3], [11; 3], [12; 3], [13; 3], [14; 3], [15; 3]], 320, 200);
+        let fb = text_frame(&ops, &colours, &u2_assets::font8x8::FONT8X8, &[[0; 3], [1; 3], [2; 3], [3; 3], [4; 3], [5; 3], [6; 3], [7; 3], [8; 3], [9; 3], [10; 3], [11; 3], [12; 3], [13; 3], [14; 3], [15; 3]], 320, 200);
         assert!(fb.chunks(3).any(|c| c[0] == colours[2]));
         let before = st.player.clone();
         let r = st.end_ztats();
