@@ -229,6 +229,10 @@ pub fn effects_for(message: &str, combat_hit: Option<bool>) -> Vec<Effect> {
     if m.contains("Magical Boots") || m.contains("Magical Cloak") || m.contains("Magic Missile") || m.contains("Sleep Spell") {
         return vec![Effect::Magic];
     }
+    // 0x2562 overflow prints "Pass" after the prompt and leaves through 0x0C30.
+    if m.ends_with("Pass") && m != "Pass" {
+        return vec![Effect::Beep];
+    }
     if m.contains("Invalid move!") || m.contains("It's dark!") || m.contains("Torch Burned out!") || m.contains("torch is blown out") || m.contains("Gremlin stole") || m.contains("strong magic") {
         return vec![Effect::Beep];
     }
@@ -300,6 +304,8 @@ mod tests {
         assert_eq!(effects_for("Legs paralyzed!", None), vec![Effect::Magic]);
         assert_eq!(effects_for("--Paralized!", None), vec![Effect::Phrase0]);
         assert_eq!(effects_for("Need wand or staff!", None), vec![Effect::CastFail]);
+        assert_eq!(effects_for("Attack--Pass", None), vec![Effect::Beep]);
+        assert_eq!(effects_for("Pass", None), vec![]);
         assert_eq!(effects_for("", Some(true)), vec![Effect::Swing, Effect::Hit, Effect::Force]);
     }
 

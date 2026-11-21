@@ -1229,8 +1229,9 @@ underfoot raw tile with its low two bits cleared, NOT unconditional grass.
 No position movement, NPC clearing or inventory substitute is invented.
 Out-of-map U fails closed; unchecked DOS linear-memory reads beyond the map
 are not reproduced (explicit safety difference). Dungeon U is unsupported.
-The original direction-prompt idle timeout is not reproduced, consistent with
-the engine's existing T/O prompts; indefinite idle wait remains a timing gap.
+The original direction-prompt idle timeout (0x2562) is reproduced: after
+the 2.75 s 8088-poll estimate the prompt prints "Pass" and leaves through
+0x0C30. Wall-clock vs DOSBox is not measured.
 
 15,560 original U cases compare full PLAYER, outcome and cell replacement:
 all256 source raw bytes, canonical/variant/non-door targets, four directions,
@@ -1736,7 +1737,7 @@ S ignoring letters then "No luck!", and the saved counts and cleared cells.
   is the sixteen levels in order), pending the
   first-person dungeon study (the dungeon loop, its view byte and DS:0x26).
 * Out-of-buffer cell reads in S; the CGA view colours; the beep; the direction
-  prompt's idle "Pass" timeout; the original text panel (the engine prints the
+  original desktop text-panel layout (the engine prints the
   same strings in the window title).
 * Z)tats, C)ast and F)ire are separate milestones.
 
@@ -1805,13 +1806,29 @@ view bytes, printed text, every line endpoint, plot hash/count, monster
 draws and driver calls all match (3,601 turns, 397 deaths, 5 surface exits;
 43 hits, 18 kills).
 
-**Provisional.** The monster picture is read from the owned files but its
-driver output is not fixture-compared; the screen is scaled into the play
-window, not the original layout. Letters below ground other than G, I, K,
-D and A use the overhead item handlers plus the phase, without their own
-below-ground reference. An idle timeout ("Pass") is not reproduced. Whether
-E's own command turn draws the first picture is unverified (the engine shows
-the dark view).
+**Pictures.** The 4,000-turn dungeon reference (PLAYER, MON, RNG, cells,
+lines, plot hash/count, monster draws and driver calls) matches the owned
+executions, including the MONSTERS + driver 0x24 picture. A unit fixture
+draws a walled corridor with a distance-2 creature and checks the monster
+call and plot stability. The engine still scales the 320×160 view into the
+play window rather than the original layout.
+
+**Below-ground letters.** The 7,600-row item-command reference includes
+types 4 and 5 for G, I, U, V, N, H and J; those handlers match the
+original on dungeon and tower maps. S (steal) and Y have no type 4/5
+rows in that fixture set (S is a shop crime). K, D, A and C are covered
+by the dungeon and cast references (§25, §26).
+
+**Direction-prompt idle timeout (0x2562).** Only the four direction codes
+answer; other keys are ignored and do not reset the 16-bit poll counter
+at DS:0x1F/0x20. After 65,536 polls the routine prints "Pass" and jumps
+to 0x0C30 (beep, one command turn, no food). This is not Space, which
+subtracts 0.10 food. 0x4B96 is a no-op without SFX.DRV, so the period is
+those keyboard polls alone. The engine uses an 8088 estimate of 200
+cycles per poll, about 2.75 s, and does not scale it with the message
+delay. Wall-clock vs DOSBox is not measured. Whether E's own command
+turn draws the first picture is unverified (the engine shows the dark
+view).
 
 ## 26. C)ast (owned Upgrade study, 2026-11-09)
 
@@ -1996,3 +2013,10 @@ plays 0x603B then 0x60F2 four times; an overworld HIT!!! plays 0x61E0,
 0x60D7 and 0x61A6; a dungeon "Hit!" plays 0x60D7 alone; a miss plays
 0x61E0 twice). 0x60AC and the space-loop 0x5ED2 (CX=1) clicks are not
 yet hooked. Theme selection (`EGATHEME`) is still open.
+
+**Message-area fixture.** A four-line band in rows 20–23, attribute 15,
+right margin 0x28, is the original message window. A unit fixture writes
+several scrolled lines (including a longer clue-length sentence) and
+checks that ink stays in those rows, every Put uses attribute 15, and
+scrolls use margin 0x28. Long pub/oracle clues use this same window;
+desktop visual comparison with the original is in the review pass.

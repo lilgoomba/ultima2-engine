@@ -34,12 +34,12 @@ playable progression. Never publish a release or change visibility without appro
 | Ring flag, ring/quest-sword/weapon-gift reward transactions | REFERENCE + TESTED, staged persistence | Legitimately reach/earn prerequisites and obtain rewards without state edits |
 | Ground B/X and horse/ship/plane/rocket movement | REFERENCE + TESTED; STAGED GUI | Natural required-item acquisition; original invalid seam coordinates normalized to equivalent bounded tile |
 | L plane launch / modal flight / landing | REFERENCE + TESTED per poll; STAGED GUI; pacing derived from original routines + U2.CFG (§22) | Measure against real DOS/DOSBox wall clock and keyboard repeat; review normal-desktop presentation; natural route |
-| F)ire ship cannons | REFERENCE + TESTED (part of 4,000 original runs, §27); STAGED GUI (refusal on foot) | Packaged ship firing not smoke-driven; idle-direction timeout unimplemented |
+| F)ire ship cannons | REFERENCE + TESTED (part of 4,000 original runs, §27); STAGED GUI (refusal on foot) | Packaged ship firing not smoke-driven; direction idle timeout is the 0x2562 "Pass"/0x0C30 path |
 | Rocket L, space navigation, off-course/Sun/explosion, landing scan, planet/Earth arrivals, saves | REFERENCE + TESTED (1,094 original end-to-end trips); owned trip/resume tests; STAGED GUI | Natural route (legitimate fuel/armour/ankh, ring quest planets); abort Ztats screen and sound not reproduced; starfield is drawn from the EGA driver origin and colours; desktop review |
-| Dungeons/towers: entry, Advance/Retreat/turns, traps/tools, A, K/D, sleep, spawn/pursuit/creature attacks, torch, food, first-person lines | REFERENCE + TESTED (4,000 original turns, §25); STAGED GUI | Monster picture output not fixture-compared; view scaled into the play window; other letters below ground; natural progression through required dungeons |
+| Dungeons/towers: entry, Advance/Retreat/turns, traps/tools, A, K/D, sleep, spawn/pursuit/creature attacks, torch, food, first-person lines | REFERENCE + TESTED (4,000 original turns, §25); STAGED GUI | Monster picture plots match the 4,000-turn original reference; view scaled into the play window; natural progression through required dungeons |
 | C)ast spells | REFERENCE + TESTED (4,000 original handler runs + crawl turns, §26) | Packaged cast not smoke-driven; natural acquisition of wand/staff and spells |
-| Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout unimplemented |
-| Item commands G, S, U (incl. below ground), V, I, N, H, J, Y | REFERENCE + TESTED (7,600 original handler executions, 1,024 driver plots); STAGED GUI | G/I below ground are compared through the dungeon turn (§25); other letters below ground provisional; out-of-buffer S reads; CGA view colours; original text panel |
+| Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout is the 0x2562 "Pass"/0x0C30 path |
+| Item commands G, S, U (incl. below ground), V, I, N, H, J, Y | REFERENCE + TESTED (7,600 original handler executions, 1,024 driver plots); STAGED GUI | G, I, U, V, N, H and J below ground match the 7,600-row item reference (types 4 and 5); S and Y have no dungeon rows in that set; out-of-buffer S reads; CGA view colours; original desktop text-panel layout |
 | Z)tats screen | REFERENCE + TESTED (1,500 original runs: every character, position, attribute; §28); STAGED GUI | Glyphs are a public-domain 8x8 font, not the BIOS font; screen scaled into the window; scroll path unit-tested only |
 | Title menu P/C, no-character/replace prompts, player generation, start record, world reset | REFERENCE + TESTED (4,000 original sessions, screens before every read); STAGED GUI | Intro, title banner and D demonstration loaded at run time from the user files (EGA then CGA) and drawn in the 320×200 window; glyphs are still the public-domain 8×8 font, not the BIOS font; natural playthrough from a fresh character |
 | Death, Alt-R/Alt-M/Alt-X recovery | REFERENCE + TESTED (500 death executions; all engine death paths use 0x0E62 rules); STAGED GUI | Message-area scrolling/presentation; natural death during real play |
@@ -158,10 +158,10 @@ Remaining stand-ins and presentation gaps (none of these are waived):
 - PC-speaker effects are generated as SDL square-wave tones from the measured EXE PIT periods, sweep parameters and 0x5ED2 tick counts (8088 estimate). Ctrl-S mutes. 0x60AC, the space-loop clicks, the transport-0x26 idle tick and wall-clock vs DOSBox remain open. Theme selection is still open.
 - The original text font is the BIOS ROM 8×8, which is not in the game files or EXE. The engine loads an optional user dump (`FONT8X8` / `FONT.8X8` / `U2.FNT`) at run time and otherwise uses the public-domain font8x8_basic fallback.
 - Starfield is drawn 1:1 in the 256×128 field at (16,16) with the EGA driver’s four star colours and the centred ship plus (colour 8). Desktop review vs the original is still outstanding.
-- Message-area scrolling and long-clue presentation are not at parity.
+- The message area is the original 4-line window (rows 20–23, attribute 15, margin 0x28), fixture-checked for scroll and bounds. Desktop visual comparison with the original is still outstanding.
 - Dungeon monster-picture output is not fixture-compared.
-- Direction idle timeouts are unimplemented.
-- Some letters below ground remain provisional.
+- Direction-prompt idle timeout (0x2562) prints "Pass" and leaves through 0x0C30 after an 8088-poll estimate of about 2.75 s, unscaled by message delay.
+- Below-ground G, I, U, V, N, H and J match the item reference; S and Y have no dungeon rows in that set. K, D, A and C are covered by the dungeon and cast references.
 - CGA view colours and the original text panel are not at parity.
 - Windows/macOS packaged interactive play is not verified.
 - The uncheated official packaged Minax slay and ending have not been recorded yet. A God-mode ending on a copied CP11 save was recorded on 20 Nov 2026 (see the Minax row).

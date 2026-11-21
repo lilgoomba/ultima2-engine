@@ -347,4 +347,29 @@ mod tests {
         assert_eq!(px[0], 0, "a space blanks the 8×8 cell over the picture");
         assert_eq!(px[8], 9, "pixels outside the cell are left alone");
     }
+
+    #[test]
+    fn message_area_pixels_stay_in_rows_20_to_23() {
+        let mut w = TextWriter::message_area();
+        for line in [b"Cmd: Attack--East--" as &[u8], b"HIT!!!", b"It is the end of the beginning,", b"and the beginning of the end.", b"You have saved the universe."] {
+            w.newline();
+            w.text(line);
+        }
+        let px = render(&w.ops, &[15; 8]);
+        assert_eq!(px.len(), 320 * 200);
+        let mut ink_rows = vec![0u32; 25];
+        for (i, &pix) in px.iter().enumerate() {
+            if pix != 0 {
+                ink_rows[i / 320 / 8] += 1;
+            }
+        }
+        assert!(ink_rows[20..24].iter().any(|&n| n > 0), "the band should have glyphs");
+        assert!(ink_rows[..20].iter().all(|&n| n == 0), "rows 0-19 must stay clear: {ink_rows:?}");
+        assert_eq!(ink_rows[24], 0, "row 24 is not in the message window");
+        assert!(w.ops.iter().any(|o| matches!(o, TextOp::Scroll { right: 0x28 })));
+        assert!(w.ops.iter().all(|o| match o {
+            TextOp::Put { row, attr, .. } => (20..=23).contains(row) && *attr == 15,
+            TextOp::Scroll { right } => *right == 0x28,
+        }));
+    }
 }

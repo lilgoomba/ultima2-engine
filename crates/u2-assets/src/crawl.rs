@@ -1309,4 +1309,37 @@ mod tests {
         let (end, _) = c.ladder(&mut player, &mut rng, &mut sleep, true, &t);
         assert_eq!(end, End::Surface);
     }
+
+    #[test]
+    fn monster_picture_emits_driver_plots_and_a_distance_draw() {
+        let Some(root) = std::env::var_os("U2_GAME_DIR") else { return };
+        let exe = std::fs::read(std::path::Path::new(&root).join("ULTIMAII.EXE")).unwrap();
+        let monsters = std::fs::read(std::path::Path::new(&root).join("MONSTERS")).unwrap();
+        let driver = std::fs::read(std::path::Path::new(&root).join("ega.drv")).unwrap();
+        let t = Tables::from_exe(&exe).unwrap().with_monster(&monsters, &driver);
+        assert!(!t.monster[1].is_empty() || !t.monster[2].is_empty(), "MONSTERS should provide a stream at some distance");
+        let mut rows = Rows::default();
+        for i in 0..8 {
+            rows.left[i] = 0x80;
+            rows.right[i] = 0x80;
+        }
+        rows.monster[2] = 1;
+        let mut o = TurnOut::default();
+        draw(&rows, &mut o, &t);
+        assert!(!o.plots.is_empty(), "an open corridor with walls should plot the perspective lines");
+        assert!(!o.lines.is_empty());
+        assert!(o.driver.iter().any(|&(fn_, dist, kind)| fn_ == drv::MONSTER && dist == 2 && kind == 1), "nearest centre-column creature at distance 2: {:?}", o.driver);
+        // Same rows must draw the same picture (regression fixture).
+        let mut o2 = TurnOut::default();
+        draw(&rows, &mut o2, &t);
+        assert_eq!(o.plots, o2.plots);
+        assert_eq!(o.lines, o2.lines);
+        assert_eq!(o.driver, o2.driver);
+        // Without a creature there is no monster draw.
+        rows.monster[2] = 0;
+        let mut o3 = TurnOut::default();
+        draw(&rows, &mut o3, &t);
+        assert!(!o3.driver.iter().any(|&(fn_, ..)| fn_ == drv::MONSTER));
+        assert_eq!(o.plots, o3.plots, "walls are independent of the monster overlay");
+    }
 }

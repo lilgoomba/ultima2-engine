@@ -360,7 +360,34 @@ impl PlayState {
         self.consume_food(0)
     }
 
-    /// Space (and idle timeout in the original) subtracts ten hundredths.
+
+    /// 0x2562 counter overflow: append "Pass" and leave through 0x0C30
+    /// (beep, one command turn, no food). The 16-bit poll counter at
+    /// DS:0x1F/0x20 wraps after 65,536 key checks; 0x4B96 is a no-op
+    /// without SFX.DRV, so the period is those polls alone. The engine
+    /// uses an 8088 estimate of 200 cycles per poll, about 2.75 s, and
+    /// does not scale it with the message delay (it is not a 0x0911 wait).
+    pub const DIRECTION_TIMEOUT_MS: u64 = 2_750;
+
+    pub fn direction_timeout(&mut self) -> TurnResult {
+        if self.pending.is_none() {
+            return TurnResult::Unsupported;
+        }
+        self.pending = None;
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        if !self.message.ends_with("Pass") {
+            self.message.push_str("Pass");
+        }
+        // 0x0C30: beep (the host maps a trailing "Pass" on a prompt), then
+        // the same command-end phase as 0x0C33. No food is subtracted.
+        TurnResult::Blocked
+    }
+
+    /// Space subtracts ten hundredths. The direction-prompt idle timeout
+    /// is not this command: 0x2562 prints "Pass" and leaves through 0x0C30
+    /// (beep, one command turn, no food).
     pub fn wait(&mut self) -> TurnResult {
         if !self.alive() {
             return TurnResult::Dead;
@@ -1313,6 +1340,22 @@ mod tests {
         p.set_byte(off::STR, 40);
         p.set_byte(off::READY_WEAPON, 3);
         (p, map)
+    }
+
+    #[test]
+    fn direction_timeout_prints_pass_beeps_and_costs_no_food() {
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        let food = st.player.food_hundredths();
+        let turns = st.turns;
+        assert_eq!(st.start_attack(), TurnResult::NeedDirection);
+        assert_eq!(st.message, "Attack--");
+        assert_eq!(st.direction_timeout(), TurnResult::Blocked);
+        assert_eq!(st.pending, None);
+        assert_eq!(st.message, "Attack--Pass");
+        assert_eq!(st.player.food_hundredths(), food);
+        assert_eq!(st.turns, turns);
+        assert_eq!(st.direction_timeout(), TurnResult::Unsupported);
     }
 
     #[test]

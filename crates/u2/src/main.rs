@@ -1364,6 +1364,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
     let mut yelling = false;
+    let mut dir_deadline: Option<std::time::Instant> = None;
     let mut ztats_screen: Option<Vec<u2_assets::text::TextOp>> = None;
     let text_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
     let space_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::rocket::space_colours(&d)).unwrap_or((u2_assets::rocket::DEFAULT_STAR_COLOURS, u2_assets::rocket::DEFAULT_SHIP_COLOUR));
@@ -1510,6 +1511,17 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             st.message = "Asleep".into();
             st.finish_turn();
             continue;
+        }
+        if menu.is_none() && st.pending.is_some() && st.alive() && !st.modal_active() {
+            let now = std::time::Instant::now();
+            let deadline = *dir_deadline.get_or_insert(now + std::time::Duration::from_millis(u2_assets::overworld::PlayState::DIRECTION_TIMEOUT_MS));
+            if now >= deadline {
+                let r = st.direction_timeout();
+                apply_play(speaker, g, &mut st, r);
+                dir_deadline = None;
+            }
+        } else if st.pending.is_none() {
+            dir_deadline = None;
         }
         for ev in events.poll_iter() {
             match ev {
