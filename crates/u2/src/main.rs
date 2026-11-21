@@ -1010,26 +1010,18 @@ fn space_key(k: Keycode) -> u2_assets::rocket::SpaceKey {
     }
 }
 
-/// Starfield presentation stand-in (positions are the simulated original
-/// stars; scaling, colours and the ship marker are not visual parity).
-fn render_space(space: &u2_assets::rocket::Space, w: usize, h: usize) -> Vec<u8> {
-    let mut fb = vec![0u8; w * h * 3];
-    let mut plot = |x: usize, y: usize, c: [u8; 3]| {
-        if x < w && y < h {
-            fb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&c);
+/// Starfield (SPEC §21): 256×128 field at (16,16) in the 320×160 play window,
+/// one-pixel stars in the driver's four colours, ship plus in the ship colour.
+fn render_space(space: &u2_assets::rocket::Space, colours: ([u8; 4], u8), palette: &[[u8; 3]; 16], w: usize, h: usize) -> Vec<u8> {
+    let frame = u2_assets::rocket::render_starfield(&space.stars, &colours.0, colours.1);
+    let mut out = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let v = frame[(y * 160 / h) * 320 + x * 320 / w] as usize;
+            out[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&palette[v & 15]);
         }
-    };
-    for i in 0..u2_assets::rocket::STAR_COUNT {
-        let (x, y) = (space.stars.x[i] as usize * w / 256, space.stars.y[i] as usize * h / 128);
-        plot(x, y, [255, 255, 255]);
-        plot(x + 1, y, [255, 255, 255]);
     }
-    let (sx, sy) = (space.stars.ship.0 as usize * w / 256, space.stars.ship.1 as usize * h / 128);
-    for d in 0..7 {
-        plot(sx + d, sy + 3, [85, 255, 255]);
-        plot(sx + 3, sy + d, [85, 255, 255]);
-    }
-    fb
+    out
 }
 
 /// Display text for drained inline EXE messages; the death line follows the
@@ -1349,6 +1341,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut yelling = false;
     let mut ztats_screen: Option<Vec<u2_assets::text::TextOp>> = None;
     let text_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
+    let space_colours = g.read("ega.drv").ok().and_then(|d| u2_assets::rocket::space_colours(&d)).unwrap_or((u2_assets::rocket::DEFAULT_STAR_COLOURS, u2_assets::rocket::DEFAULT_SHIP_COLOUR));
 
     let mut flight_keys = std::collections::VecDeque::new();
     let mut next_flight_poll = std::time::Instant::now();
@@ -1401,7 +1394,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         let (fb_left, fb_top, fb) = if let Some(plots) = st.helm_view.as_ref() {
             (0, 0, helm_view_frame(plots, view_colours.as_ref(), &palette, map_w as usize, map_h as usize))
         } else if let Some(space) = st.space.as_ref() {
-            (0, 0, render_space(space, map_w as usize, map_h as usize))
+            (0, 0, render_space(space, space_colours, &palette, map_w as usize, map_h as usize))
         } else if st.in_dungeon() {
             (0, 0, crawl_frame(st.crawl_view.as_ref(), st.crawl_tables.as_ref(), &palette, map_w as usize, map_h as usize))
         } else if let Some(u2_assets::ending::Stage::Flyover { x, y }) = st.ending.as_ref().map(|e| e.stage.clone()) {

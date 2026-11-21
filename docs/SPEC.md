@@ -1334,6 +1334,18 @@ anchor. The step comes from drift tables at 0x6EAC (horizontal) and 0x6EBC
 (vertical), indexed by distance/16. A star respawns from the generator if it
 crosses 0/255 horizontally or reaches 128 vertically.
 
+**Starfield presentation (EGA driver, owned Upgrade).** Each star is one
+pixel. The 256×128 field is drawn at origin (16, 16) in the 320×160 play
+window (driver words 0xCE and 0xD0, both 16), so a star at (x, y) is the
+pixel (16+x, 16+y). Colour comes from driver table 0x101, indexed by the
+star's slot modulo 4: 15, 9, 12, 14 (white, light blue, light red, yellow
+on the owned copy). The ship marker is a 7-pixel plus centred on the
+anchor (vertical x=ship, y±3; horizontal y=ship, x±3, centre drawn once)
+in the colour at driver 0x110 (8, dark grey, on the owned copy). View
+keys erase the previous plus (0x6EC4) before the anchor moves; the engine
+redraws the whole frame each time. The 40-pixel message window sits under
+the play window as in §27.
+
 The anchor is normally (128,64). Left sets (32,64), Right (223,64), Climb
 (128,16) and Dive (128,111). These view keys never change coordinates, fuel or
 the planet, but they do change which stars respawn later.
@@ -1417,7 +1429,7 @@ The engine writes these bytes faithfully but never places a parked rocket
 from them.
 
 **Not reproduced:**
-* graphics and sound;
+* sound;
 * the abort Ztats screen;
 * sound-timer draws from the combat generator during space (their count
   depends on wall-clock frames, and the engine's combat generator is clock

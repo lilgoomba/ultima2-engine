@@ -154,6 +154,51 @@ impl Starfield {
     }
 }
 
+/// Origin of the 256×128 star field in the 320×160 play window (EGA driver
+/// words at 0xCE and 0xD0; both are 16 on the owned driver).
+pub const FIELD_X: usize = 16;
+pub const FIELD_Y: usize = 16;
+/// EGA driver: four star colours (index & 3) and the ship-plus colour.
+pub const DRV_STAR_COLOURS: usize = 0x101;
+pub const DRV_SHIP_COLOUR: usize = 0x110;
+pub const DEFAULT_STAR_COLOURS: [u8; 4] = [15, 9, 12, 14];
+pub const DEFAULT_SHIP_COLOUR: u8 = 8;
+
+/// Colours from the user's `ega.drv`, when the table is present.
+pub fn space_colours(driver: &[u8]) -> Option<([u8; 4], u8)> {
+    let stars: [u8; 4] = driver.get(DRV_STAR_COLOURS..DRV_STAR_COLOURS + 4)?.try_into().ok()?;
+    let ship = *driver.get(DRV_SHIP_COLOUR)?;
+    Some((stars, ship))
+}
+
+/// One space frame as 320×160 colour-table indices (SPEC §21). Stars are one
+/// pixel at (16+x, 16+y); the ship is a 7-pixel plus in the ship colour,
+/// centred on the anchor, with the centre drawn only once.
+pub fn render_starfield(stars: &Starfield, star_colours: &[u8; 4], ship_colour: u8) -> Vec<u8> {
+    const W: usize = 320;
+    const H: usize = 160;
+    let mut px = vec![0u8; W * H];
+    let mut plot = |x: isize, y: isize, c: u8| {
+        if (0..W as isize).contains(&x) && (0..H as isize).contains(&y) {
+            px[y as usize * W + x as usize] = c;
+        }
+    };
+    for i in 0..STAR_COUNT {
+        plot(FIELD_X as isize + stars.x[i] as isize, FIELD_Y as isize + stars.y[i] as isize, star_colours[i & 3]);
+    }
+    let sx = FIELD_X as isize + stars.ship.0 as isize;
+    let sy = FIELD_Y as isize + stars.ship.1 as isize;
+    for d in -3..=3 {
+        plot(sx, sy + d, ship_colour);
+    }
+    for d in -3..=3 {
+        if d != 0 {
+            plot(sx + d, sy, ship_colour);
+        }
+    }
+    px
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceKey {
     /// The original's translated Left/Right/Up/Down arrow codes.
@@ -603,5 +648,46 @@ mod tests {
     fn rules_reject_wrong_layout() {
         assert!(SpaceRules::from_exe_bytes(&[0; 100]).is_err());
         assert!(SpaceRules::from_exe_bytes(&vec![0; 0x8000]).is_err());
+    }
+
+    #[test]
+    fn starfield_pixels_use_the_driver_origin_colours_and_centred_plus() {
+        let mut s = Starfield::new();
+        // Park every unused star off the pixels we assert on.
+        s.x = [50; 64];
+        s.y = [50; 64];
+        s.x[0] = 0;
+        s.y[0] = 0;
+        s.x[1] = 255;
+        s.y[1] = 127;
+        s.x[2] = 10;
+        s.y[2] = 20;
+        s.x[3] = 11;
+        s.y[3] = 21;
+        s.ship = SHIP_HOME;
+        let colours = DEFAULT_STAR_COLOURS;
+        let px = render_starfield(&s, &colours, DEFAULT_SHIP_COLOUR);
+        assert_eq!(px.len(), 320 * 160);
+        assert_eq!(px[16 * 320 + 16], 15, "star 0 at origin is colour 0");
+        assert_eq!(px[(16 + 127) * 320 + (16 + 255)], 9, "star 1 at the far corner is colour 1");
+        assert_eq!(px[(16 + 20) * 320 + (16 + 10)], 12);
+        assert_eq!(px[(16 + 21) * 320 + (16 + 11)], 14);
+        let (cx, cy) = (16 + 128, 16 + 64);
+        assert_eq!(px[cy * 320 + cx], DEFAULT_SHIP_COLOUR);
+        for d in 1..=3 {
+            assert_eq!(px[(cy - d) * 320 + cx], DEFAULT_SHIP_COLOUR);
+            assert_eq!(px[(cy + d) * 320 + cx], DEFAULT_SHIP_COLOUR);
+            assert_eq!(px[cy * 320 + cx - d], DEFAULT_SHIP_COLOUR);
+            assert_eq!(px[cy * 320 + cx + d], DEFAULT_SHIP_COLOUR);
+        }
+        // A view-left anchor stays inside the play window, including the plus arms.
+        s.ship = (32, 64);
+        let px = render_starfield(&s, &colours, DEFAULT_SHIP_COLOUR);
+        assert_eq!(px[(16 + 64) * 320 + (16 + 32 - 3)], DEFAULT_SHIP_COLOUR);
+        assert!(space_colours(&[0; 0x110]).is_none());
+        let mut drv = vec![0u8; 0x111];
+        drv[0x101..0x105].copy_from_slice(&[1, 2, 3, 4]);
+        drv[0x110] = 7;
+        assert_eq!(space_colours(&drv), Some(([1, 2, 3, 4], 7)));
     }
 }

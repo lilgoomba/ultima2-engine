@@ -35,7 +35,7 @@ playable progression. Never publish a release or change visibility without appro
 | Ground B/X and horse/ship/plane/rocket movement | REFERENCE + TESTED; STAGED GUI | Natural required-item acquisition; original invalid seam coordinates normalized to equivalent bounded tile |
 | L plane launch / modal flight / landing | REFERENCE + TESTED per poll; STAGED GUI; pacing derived from original routines + U2.CFG (§22) | Measure against real DOS/DOSBox wall clock and keyboard repeat; review normal-desktop presentation; natural route |
 | F)ire ship cannons | REFERENCE + TESTED (part of 4,000 original runs, §27); STAGED GUI (refusal on foot) | Packaged ship firing not smoke-driven; idle-direction timeout unimplemented |
-| Rocket L, space navigation, off-course/Sun/explosion, landing scan, planet/Earth arrivals, saves | REFERENCE + TESTED (1,094 original end-to-end trips); owned trip/resume tests; STAGED GUI | Natural route (legitimate fuel/armour/ankh, ring quest planets); abort Ztats screen, sound and starfield visuals not reproduced; desktop review |
+| Rocket L, space navigation, off-course/Sun/explosion, landing scan, planet/Earth arrivals, saves | REFERENCE + TESTED (1,094 original end-to-end trips); owned trip/resume tests; STAGED GUI | Natural route (legitimate fuel/armour/ankh, ring quest planets); abort Ztats screen and sound not reproduced; starfield is drawn from the EGA driver origin and colours; desktop review |
 | Dungeons/towers: entry, Advance/Retreat/turns, traps/tools, A, K/D, sleep, spawn/pursuit/creature attacks, torch, food, first-person lines | REFERENCE + TESTED (4,000 original turns, §25); STAGED GUI | Monster picture output not fixture-compared; view scaled into the play window; other letters below ground; natural progression through required dungeons |
 | C)ast spells | REFERENCE + TESTED (4,000 original handler runs + crawl turns, §26) | Packaged cast not smoke-driven; natural acquisition of wand/staff and spells |
 | Overhead U Unlock / airport approach | REFERENCE + TESTED; STAGED GUI | Natural keys/combat survival; border reads fail closed; direction idle timeout unimplemented |
@@ -155,10 +155,9 @@ Remaining stand-ins and presentation gaps (none of these are waived):
 - Ending text is drawn in the original 4-line message window (rows 20–23, attribute 15, white) under the 320×160 map; the window title still repeats the lines for automation. Destruction and flyover use the §22 render-poll period at default speed; wall-clock vs DOS/DOSBox is not measured. Glyphs are still the public-domain 8×8 font.
 - Flyover timing versus DOS/DOSBox is not measured (§22).
 - Intro, title banner and D demonstration are drawn in the 320×200 window from the user's PIC* / PIC*.EGA files and EXE strings. Glyphs are still the public-domain 8×8 font. The dragon after the text slides is brief on this Upgrade (calibrated delay is zero, §22). Wall-clock vs DOSBox is not measured.
-- The D demonstration is missing.
 - Sound is not implemented.
 - Glyphs use a public-domain 8×8 font, not the BIOS/CGA font.
-- Starfield visuals are not reproduced.
+- Starfield is drawn 1:1 in the 256×128 field at (16,16) with the EGA driver’s four star colours and the centred ship plus (colour 8). Desktop review vs the original is still outstanding.
 - Message-area scrolling and long-clue presentation are not at parity.
 - Dungeon monster-picture output is not fixture-compared.
 - Direction idle timeouts are unimplemented.
@@ -224,7 +223,6 @@ logs and checkpoint saves. On 20 Nov, `cargo test --workspace --locked`
 passed (219 tests, 0 failed; `LIBRARY_PATH` needed for the SDL2 linker
 symlink). All 12 packaged smokes passed on AppImage `aa1b986` after the
 playtest scripts were updated to the original wording (not engine bugs).
-Sound, fonts, starfield,
-and DOSBox wall-clock pacing measurement remain open. Ending text is on
-screen in the message window (item 1 of the stand-in list, 20 Nov 2026).
+Sound, fonts, and DOSBox wall-clock pacing measurement remain open. Ending text is on
+screen in the message window and the intro, demonstration and starfield are drawn from the user’s files (20 Nov 2026).
 Keep every step evidence-backed. Do not declare GO while stand-ins remain.
