@@ -2018,5 +2018,12 @@ yet hooked. Theme selection (`EGATHEME`) is still open.
 right margin 0x28, is the original message window. A unit fixture writes
 several scrolled lines (including a longer clue-length sentence) and
 checks that ink stays in those rows, every Put uses attribute 15, and
-scrolls use margin 0x28. Long pub/oracle clues use this same window;
-desktop visual comparison with the original is in the review pass.
+scrolls use margin 0x28. Long pub/oracle clues use this same window.
+
+**Desktop review (20 Nov 2026).** Xvfb screenshots of the intro, title,
+demonstration, overworld, Ztats and a lit dungeon (960×600, scale 3) are
+kept outside the repository. The documented attributes, 40-pixel band and
+dungeon wireframe are present. Ordinary command lines were not visible in
+the band on those play frames (they still appear in the window title).
+No contemporaneous DOSBox pixel-diff; no starfield still. The public-domain
+font fallback is in use.
