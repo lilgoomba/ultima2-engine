@@ -407,8 +407,6 @@ fn snap(want: i32, root: i32, scale: &[i32]) -> i32 {
 }
 
 /// The score as notes (times in beats).
-
-/// The score as notes (times in beats).
 fn score(t: Track) -> (Vec<Note>, f32, f32) {
     if t == Track::Ending {
         return ending_score();
@@ -1110,7 +1108,7 @@ mod tests {
         assert_eq!(Track::for_play(map("MAPX25"), false, false), Track::Dungeon);
         assert_eq!(Track::for_play(map("MAPX20"), false, true), Track::Dungeon);
         assert_eq!(Track::for_play(map("MAPX20"), true, false), Track::Space);
-        assert!(Track::TimeDoor.loops() == false && Track::Victory.loops() == false && Track::Death.loops() == false);
+        assert!(!Track::TimeDoor.loops() && !Track::Victory.loops() && !Track::Death.loops());
         assert!(Track::Title.loops() && Track::Ending.loops());
     }
 

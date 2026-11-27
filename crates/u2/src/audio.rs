@@ -267,7 +267,7 @@ fn try_open(sdl: &sdl2::Sdl) -> Option<(sdl2::AudioSubsystem, sdl2::audio::Audio
         Some(v) => std::env::set_var("SDL_AUDIODRIVER", v),
         None => std::env::remove_var("SDL_AUDIODRIVER"),
     }
-    result.map(|(audio, q, rate)| (audio, q, rate))
+    result
 }
 
 #[cfg(test)]
