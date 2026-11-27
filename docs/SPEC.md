@@ -62,7 +62,8 @@ indices and monster hit bytes use their separately documented encodings.
   (16-colour, Upgrade). There is no Tandy tile file in this copy (unlike
   Ultima I). UNKNOWN: whether a pre-Upgrade floppy-only copy lacks
   `EGATILES` and embeds CGA tiles only in `ULTIMAII.EXE`. The engine's F1
-  Video option (docs/ENHANCEMENTS.md) can display either shipped set; the
+  Video option (docs/ENHANCEMENTS.md) can display either shipped set, or
+  an optional enhanced pack drawn over EGA (not original behaviour); the
   default is EGA when `EGATILES` is present. Composite CGA (`cgacomp.drv`,
   `CGACOMP.PAL`) is not offered: there is no separate tile set, and the
   composite palette mapping has not been measured against the original.
@@ -1216,6 +1217,11 @@ rules of the owned Upgrade executable, not copied code or data tables.
   for launch, followed by a separate space/navigation/landing system.
   These launch/space paths were NOT implemented by the ground-craft
   milestone; §20 now implements plane polls, while rocket/space remain missing. Existing unrestricted “plane flying” was a stand-in, not a rule.
+  A boarded plane that has not launched cannot taxi onto water, forest,
+  swamp or mountains (the same `can_step` used on the ground). Flight
+  state is not saved: Q while airborne is ignored, and resume is always
+  a grounded taxi, including from an old save. The enhanced-tile pack
+  is display-only and does not change passability.
   Natural space/quest progression is still blocked; do not infer it from the
   correctly gated ability to board a rocket. No fake launch or landing added.
 
@@ -1266,10 +1272,12 @@ strings. No original tables or fixtures are embedded or committed.
   contain parked planes; the interior exit is tested against original polls
   and with owned airport/planet files in a temporary-copy integration scenario.
 * Airborne L checks the CURRENT raw map cell: exactly grass8 lands without
-  moving. Road, water, craft, other terrain and even9/10/11 reject landing;
+  moving. Road, water, forest, mountain, swamp, craft, other terrain and even9/10/11 reject landing;
   rejection immediately moves one cell along the old heading. Successful L
   ends the modal command and runs one normal overhead phase without food.
   The party remains aboard the plane; X deposits it using §19.
+  An airborne plane does fly *over* water, forest, mountains and every
+  other cell; only the grounded taxi (§19) is refused there.
 * Flight heading/airborne state are transient, NOT new save bytes. Q is ignored
   in the modal loop. A separate save entry point refuses flight saves. After
   landing, normal Q records position, craft and cleared source cell. Resume

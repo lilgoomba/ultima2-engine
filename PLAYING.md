@@ -318,7 +318,8 @@ Q and P are unchanged; confirm quit stays off so Esc still quits at once).
 None is saved in `PLAYER`: they are kept in
 `~/.config/ultima2-engine/config.toml` (`$XDG_CONFIG_HOME` is honoured).
 
-* **Video** (`--mode` / `--video ega|cga`): EGA (default) or CGA. See
+* **Video** (`--mode` / `--video cga|ega|enhanced`): cycles EGA (default),
+  CGA, and Enhanced (the 32×32 pack drawn over EGA). See
   [ENHANCEMENTS.md](docs/ENHANCEMENTS.md) for modes that are not offered.
 * **Fullscreen** (also Alt+Enter, `--fullscreen`): borderless desktop.
 * **Scaling**: Whole pixels (default), Fill window, or Stretch. The window
@@ -327,12 +328,12 @@ None is saved in `PLAYER`: they are kept in
 * **Smoothing** (also `--smoothing off|linear|pixel-art`): Off (default,
   hard square pixels), Linear (bilinear), or Pixel art (Scale2x / EPX to
   1280 wide, then bilinear).
-* **Tiles** (also `--tiles original|enhanced` / `--enhanced`): **Original**
-  (default) is the 16×16 EGA or CGA sheet. **Enhanced** paints the bundled
-  32×32 art pack over a 2× frame (same pictures for EGA and CGA). Shop-sign
-  letters stay original. `--screenshot` always uses Original. The pack is
-  original engine art (CC BY-SA 4.0; see `assets/enhanced/LICENSE` and
-  `CREDITS`); `--pack <dir>` can point at another folder.
+* **Enhanced** (also `--video enhanced`, `--tiles enhanced` / `--enhanced`):
+  the bundled 32×32 art pack is painted over a 2× EGA frame. Shop-sign
+  letters stay original. `--screenshot` always uses the original tiles.
+  The pack is original engine art (CC BY-SA 4.0; see
+  `assets/enhanced/LICENSE` and `CREDITS`); `--pack <dir>` can point at
+  another folder.
 * **CRT** (also `--crt`): optional scanlines after smoothing; off by default.
   `--screenshot` never applies it.
 * **Sound** (also `--sound original|mute`, `--mute`): the original beeps, or

@@ -178,6 +178,21 @@ mod tests {
         assert!(!can_step(Terrain::Grass, TransportKind::Ship));
         assert!(!can_step(Terrain::Mountain, TransportKind::Plane));
         assert!(can_step(Terrain::Forcefield, TransportKind::Plane));
+        assert!(can_step(Terrain::Road, TransportKind::Plane));
+        assert!(can_step(Terrain::Grass, TransportKind::Plane));
+    }
+
+    #[test]
+    fn grounded_plane_cannot_taxi_on_water_forest_or_swamp() {
+        // SPEC §19: a boarded plane that has not launched (B, not L) uses
+        // ground movement. Foot already rejects water and mountains; the
+        // plane also rejects swamp and forest. Airborne flight is §20.
+        for t in [Terrain::Water, Terrain::Forest, Terrain::Swamp, Terrain::Mountain] {
+            assert!(!can_step(t, TransportKind::Plane), "{t:?}");
+        }
+        assert!(can_step(Terrain::Grass, TransportKind::Plane));
+        assert!(can_step(Terrain::Road, TransportKind::Plane));
+        assert!(can_step(Terrain::Town, TransportKind::Plane));
     }
 
     #[test]

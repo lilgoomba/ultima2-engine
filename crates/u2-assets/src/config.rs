@@ -11,17 +11,16 @@
 //! skipped.
 
 use crate::bindings::{Action, Bindings, KeyName};
-use crate::gamedir::VideoMode;
-use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, MESSAGE_DELAYS, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
+use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice, MESSAGE_DELAYS, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     /// The optional engine features; the default is the original game.
     pub qol: Qol,
-    /// EGA or CGA, when the player has chosen one in F1. `None` is the
-    /// detected default (EGA when `EGATILES` is present).
-    pub video: Option<VideoMode>,
+    /// CGA, EGA, or Enhanced, when the player has chosen one in F1. `None`
+    /// is the detected default (EGA when `EGATILES` is present, not Enhanced).
+    pub video: Option<VideoChoice>,
     /// The window's last place and size (x, y, width, height), restored
     /// at start; fullscreen is kept in `qol`.
     pub window: Option<(i32, i32, u32, u32)>,
@@ -69,9 +68,14 @@ impl Config {
             };
             let (k, v) = (k.trim(), unquote(v.trim()));
             match k {
-                "video" => match VideoMode::parse(&v) {
-                    Some(x) => c.video = Some(x),
-                    None => c.warnings.push(format!("line {}: video wants ega or cga", n + 1)),
+                "video" => match VideoChoice::parse(&v) {
+                    Some(x) => {
+                        c.video = Some(x);
+                        if x.enhanced() {
+                            c.qol.tileset = Tileset::Enhanced;
+                        }
+                    }
+                    None => c.warnings.push(format!("line {}: video wants cga, ega or enhanced", n + 1)),
                 },
                 "window" => match parse_window(&v) {
                     Some(w) => c.window = Some(w),
@@ -98,8 +102,9 @@ impl Config {
             s.push('\n');
         }
         let (q, d) = (&self.qol, Qol::default());
-        if let Some(v) = self.video {
-            s += &format!("video = \"{}\"   # ega | cga\n", v.as_str());
+        let video = if self.qol.tileset == Tileset::Enhanced { Some(VideoChoice::Enhanced) } else { self.video.filter(|v| !v.enhanced()) };
+        if let Some(v) = video {
+            s += &format!("video = \"{}\"   # cga | ega | enhanced\n", v.as_str());
         }
         if q.fullscreen != d.fullscreen {
             s += &format!("fullscreen = {}   # also Alt+Enter\n", q.fullscreen);
@@ -112,9 +117,6 @@ impl Config {
         }
         if q.smoothing != d.smoothing {
             s += &format!("smoothing = \"{}\"   # off | linear | pixel-art\n", q.smoothing.as_str());
-        }
-        if q.tileset != d.tileset {
-            s += &format!("tiles = \"{}\"   # original | enhanced (also --tiles)\n", q.tileset.as_str());
         }
         if q.turbo != d.turbo {
             s += &format!("turbo = {}   # every timed wait 4x shorter (also F4)\n", q.turbo);
@@ -416,8 +418,12 @@ mod tests {
 
     #[test]
     fn video_scaling_and_window_round_trip() {
-        let c =
-            Config { video: Some(VideoMode::Cga), qol: Qol { fullscreen: true, scaling: Scaling::Fill, aspect_4_3: true, ..Qol::default() }, window: Some((-5, 40, 1280, 800)), ..Default::default() };
+        let c = Config {
+            video: Some(VideoChoice::Cga),
+            qol: Qol { fullscreen: true, scaling: Scaling::Fill, aspect_4_3: true, ..Qol::default() },
+            window: Some((-5, 40, 1280, 800)),
+            ..Default::default()
+        };
         let t = c.to_toml();
         assert!(t.contains("video = \"cga\""), "{t}");
         assert!(t.contains("fullscreen = true"), "{t}");
@@ -426,7 +432,7 @@ mod tests {
         assert!(t.contains("window = \"-5,40,1280,800\""), "{t}");
         assert_eq!(Config::parse(&t), c);
         let c2 = Config::parse("video = EGA\nscaling = integer\naspect = square\nfullscreen = no\nwindow = \"0,0,960,600\"\n");
-        assert_eq!(c2.video, Some(VideoMode::Ega));
+        assert_eq!(c2.video, Some(VideoChoice::Ega));
         assert_eq!(c2.qol.scaling, Scaling::Whole);
         assert!(!c2.qol.aspect_4_3 && !c2.qol.fullscreen);
         assert_eq!(c2.window, Some((0, 0, 960, 600)));
@@ -460,17 +466,25 @@ mod tests {
     #[test]
     fn tiles_round_trip() {
         assert!(!Config::default().to_toml().contains("tiles"));
+        assert!(!Config::default().to_toml().contains("video"));
         for ts in Tileset::ALL {
-            let c = Config { qol: Qol { tileset: ts, ..Qol::default() }, ..Default::default() };
+            let c = Config { video: if ts == Tileset::Enhanced { Some(VideoChoice::Enhanced) } else { None }, qol: Qol { tileset: ts, ..Qol::default() }, ..Default::default() };
             let t = c.to_toml();
-            assert_eq!(Config::parse(&t).qol.tileset, ts);
+            let back = Config::parse(&t);
+            assert_eq!(back.qol.tileset, ts);
             if ts == Tileset::Original {
-                assert!(!t.contains("tiles"), "{t}");
+                assert!(!t.contains("tiles") && !t.contains("video"), "{t}");
+                assert_eq!(back.video, None);
             } else {
-                assert!(t.contains("tiles = \"enhanced\""), "{t}");
+                assert!(t.contains("video = \"enhanced\""), "{t}");
+                assert!(!t.contains("tiles ="), "{t}");
+                assert_eq!(back.video, Some(VideoChoice::Enhanced));
             }
         }
+        // tiles= remains an alias for video=enhanced.
         assert_eq!(Config::parse("tiles = pack\n").qol.tileset, Tileset::Enhanced);
+        assert_eq!(Config::parse("video = enhanced\n").video, Some(VideoChoice::Enhanced));
+        assert_eq!(Config::parse("video = enhanced\n").qol.tileset, Tileset::Enhanced);
         assert_eq!(Config::parse("tileset = original\n").qol.tileset, Tileset::Original);
         let bad = Config::parse("tiles = huge\n");
         assert_eq!((bad.qol.tileset, bad.warnings.len()), (Tileset::Original, 1));
@@ -479,6 +493,7 @@ mod tests {
     #[test]
     fn new_options_round_trip() {
         let mut c = Config {
+            video: Some(VideoChoice::Enhanced),
             qol: Qol {
                 crt: true,
                 tileset: Tileset::Enhanced,
@@ -506,7 +521,7 @@ mod tests {
         let t = c.to_toml();
         for needle in [
             "crt = true",
-            "tiles = \"enhanced\"",
+            "video = \"enhanced\"",
             "sound = \"mute\"",
             "master_volume = 50",
             "sfx_volume = 25",

@@ -329,6 +329,10 @@ pub struct Compose<'a> {
     pub water_scroll: u8,
     /// Map cell of the party, if it should be redrawn from the pack.
     pub actor: Option<(u8, u8, u8)>,
+    /// Known terrain under a sprite (MON `terrain/4`, or an active time
+    /// door's saved under-tile), as `(x, y, tile_id)`. Ships and sea
+    /// monsters still force water even if a stale save stored grass.
+    pub under: &'a [(u8, u8, u8)],
 }
 
 fn view_cell(left: isize, top: isize, x: u8, y: u8, cols: usize, rows: usize, wrap: bool, map_w: usize, map_h: usize) -> Option<(usize, usize)> {
@@ -348,14 +352,27 @@ fn view_cell(left: isize, top: isize, x: u8, y: u8, cols: usize, rows: usize, wr
     None
 }
 
+fn fill_or_none(fill: Option<u8>) -> u8 {
+    fill.unwrap_or(255)
+}
+
 fn picture_has_transparency(pic: &Rgba) -> bool {
     pic.px.chunks(4).any(|c| c[3] < 255)
 }
 
-/// Terrain used under a transparent sprite: the most common neighbouring
-/// ground tile (water, swamp, grass, forest, mountain, road, wall, floor).
-fn backdrop_id(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fill: Option<u8>) -> u8 {
-    const GROUND: [u8; 9] = [0, 1, 2, 3, 4, 28, 29, 30, 31];
+/// Frigate and sea monster always sit on water. A stale save may store
+/// grass (or nothing) under a coastal craft; the sprite still belongs at sea.
+const WATER_SPRITES: [u8; 2] = [11, 18];
+const GROUND: [u8; 9] = [0, 1, 2, 3, 4, 28, 29, 30, 31];
+/// Neighbour votes skip walls and counters so a town NPC on a floor next
+/// to a wall is not painted over brickwork or limestone.
+const OPEN_GROUND: [u8; 7] = [0, 1, 2, 3, 4, 28, 29];
+
+fn known_under(under: &[(u8, u8, u8)], mx: isize, my: isize) -> Option<u8> {
+    under.iter().find(|(x, y, _)| *x as isize == mx && *y as isize == my).map(|(_, _, t)| *t)
+}
+
+fn neighbour_vote(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fill: Option<u8>, allowed: &[u8], default: u8) -> Option<u8> {
     let mut counts = [0u32; 65];
     for dy in -1..=1 {
         for dx in -1..=1 {
@@ -376,19 +393,40 @@ fn backdrop_id(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fil
             } else {
                 map.tile_at(x as usize, y as usize)
             };
-            if GROUND.contains(&t) {
+            if (t as usize) < counts.len() && allowed.contains(&t) {
                 counts[t as usize] += 1;
             }
         }
     }
-    let (mut best, mut n) = (fill.unwrap_or(2), 0u32);
+    let (mut best, mut n) = (default, 0u32);
     for (id, c) in counts.iter().enumerate() {
         if *c > n {
             best = id as u8;
             n = *c;
         }
     }
-    best
+    (n > 0).then_some(best)
+}
+
+/// Terrain painted under a transparent pack sprite.
+///
+/// Order: ships and sea monsters always water (old and new saves); a known
+/// MON or time-door under-tile when it is ground; otherwise the most common
+/// open neighbouring ground tile, falling back to any ground and then grass.
+fn backdrop_id(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fill: Option<u8>, sprite: u8, under: &[(u8, u8, u8)]) -> u8 {
+    if WATER_SPRITES.contains(&sprite) {
+        return 0;
+    }
+    if let Some(u) = known_under(under, mx, my) {
+        if GROUND.contains(&u) {
+            return u;
+        }
+    }
+    let default = fill.unwrap_or(2);
+    if let Some(id) = neighbour_vote(map, mx, my, wrap, fill, &OPEN_GROUND, default) {
+        return id;
+    }
+    neighbour_vote(map, mx, my, wrap, fill, &GROUND, default).unwrap_or(default)
 }
 
 /// Scale the original 320×200 (or current) frame to the pack's tile size
@@ -424,7 +462,7 @@ pub fn compose(c: Compose<'_>) -> Vec<u8> {
             let dx = (cx * tw) as isize;
             let dy = (cy * tw) as isize;
             if picture_has_transparency(pic) {
-                let under = backdrop_id(c.map, mx, my, c.wrap, c.fill);
+                let under = backdrop_id(c.map, mx, my, c.wrap, c.fill, t, c.under);
                 if let Some(ue) = c.pack.get(under) {
                     let upic = ue.pick(pos, phase);
                     let uscroll = if under == 0 && ue.scroll && ue.frames.len() <= 1 { (c.water_scroll as usize) * k } else { 0 };
@@ -439,7 +477,21 @@ pub fn compose(c: Compose<'_>) -> Vec<u8> {
         if let Some(e) = c.pack.get(tile) {
             let pic = e.pick((x as u16, y as u16), phase);
             if let Some((vx, vy)) = view_cell(c.left, c.top, x, y, c.cols, c.rows, c.wrap, c.map.width, c.map.height) {
-                blit_rgba(&mut out, dw, dh, (vx * tw) as isize, (vy * tw) as isize, pic, 0);
+                let dx = (vx * tw) as isize;
+                let dy = (vy * tw) as isize;
+                // The first pass already painted the cell. Paint a backdrop
+                // only when the party sprite itself is transparent and the
+                // map cell is not already ground (a boarded ship leaves water).
+                let cell = if (x as usize) < c.map.width && (y as usize) < c.map.height { c.map.tile_at(x as usize, y as usize) } else { fill_or_none(c.fill) };
+                if picture_has_transparency(pic) && !GROUND.contains(&cell) {
+                    let under = backdrop_id(c.map, x as isize, y as isize, c.wrap, c.fill, tile, c.under);
+                    if let Some(ue) = c.pack.get(under) {
+                        let upic = ue.pick((x as u16, y as u16), phase);
+                        let uscroll = if under == 0 && ue.scroll && ue.frames.len() <= 1 { (c.water_scroll as usize) * k } else { 0 };
+                        blit_rgba(&mut out, dw, dh, dx, dy, upic, uscroll);
+                    }
+                }
+                blit_rgba(&mut out, dw, dh, dx, dy, pic, 0);
             }
         }
     }
@@ -515,8 +567,117 @@ mod tests {
         map_bytes[0] = 8; // tile id 2
         let map = crate::map::WorldMap::parse(&map_bytes).unwrap();
         let orig = vec![9u8; 16 * 16 * 3]; // one cell, all grey
-        let out = compose(Compose { pack: &pack, orig: &orig, orig_w: 16, orig_h: 16, map: &map, left: 0, top: 0, cols: 1, rows: 1, wrap: false, fill: None, water_scroll: 0, actor: None });
+        let out =
+            compose(Compose { pack: &pack, orig: &orig, orig_w: 16, orig_h: 16, map: &map, left: 0, top: 0, cols: 1, rows: 1, wrap: false, fill: None, water_scroll: 0, actor: None, under: &[] });
         assert_eq!(out.len(), 32 * 32 * 3);
         assert_eq!(&out[0..3], &[0, 200, 0]);
+    }
+
+    fn solid(rgb: [u8; 3], a: u8) -> Rgba {
+        let mut px = vec![0u8; 32 * 32 * 4];
+        for i in 0..32 * 32 {
+            px[i * 4..i * 4 + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
+        }
+        Rgba { w: 32, h: 32, px }
+    }
+
+    fn sprite_with_clear_corner(rgb: [u8; 3]) -> Rgba {
+        let mut pic = solid(rgb, 255);
+        // Transparent top-left 4x4, used as the probe.
+        for y in 0..4 {
+            for x in 0..4 {
+                let i = (y * 32 + x) * 4;
+                pic.px[i + 3] = 0;
+            }
+        }
+        pic
+    }
+
+    fn entry(pic: Rgba) -> Entry {
+        Entry { frames: vec![pic], variants: vec![], scroll: false }
+    }
+
+    fn water_frames() -> Entry {
+        // Distinct colours per phase so water_scroll/4 selects visibly.
+        let frames = [[0, 0, 255], [0, 0, 220], [0, 0, 180], [0, 0, 140]].into_iter().map(|c| solid(c, 255)).collect();
+        Entry { frames, variants: vec![], scroll: false }
+    }
+
+    fn test_pack() -> Pack {
+        let mut pack = Pack::empty(32);
+        pack.entries.insert(0, water_frames());
+        pack.entries.insert(2, entry(solid([0, 200, 0], 255)));
+        pack.entries.insert(3, entry(solid([0, 80, 0], 255)));
+        pack.entries.insert(29, entry(solid([180, 140, 80], 255)));
+        pack.entries.insert(30, entry(solid([160, 160, 160], 255)));
+        pack.entries.insert(11, entry(sprite_with_clear_corner([0, 40, 80])));
+        pack.entries.insert(18, entry(sprite_with_clear_corner([200, 160, 80])));
+        pack.entries.insert(12, entry(sprite_with_clear_corner([200, 0, 0])));
+        pack.entries.insert(26, entry(sprite_with_clear_corner([80, 40, 20])));
+        pack
+    }
+
+    fn map_with(cells: &[(usize, usize, u8)]) -> crate::map::WorldMap {
+        let mut bytes = vec![2 * 4u8; 4096]; // grass
+        for &(x, y, id) in cells {
+            bytes[y * 64 + x] = id * 4;
+        }
+        crate::map::WorldMap::parse(&bytes).unwrap()
+    }
+
+    fn corner(out: &[u8]) -> [u8; 3] {
+        out[0..3].try_into().unwrap()
+    }
+
+    fn compose_at(pack: &Pack, map: &crate::map::WorldMap, under: &[(u8, u8, u8)], scroll: u8) -> Vec<u8> {
+        let orig = vec![9u8; 16 * 16 * 3];
+        compose(Compose { pack, orig: &orig, orig_w: 16, orig_h: 16, map, left: 1, top: 1, cols: 1, rows: 1, wrap: false, fill: None, water_scroll: scroll, actor: None, under })
+    }
+
+    #[test]
+    fn coastal_ship_uses_water_not_neighbour_grass() {
+        let pack = test_pack();
+        // Ship at (1,1): five grass neighbours, three water — the old vote picked grass.
+        let map = map_with(&[(1, 1, 18), (2, 1, 0), (2, 2, 0), (1, 2, 0)]);
+        let out = compose_at(&pack, &map, &[], 0);
+        assert_eq!(corner(&out), [0, 0, 255], "transparent ship corner must be water, not grass");
+    }
+
+    #[test]
+    fn water_backdrop_uses_the_scroll_phase() {
+        let pack = test_pack();
+        let map = map_with(&[(1, 1, 18)]);
+        // water_scroll 8 -> phase 2 -> [0,0,180]
+        let out = compose_at(&pack, &map, &[], 8);
+        assert_eq!(corner(&out), [0, 0, 180]);
+    }
+
+    #[test]
+    fn ship_ignores_stale_grass_under_from_an_old_save() {
+        let pack = test_pack();
+        let map = map_with(&[(1, 1, 18)]);
+        let out = compose_at(&pack, &map, &[(1, 1, 2)], 0);
+        assert_eq!(corner(&out), [0, 0, 255], "a frigate must sit on water even if MON stored grass");
+    }
+
+    #[test]
+    fn land_monster_uses_the_known_under_tile() {
+        let pack = test_pack();
+        // Orc at (1,1) with forest under, grass neighbours.
+        let map = map_with(&[(1, 1, 12)]);
+        let out = compose_at(&pack, &map, &[(1, 1, 3)], 0);
+        assert_eq!(corner(&out), [0, 80, 0], "orc should sit on recorded forest, not neighbour grass");
+    }
+
+    #[test]
+    fn town_npc_backdrop_prefers_floor_over_walls() {
+        let pack = test_pack();
+        // Shopkeep at (1,1), mostly walls, one floor (29) neighbour.
+        let mut bytes = vec![30 * 4u8; 4096];
+        bytes[1 * 64 + 1] = 26 * 4;
+        bytes[1 * 64 + 2] = 29 * 4;
+        let map = crate::map::WorldMap::parse(&bytes).unwrap();
+        let out = compose_at(&pack, &map, &[], 0);
+        assert_eq!(corner(&out), [180, 140, 80], "NPC next to a wall should sit on the floor, not the wall");
     }
 }

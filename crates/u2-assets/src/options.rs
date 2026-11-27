@@ -5,7 +5,7 @@
 //! paused: no turn passes and timed waits resume where they were.
 
 use crate::gamedir::VideoMode;
-use crate::qol::{self, FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset};
+use crate::qol::{self, FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice};
 use crate::text::{TextOp, TextWriter};
 
 /// Keys the menu reads (translated by the front end).
@@ -25,7 +25,6 @@ pub mod keys {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Video,
-    Tiles,
     Fullscreen,
     Scaling,
     Aspect,
@@ -82,7 +81,7 @@ impl Page {
     /// The page's rows, top to bottom.
     pub fn rows(self) -> &'static [Row] {
         match self {
-            Page::Video => &[Row::Video, Row::Tiles, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
+            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
             Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol],
             Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
@@ -92,9 +91,8 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 28] = [
+pub const ROWS: [Row; 27] = [
     Row::Video,
-    Row::Tiles,
     Row::Fullscreen,
     Row::Scaling,
     Row::Aspect,
@@ -138,7 +136,6 @@ impl Row {
     pub fn label(self) -> &'static str {
         match self {
             Row::Video => "Video",
-            Row::Tiles => "Tiles",
             Row::Fullscreen => "Fullscreen",
             Row::Scaling => "Scaling",
             Row::Aspect => "Aspect",
@@ -171,8 +168,7 @@ impl Row {
     /// One line on what the setting does (at most two lines of the menu).
     pub fn describe(self) -> &'static str {
         match self {
-            Row::Video => "The display: the original's EGA (16 colours) or CGA (4 colours).",
-            Row::Tiles => "The 32x32 enhanced pack, or the original 16x16 tiles.",
+            Row::Video => "The display: CGA, EGA, or the 32x32 enhanced pack over EGA.",
             Row::Fullscreen => "Fill the whole screen (also Alt+Enter).",
             Row::Scaling => "Whole pixels stay the same size; Fill or Stretch uses the window.",
             Row::Aspect => "Square pixels are the original 8:5; 4:3 is CRT aspect correction.",
@@ -223,6 +219,8 @@ pub struct OptionsMenu {
     pub video: VideoMode,
     /// Whether [`VideoMode::ALL`] can be loaded from the game files.
     pub avail: [bool; 2],
+    /// The enhanced pack is present, so Enhanced can be offered on Video.
+    pub enhanced_avail: bool,
 }
 
 impl OptionsMenu {
@@ -231,7 +229,15 @@ impl OptionsMenu {
     }
 
     pub fn with_video(qol: Qol, video: VideoMode, avail: [bool; 2]) -> Self {
-        OptionsMenu { page: 0, row: 0, qol, video, avail }
+        Self::with_display(qol, video, avail, true)
+    }
+
+    pub fn with_display(qol: Qol, video: VideoMode, avail: [bool; 2], enhanced_avail: bool) -> Self {
+        OptionsMenu { page: 0, row: 0, qol, video, avail, enhanced_avail }
+    }
+
+    pub fn choice(&self) -> VideoChoice {
+        VideoChoice::from_parts(self.qol.tileset == Tileset::Enhanced, self.video)
     }
 
     pub fn page(&self) -> Page {
@@ -263,10 +269,9 @@ impl OptionsMenu {
         let q = &mut self.qol;
         for &r in rows {
             match r {
-                // Reset keeps the chosen display, as Ultima I does; EGA is
-                // restored only by O or by changing the row.
-                Row::Video => {}
-                Row::Tiles => q.tileset = d.tileset,
+                // R turns Enhanced off but keeps CGA/EGA, as Ultima I does;
+                // O restores EGA.
+                Row::Video => q.tileset = Tileset::Original,
                 Row::Fullscreen => q.fullscreen = d.fullscreen,
                 Row::Scaling => q.scaling = d.scaling,
                 Row::Aspect => q.aspect_4_3 = d.aspect_4_3,
@@ -303,8 +308,7 @@ impl OptionsMenu {
         let on_off = |b, on: &str, off: &str| if b { on } else { off }.to_string();
         let pct = |n: u8| if n == 0 { "Mute".into() } else { format!("{n}%") };
         match r {
-            Row::Video => self.video.label().into(),
-            Row::Tiles => q.tileset.label().into(),
+            Row::Video => self.choice().label().into(),
             Row::Fullscreen => on_off(q.fullscreen, "On (Alt+Enter)", "Off (Alt+Enter)"),
             Row::Scaling => q.scaling.label().into(),
             Row::Aspect => if q.aspect_4_3 { "4:3" } else { "Square" }.into(),
@@ -342,12 +346,23 @@ impl OptionsMenu {
         }
     }
 
+    fn choice_available(&self, c: VideoChoice) -> bool {
+        match c {
+            VideoChoice::Enhanced => self.enhanced_avail && self.avail[0],
+            VideoChoice::Ega => self.avail[0],
+            VideoChoice::Cga => self.avail[1],
+        }
+    }
+
     fn cycle_video(&mut self, back: bool) {
-        let mut i = VideoMode::ALL.iter().position(|&v| v == self.video).unwrap_or(0);
-        for _ in 0..VideoMode::ALL.len() {
-            i = if back { (i + VideoMode::ALL.len() - 1) % VideoMode::ALL.len() } else { (i + 1) % VideoMode::ALL.len() };
-            if self.avail[i] {
-                self.video = VideoMode::ALL[i];
+        let cur = self.choice();
+        let mut i = VideoChoice::ALL.iter().position(|&v| v == cur).unwrap_or(1);
+        for _ in 0..VideoChoice::ALL.len() {
+            i = if back { (i + VideoChoice::ALL.len() - 1) % VideoChoice::ALL.len() } else { (i + 1) % VideoChoice::ALL.len() };
+            let next = VideoChoice::ALL[i];
+            if self.choice_available(next) {
+                self.video = next.mode();
+                self.qol.tileset = next.tileset();
                 return;
             }
         }
@@ -392,7 +407,6 @@ impl OptionsMenu {
                 let back = k == keys::LEFT;
                 match self.current() {
                     Row::Video => self.cycle_video(back),
-                    Row::Tiles => self.qol.tileset = qol::cycle(&Tileset::ALL, self.qol.tileset, back),
                     Row::Fullscreen => self.qol.fullscreen ^= true,
                     Row::Scaling => self.qol.scaling = qol::cycle(&Scaling::ALL, self.qol.scaling, back),
                     Row::Aspect => self.qol.aspect_4_3 ^= true,
@@ -536,9 +550,13 @@ mod tests {
         assert_eq!((m.page(), m.current()), (Page::Video, Row::Video));
         assert_eq!(m.value(Row::Video), "EGA");
         assert_eq!(m.key(keys::RIGHT), MenuKey::Changed);
+        assert_eq!((m.video, m.qol.tileset, m.value(Row::Video).as_str()), (VideoMode::Cga, Tileset::Original, "CGA"));
+        m.key(keys::RIGHT);
+        assert_eq!((m.video, m.qol.tileset, m.value(Row::Video).as_str()), (VideoMode::Ega, Tileset::Enhanced, "Enhanced"));
+        m.key(keys::RIGHT);
+        assert_eq!((m.video, m.qol.tileset, m.value(Row::Video).as_str()), (VideoMode::Ega, Tileset::Original, "EGA"));
+        m.key(keys::RIGHT);
         assert_eq!(m.video, VideoMode::Cga);
-        m.key(keys::DOWN);
-        assert_eq!(m.current(), Row::Tiles);
         m.key(keys::DOWN);
         assert_eq!(m.current(), Row::Fullscreen);
         m.key(b' ');
@@ -559,16 +577,18 @@ mod tests {
         assert_eq!(m.qol.smoothing, Smoothing::PixelArt);
         at(&mut m, Row::Crt).key(keys::RIGHT);
         assert!(m.qol.crt && m.value(Row::Crt) == "On");
-        at(&mut m, Row::Tiles).key(keys::RIGHT);
-        assert_eq!((m.qol.tileset, m.value(Row::Tiles).as_str()), (Tileset::Enhanced, "Enhanced"));
-        at(&mut m, Row::Tiles).key(keys::RIGHT);
-        assert_eq!(m.qol.tileset, Tileset::Original);
+        at(&mut m, Row::Video).key(keys::RIGHT); // CGA -> Enhanced
+        assert_eq!((m.qol.tileset, m.value(Row::Video).as_str()), (Tileset::Enhanced, "Enhanced"));
         m.key(b'r');
         assert!(
             !m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3 && m.qol.smoothing == Smoothing::Off && !m.qol.crt && m.qol.tileset == Tileset::Original,
-            "R resets the Video page's window rows"
+            "R resets the Video page's window rows and turns Enhanced off"
         );
-        assert_eq!(m.video, VideoMode::Cga, "R keeps the chosen display");
+        assert_eq!(m.video, VideoMode::Ega, "R on Enhanced leaves the EGA base");
+        at(&mut m, Row::Video).key(keys::RIGHT);
+        assert_eq!(m.video, VideoMode::Cga);
+        m.key(b'r');
+        assert_eq!((m.video, m.qol.tileset), (VideoMode::Cga, Tileset::Original), "R keeps CGA");
         m.key(b'2');
         assert_eq!((m.page(), m.current()), (Page::Sound, Row::Sound));
         assert_eq!(m.value(Row::Sound), "Original");
@@ -640,12 +660,12 @@ mod tests {
         assert!(s[3].contains("1 Video") && s[3].contains("2 Sound") && s[3].contains("3 Gameplay"));
         assert!(s[4].contains("4 Controls") && s[4].contains("5 Interface"));
         assert!(s[6].contains("Video:") && s[6].contains("<EGA>") && s[6].contains('>'));
-        assert!(s[7].contains("Tiles:") && s[7].contains("<Original>"));
-        assert!(s[8].contains("Fullscreen:") && s[8].contains("<Off (Alt+Enter)>"));
-        assert!(s[9].contains("Scaling:") && s[9].contains("<Whole pixels>"));
-        assert!(s[10].contains("Aspect:") && s[10].contains("<Square>"));
-        assert!(s[11].contains("Smoothing:") && s[11].contains("<Off>"));
-        assert!(s[12].contains("CRT filter:") && s[12].contains("<Off>"));
+        assert!(s[7].contains("Fullscreen:") && s[7].contains("<Off (Alt+Enter)>"));
+        assert!(s[8].contains("Scaling:") && s[8].contains("<Whole pixels>"));
+        assert!(s[9].contains("Aspect:") && s[9].contains("<Square>"));
+        assert!(s[10].contains("Smoothing:") && s[10].contains("<Off>"));
+        assert!(s[11].contains("CRT filter:") && s[11].contains("<Off>"));
+        assert!(!s.iter().any(|l| l.contains("Tiles:")), "Tiles is folded into Video");
         assert!(ops.iter().all(|o| matches!(o, TextOp::Put { col, row, .. } if *col < 40 && *row < 25)), "no scroll, all on screen");
         let mut m = m;
         m.key(b'3');
@@ -675,6 +695,15 @@ mod tests {
             m.row = 0;
             write_ops_png(&dir.join(format!("f1-{name}.png")), &m.draw(), &colours, &FONT8X8, &EGA_PALETTE);
         }
+        // The merged Video row at each choice, for F1 documentation shots.
+        m.page = 0;
+        m.row = 0;
+        write_ops_png(&dir.join("f1-video-ega.png"), &m.draw(), &colours, &FONT8X8, &EGA_PALETTE);
+        m.key(keys::RIGHT);
+        write_ops_png(&dir.join("f1-video-cga.png"), &m.draw(), &colours, &FONT8X8, &EGA_PALETTE);
+        m.key(keys::RIGHT);
+        write_ops_png(&dir.join("f1-video-enhanced.png"), &m.draw(), &colours, &FONT8X8, &EGA_PALETTE);
+        m.key(b'o');
         // Sample of the CRT filter on a 32x20 white-on-black block.
         let mut rgb = vec![0u8; 32 * 20 * 3];
         for y in 4..16 {

@@ -179,4 +179,31 @@ mod tests {
             assert_eq!(p.raw[off::ITEMS..off::ITEMS + 16], earned);
         }
     }
+
+    #[test]
+    fn airborne_plane_crosses_water_and_forest_and_lands_only_on_grass() {
+        // SPEC §20: flight ignores ground passability; L succeeds only on raw grass 8.
+        let mut p = PlayerRecord::empty();
+        p.set_item(11, 1);
+        p.set_pos(2, 2);
+        let mut bytes = vec![8u8; 4096]; // grass
+        bytes[2 * 64 + 3] = 0; // water
+        bytes[2 * 64 + 4] = 12; // forest (tile 3)
+        bytes[2 * 64 + 5] = 16; // mountain (tile 4)
+        bytes[2 * 64 + 6] = 112; // road
+        let map = WorldMap::parse(&bytes).unwrap();
+        let mut f = PlaneFlight { heading: Heading::East };
+        assert_eq!(f.poll(&mut p, &map, false, FlightInput::Continue), Poll::Flying { landing_rejected: false });
+        assert_eq!((p.x(), p.y()), (3, 2), "crosses water");
+        assert_eq!(f.poll(&mut p, &map, false, FlightInput::Land), Poll::Flying { landing_rejected: true });
+        assert_eq!((p.x(), p.y()), (4, 2), "L on water is rejected and the plane keeps moving");
+        assert_eq!(f.poll(&mut p, &map, false, FlightInput::Land), Poll::Flying { landing_rejected: true });
+        assert_eq!((p.x(), p.y()), (5, 2), "L on forest is rejected");
+        assert_eq!(f.poll(&mut p, &map, false, FlightInput::Land), Poll::Flying { landing_rejected: true });
+        assert_eq!((p.x(), p.y()), (6, 2), "L on mountain is rejected");
+        assert_eq!(f.poll(&mut p, &map, false, FlightInput::Land), Poll::Flying { landing_rejected: true });
+        assert_eq!((p.x(), p.y()), (7, 2), "L on road is rejected");
+        assert_eq!(f.poll(&mut p, &map, false, FlightInput::Land), Poll::Landed);
+        assert_eq!((p.x(), p.y()), (7, 2), "L on grass stays put");
+    }
 }

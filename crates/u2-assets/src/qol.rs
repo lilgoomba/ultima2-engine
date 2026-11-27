@@ -183,6 +183,72 @@ impl Tileset {
     }
 }
 
+/// The F1 Video row, as Ultima I (without Tandy). Enhanced paints the pack
+/// over the EGA base. The default is EGA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoChoice {
+    Enhanced,
+    Ega,
+    Cga,
+}
+
+impl VideoChoice {
+    pub const ALL: [VideoChoice; 3] = [VideoChoice::Enhanced, VideoChoice::Ega, VideoChoice::Cga];
+
+    pub fn parse(s: &str) -> Option<VideoChoice> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "enhanced" | "pack" => Some(VideoChoice::Enhanced),
+            "ega" => Some(VideoChoice::Ega),
+            "cga" => Some(VideoChoice::Cga),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VideoChoice::Enhanced => "enhanced",
+            VideoChoice::Ega => "ega",
+            VideoChoice::Cga => "cga",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VideoChoice::Enhanced => "Enhanced",
+            VideoChoice::Ega => "EGA",
+            VideoChoice::Cga => "CGA",
+        }
+    }
+
+    pub fn enhanced(self) -> bool {
+        self == VideoChoice::Enhanced
+    }
+
+    /// The original display underneath (the pack sits on EGA).
+    pub fn mode(self) -> crate::gamedir::VideoMode {
+        match self {
+            VideoChoice::Enhanced | VideoChoice::Ega => crate::gamedir::VideoMode::Ega,
+            VideoChoice::Cga => crate::gamedir::VideoMode::Cga,
+        }
+    }
+
+    pub fn from_parts(enhanced: bool, mode: crate::gamedir::VideoMode) -> VideoChoice {
+        match (enhanced, mode) {
+            (true, _) => VideoChoice::Enhanced,
+            (false, crate::gamedir::VideoMode::Ega) => VideoChoice::Ega,
+            (false, crate::gamedir::VideoMode::Cga) => VideoChoice::Cga,
+        }
+    }
+
+    pub fn tileset(self) -> Tileset {
+        if self.enhanced() {
+            Tileset::Enhanced
+        } else {
+            Tileset::Original
+        }
+    }
+}
+
 /// Where the picture sits in a `ww`×`wh` window: centred, letterboxed
 /// unless `Stretch`. `pw`×`ph` is the picture's shape (320×200, or
 /// 320×240 when 4:3 aspect correction is on).
@@ -668,6 +734,13 @@ mod tests {
         assert_eq!(Tileset::parse("pack"), Some(Tileset::Enhanced));
         assert_eq!(Tileset::parse("foo"), None);
         assert_eq!(Qol::default().tileset, Tileset::Original);
+        assert_eq!(VideoChoice::parse("enhanced"), Some(VideoChoice::Enhanced));
+        assert_eq!(VideoChoice::parse("EGA"), Some(VideoChoice::Ega));
+        assert_eq!(VideoChoice::parse("cga"), Some(VideoChoice::Cga));
+        assert_eq!(VideoChoice::parse("tandy"), None);
+        assert_eq!(VideoChoice::from_parts(true, crate::gamedir::VideoMode::Cga), VideoChoice::Enhanced);
+        assert_eq!(VideoChoice::Enhanced.mode(), crate::gamedir::VideoMode::Ega);
+        assert_eq!(VideoChoice::Ega.label(), "EGA");
     }
 
     #[test]

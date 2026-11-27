@@ -58,8 +58,7 @@ the original's.
 
 | Page | Row | Values (default first) | Config key |
 |---|---|---|---|
-| Video | Video | **EGA**, CGA | `video = "ega" \| "cga"` |
-| Video | Tiles | **Original**, Enhanced | `tiles = "original" \| "enhanced"` |
+| Video | Video | **EGA**, CGA, Enhanced | `video = "cga" \| "ega" \| "enhanced"` |
 | Video | Fullscreen | **Off (Alt+Enter)**, On (Alt+Enter) | `fullscreen = false \| true` |
 | Video | Scaling | **Whole pixels**, Fill window, Stretch | `scaling = "whole" \| "fill" \| "stretch"` |
 | Video | Aspect | **Square**, 4:3 | `aspect = "square" \| "4:3"` |
@@ -90,48 +89,56 @@ the original's.
 F4 toggles Turbo from anywhere, without opening the menu, and saves it.
 Alt+Enter toggles Fullscreen the same way (borderless desktop). The window
 is resizable; its last place and size are stored as
-`window = "x,y,width,height"`. `--mode` / `--video ega|cga` choose the
-display for one run, `--scale N` is the starting window multiplier (default
+`window = "x,y,width,height"`. `--mode` / `--video cga|ega|enhanced` choose the
+display for one run (Enhanced is the pack drawn over EGA), `--scale N` is the starting window multiplier (default
 3, a 960×600 window), `--fullscreen` turns fullscreen on for one run,
 `--smoothing off|linear|pixel-art` chooses smoothing for one run (as Ultima I;
 `--smoothing off` leaves the file's choice), `--crt` turns the CRT filter
 on for one run, and `--sound original|mute` / `--mute` set the speaker.
-`--tiles original|enhanced` (and `--enhanced`) choose the tile pictures for
-one run, `--pack <dir>` points at a pack with `manifest.toml`, and
+`--tiles original|enhanced` and `--enhanced` are aliases for `--video`,
+`--pack <dir>` points at a pack with `manifest.toml`, and
 `--screenshot` ignores the config file and `--smoothing` / `--crt` /
-`--sound` / `--tiles` so a rendered frame stays original (unsmoothed
+`--sound` / `--tiles` / `--video enhanced` so a rendered frame stays original (unsmoothed
 nearest-neighbour pixels, no CRT filter, no enhanced pack).
 
-### Video, scaling, fullscreen, tiles and CRT (Video)
+### Video, scaling, fullscreen and CRT (Video)
 
 The logical framebuffer stays 320×200, as the original's screen.
 
-* **Video**: **EGA** (default when `EGATILES` is present) uses the 16-colour
-  Upgrade tiles and `PIC*.EGA` pictures. **CGA** uses `CGATILES` and the CGA
-  `PIC*` files, even when an EGA picture exists for the same stem. A mode
-  whose tile file is missing is skipped. Tandy, VGA and Hercules are
-  not offered (this copy has no such assets; see SPEC §1). Enhanced
-  tiles are a separate row, not a video mode. Composite CGA (`cgacomp.drv`,
-  `CGACOMP.PAL`) is also left out: it has no separate tiles, and the
-  composite palette has not been measured. Changing the display reloads
-  the tiles and intro pictures at once. CGA driver colour tables are not
-  yet applied (SPEC §1).
-* **Tiles**: **Original** (default) is the 16×16 EGA or CGA sheet, as
-  the original drew it. **Enhanced** (also `--tiles enhanced` /
-  `--enhanced`) paints a 32×32 CC-BY-SA art pack over a 2× copy of the
-  320×200 frame: terrain, towns, vehicles, monsters, NPCs and the time
-  door. Shop-sign letters, the letter-I door, empty cells and the unused
-  65th tile stay the original, scaled up nearest-neighbour. The same pack
-  is used whether Video is EGA or CGA (it does not imitate CGA colours).
-  Water still advances on the original 0x4B02 clock, selecting the pack's
-  four water frames. First-person dungeons, the space starfield, the helm
-  view, and intro / ending pictures stay the original art, 2× so they
-  share the 640×400 frame. The bundled pack lives in `assets/enhanced`
-  (and `usr/share/ultima2-engine/enhanced` in the AppImage); `--pack <dir>`
+* **Video**: cycles **EGA** (default when `EGATILES` is present), **CGA**,
+  and **Enhanced**, as Ultima I (this copy has no Tandy tiles). **EGA**
+  uses the 16-colour Upgrade tiles and `PIC*.EGA` pictures. **CGA** uses
+  `CGATILES` and the CGA `PIC*` files, even when an EGA picture exists
+  for the same stem. A mode whose tile file is missing is skipped.
+  **Enhanced** (also `--video enhanced`, `--tiles enhanced`, `--enhanced`,
+  or `video = "enhanced"`) paints a 32×32 CC-BY-SA art pack over a 2×
+  copy of the EGA 320×200 frame: terrain, towns, vehicles, monsters,
+  NPCs and the time door. Shop-sign letters, the letter-I door, empty
+  cells and the unused 65th tile stay the original, scaled up
+  nearest-neighbour. Transparent pack sprites sit on the real map terrain
+  when the engine knows it (MON under-tiles, an active time door's saved
+  cell). Ships and sea monsters always sit on water, even if an old save
+  stored grass under a coastal frigate or the craft has no MON slot.
+  Land creatures use the recorded under-tile; town NPCs prefer floor or
+  road over a neighbouring wall. Water still advances on the original
+  0x4B02 clock, selecting the pack's four water frames. First-person
+  dungeons, the space starfield, the helm view, and intro / ending
+  pictures stay the original art, 2× so they share the 640×400 frame.
+  The bundled pack lives in `assets/enhanced` (and
+  `usr/share/ultima2-engine/enhanced` in the AppImage); `--pack <dir>`
   selects another folder with `manifest.toml`. If the pack is missing,
-  Enhanced falls back to the original tiles. `--screenshot` always uses
-  Original. Credit and licence: `assets/enhanced/LICENSE` and `CREDITS`
-  (CC BY-SA 4.0; reused ultima1-engine pack art plus new Ultima II tiles).
+  Enhanced is not offered and the display stays EGA. `--screenshot`
+  always uses original EGA or CGA tiles (no pack, no CRT, no smoothing).
+  `tiles = "enhanced"` remains an alias when reading a config file; the
+  written key is `video = "enhanced"`. R on this row turns Enhanced off
+  but keeps CGA or EGA; O restores EGA. Credit and licence:
+  `assets/enhanced/LICENSE` and `CREDITS` (CC BY-SA 4.0; reused
+  ultima1-engine pack art plus new Ultima II tiles). Tandy, VGA and
+  Hercules are not offered (see SPEC §1). Composite CGA (`cgacomp.drv`,
+  `CGACOMP.PAL`) is also left out: it has no separate tiles, and the
+  composite palette has not been measured. Changing EGA/CGA reloads the
+  tiles and intro pictures at once. CGA driver colour tables are not yet
+  applied (SPEC §1).
 * **Fullscreen** (also Alt+Enter): borderless desktop fullscreen. Leaving
   it restores the windowed place and size.
 * **Scaling**, as Ultima I, plus Stretch: **Whole pixels** (default)
@@ -157,9 +164,9 @@ The logical framebuffer stays 320×200, as the original's screen.
   never applies it; F12 captures the window as it looks, filter included
   if the option is on.
 
-R on the Video page resets tiles, fullscreen, scaling, aspect, smoothing and CRT
-to the original and keeps the chosen display (as Ultima I). O also puts the
-display back to EGA when those tiles are present.
+R on the Video page turns Enhanced off, and resets fullscreen, scaling, aspect,
+smoothing and CRT to the original, but keeps CGA or EGA (as Ultima I). O also
+puts the display back to EGA when those tiles are present.
 
 ## What each option does
 
@@ -320,23 +327,22 @@ sound = "mute"
 `--screenshot` runs never read or write the file, so a rendered frame is
 always the original's. `--god` turns God mode on for the run.
 `--mode` / `--video`, `--fullscreen`, `--smoothing`, `--crt`, `--tiles`,
-`--pack`, `--sound` and `--mute` apply for the run; a later F1 or Alt+Enter change is saved
+`--enhanced`, `--pack`, `--sound` and `--mute` apply for the run; a later F1 or Alt+Enter change is saved
 as usual. `--smoothing off` does not override a file that already has
 Linear or Pixel art (as Ultima I).
 
 ## Differences from the Ultima I engine
 
-* Video, fullscreen, scaling, smoothing, tiles and CRT follow Ultima I's
+* Video, fullscreen, scaling, smoothing and CRT follow Ultima I's
   Video page and config keys (`video`, `fullscreen`, `scaling`, `smoothing`,
-  `tiles`, `crt`, `window`, `--scale`, `--fullscreen`, `--smoothing`,
+  `crt`, `window`, `--scale`, `--fullscreen`, `--smoothing`,
   `--tiles`, `--pack`, `--crt`, Alt+Enter, Whole / Fill, Off / Linear /
-  Pixel art, Original / Enhanced tiles). This engine also offers Stretch
-  and a 4:3 aspect row, which Ultima I does not. Ultima I folds Enhanced
-  into the Video-mode cycle (CGA/EGA/Tandy/Enhanced) and can flip vehicle
-  sprites to the last move; this engine keeps EGA/CGA as the base display
-  and adds a separate Tiles row. There is no Tandy tile file and no
-  vehicle-facing frames. The first-person dungeon, space starfield and
-  pictures stay original in this pass.
+  Pixel art). Enhanced is folded into the Video-mode cycle
+  (`video = "cga" | "ega" | "enhanced"`), as in Ultima I; there is no
+  Tandy tile file and no vehicle-facing frames. `tiles = "enhanced"`,
+  `--tiles` and `--enhanced` remain aliases. This engine also offers Stretch
+  and a 4:3 aspect row, which Ultima I does not. The first-person dungeon,
+  space starfield and pictures stay original in Enhanced.
 * Sound, volumes, space speed, arrow repeat, gamepad, key rebinding,
   save slots, the message log, both maps, the character sheet, help,
   hints and confirm quit follow the same F1 pages and hot keys as
@@ -376,7 +382,7 @@ Linear or Pixel art (as Ultima I).
 
 ## Deferred: original music
 
-Enhanced tiles are in this port (F1 → Video → Tiles; see above). Music
+Enhanced tiles are in this port (F1 → Video, cycling CGA / EGA / Enhanced; see above). Music
 is still deferred, as a later pass that will not change defaults or the
 official FILE.
 

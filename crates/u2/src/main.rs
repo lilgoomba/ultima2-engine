@@ -26,7 +26,7 @@ use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
 use u2_assets::qol::SoundMode;
-use u2_assets::qol::{self, Qol, Smoothing, Tileset, Wait};
+use u2_assets::qol::{self, Qol, Smoothing, Tileset, VideoChoice, Wait};
 use u2_assets::render::{render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
@@ -98,14 +98,14 @@ OPTIONS:
     --game-dir <path>     Folder of your legally owned Ultima II (DOS) install
     --map <name>          Explicit map override (play defaults to PLAYER location)
     --preview             Force the map viewer instead of outdoor play
-    --mode <ega|cga>      Tile set to use (default: EGA if present, else CGA)
-    --video <ega|cga>     Same as --mode (as Ultima I)
+    --mode <ega|cga|enhanced>   Display: EGA (default), CGA, or the enhanced pack over EGA
+    --video <ega|cga|enhanced>  Same as --mode (as Ultima I)
     --scale <n>           Window size multiplier (default 3)
     --fullscreen          Fullscreen for this run (also Alt+Enter)
     --smoothing <mode>    off (default), linear, or pixel-art (also F1 → Video)
     --crt                 CRT scanlines for this run (also F1 → Video)
-    --tiles <set>         original (default) or enhanced (also F1 → Video)
-    --enhanced            Same as --tiles enhanced
+    --tiles <set>         Alias for --video original|enhanced
+    --enhanced            Same as --video enhanced
     --pack <dir>          Enhanced-tile pack (directory with manifest.toml)
     --sound <mode>        original or mute (also F1 → Sound)
     --mute                Same as --sound mute
@@ -151,7 +151,9 @@ fn parse_args() -> Result<Args, String> {
             "--game-dir" => a.game_dir = Some(val("--game-dir")?.into()),
             "--mode" | "--video" => {
                 let v = val(&arg)?;
-                a.mode = Some(VideoMode::parse(&v).ok_or(format!("unknown mode {v}"))?)
+                let c = VideoChoice::parse(&v).ok_or(format!("unknown mode {v}"))?;
+                a.mode = Some(c.mode());
+                a.tiles = Some(c.tileset());
             }
             "--fullscreen" => a.fullscreen = true,
             "--smoothing" => {
@@ -655,8 +657,15 @@ impl Settings {
             }
         }
         let detected = g.detect_video_mode().ok_or("no EGATILES / CGATILES found")?;
-        let chosen = if a.screenshot.is_some() { a.mode } else { a.mode.or(cfg.video) };
-        let video = match chosen {
+        // Config `video = "enhanced"` requests the pack when the CLI did not choose.
+        if a.screenshot.is_none() && a.tiles.is_none() {
+            if let Some(VideoChoice::Enhanced) = cfg.video {
+                qol.tileset = Tileset::Enhanced;
+            }
+        }
+        let mode_from_cfg = cfg.video.map(|c| c.mode());
+        let chosen = if a.screenshot.is_some() { a.mode } else { a.mode.or(mode_from_cfg) };
+        let mut video = match chosen {
             Some(m) if g.has_video(m) => m,
             Some(m) => {
                 eprintln!("no {} files in the game directory; using {}", m.label(), detected.label());
@@ -664,6 +673,12 @@ impl Settings {
             }
             None => detected,
         };
+        if a.screenshot.is_none() && qol.tileset == Tileset::Enhanced {
+            // The pack is drawn over the EGA base, even if the file also had CGA.
+            if g.has_video(VideoMode::Ega) {
+                video = VideoMode::Ega;
+            }
+        }
         let window = if a.screenshot.is_some() { None } else { cfg.window };
         Ok(Settings {
             qol,
@@ -688,7 +703,7 @@ impl Settings {
         let mut c = Config::load(p);
         c.qol = self.qol;
         c.bindings = self.bindings.clone();
-        c.video = (self.video != self.detected).then_some(self.video);
+        c.video = if self.qol.tileset == Tileset::Enhanced { Some(VideoChoice::Enhanced) } else { (self.video != self.detected).then_some(VideoChoice::from_parts(false, self.video)) };
         if let Some(w) = self.window {
             c.window = Some(w);
         }
@@ -770,7 +785,7 @@ impl Settings {
     }
 
     fn open_menu(&self) -> OptionsMenu {
-        OptionsMenu::with_video(self.qol, self.video, self.avail)
+        OptionsMenu::with_display(self.qol, self.video, self.avail, self.pack.is_some())
     }
 }
 
@@ -927,7 +942,7 @@ fn enhance_play_frame(pack: &Pack, fb: &[u8], fb_w: usize, fb_h: usize, st: &Pla
     }
     let wrap = st.map_id.number % 10 == 0 || matches!(st.ending.as_ref().map(|e| &e.stage), Some(u2_assets::ending::Stage::Flyover { .. }));
     let fill = if wrap { None } else { Some(u2_assets::render::TOWN_FILL_TILE) };
-    let (map, actor, left, top) = if let Some(u2_assets::ending::Stage::Flyover { x, y }) = st.ending.as_ref().map(|e| e.stage.clone()) {
+    let (map, actor, left, top, under) = if let Some(u2_assets::ending::Stage::Flyover { x, y }) = st.ending.as_ref().map(|e| e.stage.clone()) {
         let mut view = st.map.clone();
         for ry in 0..64usize {
             for rx in 0..64usize {
@@ -935,11 +950,31 @@ fn enhance_play_frame(pack: &Pack, fb: &[u8], fb_w: usize, fb_h: usize, st: &Pla
             }
         }
         let (left, top) = u2_assets::render::play_view_origin(32, 32, cols, rows, true, view.width, view.height);
-        (view, Some((32u8, 32u8, u2_assets::ending::ACTOR / 2)), left, top)
+        (view, Some((32u8, 32u8, u2_assets::ending::ACTOR / 2)), left, top, Vec::new())
     } else {
-        (st.map.clone(), Some((st.player.x(), st.player.y(), st.actor_tile())), left, top)
+        let map = st.map.clone();
+        let under = sprite_unders(st, &map);
+        (map, Some((st.player.x(), st.player.y(), st.actor_tile())), left, top, under)
     };
-    enhanced::compose(enhanced::Compose { pack, orig: fb, orig_w: fb_w, orig_h: fb_h, map: &map, left, top, cols, rows, wrap, fill, water_scroll: st.water_scroll, actor })
+    enhanced::compose(enhanced::Compose { pack, orig: fb, orig_w: fb_w, orig_h: fb_h, map: &map, left, top, cols, rows, wrap, fill, water_scroll: st.water_scroll, actor, under: &under })
+}
+
+/// MON under-tiles and an active time door's saved terrain, as tile ids.
+/// Ships and sea monsters still force water in compose even if a stale
+/// save stored grass here.
+fn sprite_unders(st: &PlayState, map: &u2_assets::map::WorldMap) -> Vec<(u8, u8, u8)> {
+    let mut v = Vec::new();
+    for s in st.monsters.occupied() {
+        v.push((s.x, s.y, s.terrain / 4));
+    }
+    if let Some(table) = st.time_doors.as_ref() {
+        if let Some((x, y)) = table.position(st.map_id, st.player.byte(u2_assets::save::off::DOOR_INDEX) / 2) {
+            if map.cell(x as usize, y as usize) == u2_assets::time_doors::DOOR_CELL {
+                v.push((x, y, st.player.byte(u2_assets::save::off::DOOR_TERRAIN) / 4));
+            }
+        }
+    }
+    v
 }
 
 fn present_enhanced<'a>(
