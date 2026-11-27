@@ -73,6 +73,7 @@ pub mod bindings;
 pub mod config;
 pub mod enhanced;
 pub mod msglog;
+pub mod music;
 pub mod options;
 pub mod qol;
 pub mod slots;
