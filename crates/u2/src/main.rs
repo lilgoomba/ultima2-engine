@@ -16,6 +16,7 @@ use std::time::Duration;
 use u2_assets::aids;
 use u2_assets::bindings::Bindings;
 use u2_assets::config::{self, Config};
+use u2_assets::enhanced::{self, Pack};
 use u2_assets::equipment::{EquipmentKind, Selection};
 use u2_assets::exe::Exe;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
@@ -25,7 +26,7 @@ use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
 use u2_assets::qol::SoundMode;
-use u2_assets::qol::{self, Qol, Smoothing, Wait};
+use u2_assets::qol::{self, Qol, Smoothing, Tileset, Wait};
 use u2_assets::render::{render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
@@ -54,6 +55,10 @@ struct Args {
     sound: Option<SoundMode>,
     /// `--portable`: keep the config next to the AppImage or binary.
     portable: bool,
+    /// `--tiles original|enhanced` for this run (F1 → Video). `None` leaves the file.
+    tiles: Option<Tileset>,
+    /// `--pack`: directory of an enhanced-tile pack (manifest.toml).
+    pack: Option<PathBuf>,
 }
 
 const USAGE: &str = "\
@@ -99,6 +104,9 @@ OPTIONS:
     --fullscreen          Fullscreen for this run (also Alt+Enter)
     --smoothing <mode>    off (default), linear, or pixel-art (also F1 → Video)
     --crt                 CRT scanlines for this run (also F1 → Video)
+    --tiles <set>         original (default) or enhanced (also F1 → Video)
+    --enhanced            Same as --tiles enhanced
+    --pack <dir>          Enhanced-tile pack (directory with manifest.toml)
     --sound <mode>        original or mute (also F1 → Sound)
     --mute                Same as --sound mute
     --portable            Keep config next to the AppImage or binary
@@ -133,6 +141,8 @@ fn parse_args() -> Result<Args, String> {
         crt: false,
         sound: None,
         portable: false,
+        tiles: None,
+        pack: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -167,6 +177,12 @@ fn parse_args() -> Result<Args, String> {
                 a.sound = Some(SoundMode::parse(&v).ok_or("--sound wants original or mute")?);
             }
             "--portable" => a.portable = true,
+            "--enhanced" => a.tiles = Some(Tileset::Enhanced),
+            "--tiles" => {
+                let v = val("--tiles")?;
+                a.tiles = Some(Tileset::parse(&v).ok_or("--tiles wants original or enhanced")?);
+            }
+            "--pack" => a.pack = Some(val("--pack")?.into()),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -598,6 +614,8 @@ struct Settings {
     geom_moved: bool,
     avail: [bool; 2],
     bindings: Bindings,
+    /// The optional enhanced-tile pack; `None` if missing or during --screenshot.
+    pack: Option<Pack>,
 }
 
 impl Settings {
@@ -632,6 +650,9 @@ impl Settings {
             if let Some(s) = a.sound {
                 qol.sound = s;
             }
+            if let Some(ts) = a.tiles {
+                qol.tileset = ts;
+            }
         }
         let detected = g.detect_video_mode().ok_or("no EGATILES / CGATILES found")?;
         let chosen = if a.screenshot.is_some() { a.mode } else { a.mode.or(cfg.video) };
@@ -653,6 +674,7 @@ impl Settings {
             geom_moved: false,
             avail: VideoMode::ALL.map(|m| g.has_video(m)),
             bindings: if a.screenshot.is_some() { Bindings::default() } else { cfg.bindings },
+            pack: if a.screenshot.is_some() { None } else { load_pack(a.pack.as_deref()) },
         })
     }
 
@@ -871,8 +893,83 @@ fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMo
     rgb
 }
 
-fn present_rgb<'a>(ui: &mut Ui, tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>, slot: &mut PresentSlot<'a>, rgb: &[u8], status: &str, qol: &Qol) -> Result<(), String> {
-    blit_smoothed(&mut ui.canvas, tc, slot, rgb, ui.fb_w, ui.fb_h, qol)?;
+fn load_pack(explicit: Option<&Path>) -> Option<Pack> {
+    let exe = exe_dir();
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    let dir = enhanced::find_pack_dir(explicit, exe.as_deref(), appdir.as_deref())?;
+    match Pack::load(&dir) {
+        Ok(p) => {
+            for w in &p.warnings {
+                eprintln!("enhanced pack: {w}");
+            }
+            Some(p)
+        }
+        Err(e) => {
+            eprintln!("enhanced pack: {e}");
+            None
+        }
+    }
+}
+
+/// 2× (or pack scale) the frame when Tiles is Enhanced so menus and play share a size.
+fn enhance_rgb(qol: &Qol, pack: Option<&Pack>, rgb: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
+    if qol.tileset != Tileset::Enhanced {
+        return (w, h, rgb.to_vec());
+    }
+    let k = pack.map(|p| p.scale()).unwrap_or(2).max(1);
+    (w * k as u32, h * k as u32, enhanced::scale_nn(rgb, w as usize, h as usize, k))
+}
+
+fn enhance_play_frame(pack: &Pack, fb: &[u8], fb_w: usize, fb_h: usize, st: &PlayState, cols: usize, rows: usize, left: isize, top: isize) -> Vec<u8> {
+    // Helm, space and the first-person dungeon stay the original picture, 2×.
+    if st.helm_view.is_some() || st.space.is_some() || st.in_dungeon() {
+        return enhanced::scale_nn(fb, fb_w, fb_h, pack.scale());
+    }
+    let wrap = st.map_id.number % 10 == 0 || matches!(st.ending.as_ref().map(|e| &e.stage), Some(u2_assets::ending::Stage::Flyover { .. }));
+    let fill = if wrap { None } else { Some(u2_assets::render::TOWN_FILL_TILE) };
+    let (map, actor, left, top) = if let Some(u2_assets::ending::Stage::Flyover { x, y }) = st.ending.as_ref().map(|e| e.stage.clone()) {
+        let mut view = st.map.clone();
+        for ry in 0..64usize {
+            for rx in 0..64usize {
+                view.cells[ry * 64 + rx] = st.map.cells[((ry + y as usize + 32) & 63) * 64 + ((rx + x as usize + 32) & 63)];
+            }
+        }
+        let (left, top) = u2_assets::render::play_view_origin(32, 32, cols, rows, true, view.width, view.height);
+        (view, Some((32u8, 32u8, u2_assets::ending::ACTOR / 2)), left, top)
+    } else {
+        (st.map.clone(), Some((st.player.x(), st.player.y(), st.actor_tile())), left, top)
+    };
+    enhanced::compose(enhanced::Compose { pack, orig: fb, orig_w: fb_w, orig_h: fb_h, map: &map, left, top, cols, rows, wrap, fill, water_scroll: st.water_scroll, actor })
+}
+
+fn present_enhanced<'a>(
+    canvas: &mut sdl2::render::Canvas<sdl2::video::Window>,
+    tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>,
+    slot: &mut PresentSlot<'a>,
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    qol: &Qol,
+    pack: Option<&Pack>,
+) -> Result<(), String> {
+    if qol.tileset == Tileset::Enhanced {
+        let (fw, fh, frame) = enhance_rgb(qol, pack, rgb, w, h);
+        blit_smoothed(canvas, tc, slot, &frame, fw, fh, qol)
+    } else {
+        blit_smoothed(canvas, tc, slot, rgb, w, h, qol)
+    }
+}
+
+fn present_rgb<'a>(
+    ui: &mut Ui,
+    tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>,
+    slot: &mut PresentSlot<'a>,
+    rgb: &[u8],
+    status: &str,
+    qol: &Qol,
+    pack: Option<&Pack>,
+) -> Result<(), String> {
+    present_enhanced(&mut ui.canvas, tc, slot, rgb, ui.fb_w, ui.fb_h, qol, pack)?;
     ui.canvas.present();
     ui.canvas.window_mut().set_title(status).map_err(|e| e.to_string())?;
     Ok(())
@@ -915,9 +1012,9 @@ fn show_intro(
         let deadline = std::time::Instant::now() + wait;
         loop {
             if let Some(m) = menu.as_ref() {
-                present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), "ultima2-engine  Options (F1)", &settings.qol)?;
+                present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), "ultima2-engine  Options (F1)", &settings.qol, settings.pack.as_ref())?;
             } else {
-                present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
+                present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol, settings.pack.as_ref())?;
             }
             let mut skip = false;
             let mut to_title = false;
@@ -997,10 +1094,10 @@ fn front_end(
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
         if let Some(m) = menu.as_ref() {
-            present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), &format!("ultima2-engine  {shown}"), &settings.qol)?;
+            present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), &format!("ultima2-engine  {shown}"), &settings.qol, settings.pack.as_ref())?;
         } else {
             let rgb = composite_screen(None, &fe.screen.ops(), colours, font);
-            present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol)?;
+            present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol, settings.pack.as_ref())?;
         }
         for ev in ui.events.poll_iter().collect::<Vec<_>>() {
             if is_window_change(&ev) {
@@ -1966,14 +2063,22 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         let text_pal = if mode == VideoMode::Cga { EGA_PALETTE } else { palette };
         let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &text_pal);
         if let Some(m) = menu.as_ref() {
-            blit_smoothed(canvas, &tc, &mut slot, &text_frame(&m.draw(), &text_colours, &font, &EGA_PALETTE, 320, 200), 320, 200, &settings.qol)?;
+            present_enhanced(canvas, &tc, &mut slot, &text_frame(&m.draw(), &text_colours, &font, &EGA_PALETTE, 320, 200), 320, 200, &settings.qol, settings.pack.as_ref())?;
         } else if let Some(kind) = aid.as_ref() {
             let frame = aid_frame(kind, &st, g, &msg_log, &seen, &settings.bindings, &text_colours, &font);
-            blit_smoothed(canvas, &tc, &mut slot, &frame, 320, 200, &settings.qol)?;
+            present_enhanced(canvas, &tc, &mut slot, &frame, 320, 200, &settings.qol, settings.pack.as_ref())?;
         } else if let Some(ops) = ztats_screen.as_ref() {
             // The 320x200 text screen is uploaded on its own so SDL upscales it
             // without dropping glyph rows (and so Pixel art can filter it).
-            blit_smoothed(canvas, &tc, &mut slot, &text_frame(ops, &text_colours, &font, &text_pal, 320, 200), 320, 200, &settings.qol)?;
+            present_enhanced(canvas, &tc, &mut slot, &text_frame(ops, &text_colours, &font, &text_pal, 320, 200), 320, 200, &settings.qol, settings.pack.as_ref())?;
+        } else if settings.qol.tileset == Tileset::Enhanced {
+            if let Some(pack) = settings.pack.as_ref() {
+                let k = pack.scale() as u32;
+                let frame = enhance_play_frame(pack, &fb, fb_w as usize, fb_h as usize, &st, a.cols, a.rows, fb_left, fb_top);
+                blit_smoothed(canvas, &tc, &mut slot, &frame, fb_w * k, fb_h * k, &settings.qol)?;
+            } else {
+                blit_smoothed(canvas, &tc, &mut slot, &fb, fb_w, fb_h, &settings.qol)?;
+            }
         } else {
             blit_smoothed(canvas, &tc, &mut slot, &fb, fb_w, fb_h, &settings.qol)?;
         }
@@ -4129,6 +4234,7 @@ mod tests {
             geom_moved: false,
             avail: [true, true],
             bindings: Bindings::default(),
+            pack: None,
         };
         let mut m = s.open_menu();
         assert_eq!(menu_event(&mut m, &mut s, Keycode::Num3), MenuFlow::Stay, "jump to Gameplay");
@@ -4162,8 +4268,17 @@ mod tests {
         assert!(!text.lines().any(|l| l.contains('=') && !l.starts_with('#')), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
         // A run without a config path (screenshots) never writes one.
-        let mut none =
-            Settings { qol: Qol::default(), path: None, video: VideoMode::Ega, detected: VideoMode::Ega, window: None, geom_moved: false, avail: [true, true], bindings: Bindings::default() };
+        let mut none = Settings {
+            qol: Qol::default(),
+            path: None,
+            video: VideoMode::Ega,
+            detected: VideoMode::Ega,
+            window: None,
+            geom_moved: false,
+            avail: [true, true],
+            bindings: Bindings::default(),
+            pack: None,
+        };
         none.toggle_turbo();
         assert!(none.qol.turbo);
     }

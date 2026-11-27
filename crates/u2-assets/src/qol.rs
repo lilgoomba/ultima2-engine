@@ -149,6 +149,40 @@ impl Smoothing {
     }
 }
 
+/// The tile pictures used on overhead and town maps. The default is the
+/// original 16×16 EGA or CGA tiles; Enhanced paints the optional 32×32
+/// pack over a 2× frame (same art for EGA and CGA). `--screenshot` stays
+/// on Original.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tileset {
+    #[default]
+    Original,
+    Enhanced,
+}
+
+impl Tileset {
+    pub const ALL: [Tileset; 2] = [Tileset::Original, Tileset::Enhanced];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tileset::Original => "original",
+            Tileset::Enhanced => "enhanced",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Tileset::Original => "Original",
+            Tileset::Enhanced => "Enhanced",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Tileset> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "original" | "orig" | "ega" | "cga" | "off" => Some(Tileset::Original),
+            "enhanced" | "pack" | "on" => Some(Tileset::Enhanced),
+            _ => None,
+        }
+    }
+}
+
 /// Where the picture sits in a `ww`×`wh` window: centred, letterboxed
 /// unless `Stretch`. `pw`×`ph` is the picture's shape (320×200, or
 /// 320×240 when 4:3 aspect correction is on).
@@ -258,6 +292,8 @@ pub struct Qol {
     pub smoothing: Smoothing,
     /// CRT scanlines and a slight horizontal glow, applied after smoothing.
     pub crt: bool,
+    /// Original 16×16 tiles, or the optional 32×32 enhanced pack.
+    pub tileset: Tileset,
     /// Save slots (F2) and quicksave/quickload (F5/F9). Q still writes PLAYER.U2.
     pub slots: bool,
     /// The message log (PgUp).
@@ -306,6 +342,7 @@ impl Default for Qol {
             aspect_4_3: false,
             smoothing: Smoothing::Off,
             crt: false,
+            tileset: Tileset::Original,
             // Extra keys only (F2/F5/F9); Q and P are unchanged.
             slots: true,
             log: false,
@@ -508,7 +545,7 @@ mod tests {
         let q = Qol::default();
         assert!(!q.turbo && !q.god_mode && q.message_delay == 100 && q.food_use == FoodUse::Original);
         assert!(!q.fullscreen && !q.aspect_4_3 && q.scaling == Scaling::Whole && q.smoothing == Smoothing::Off);
-        assert!(!q.crt && q.slots && !q.log && !q.fast_space);
+        assert!(!q.crt && q.tileset == Tileset::Original && q.slots && !q.log && !q.fast_space);
         assert!(!q.automap && !q.minimap && !q.charsheet && !q.help && !q.hints);
         assert!(!q.repeat && q.repeat_delay == 250 && q.repeat_rate == 0 && !q.gamepad);
         assert_eq!(q.sound, SoundMode::Original);
@@ -622,6 +659,15 @@ mod tests {
         assert_eq!(Smoothing::parse("xbr"), Some(Smoothing::PixelArt));
         assert_eq!(Smoothing::parse("none"), Some(Smoothing::Off));
         assert_eq!(Smoothing::parse("hqx"), None);
+    }
+
+    #[test]
+    fn tileset_parse_and_default() {
+        assert_eq!(Tileset::parse("original"), Some(Tileset::Original));
+        assert_eq!(Tileset::parse("enhanced"), Some(Tileset::Enhanced));
+        assert_eq!(Tileset::parse("pack"), Some(Tileset::Enhanced));
+        assert_eq!(Tileset::parse("foo"), None);
+        assert_eq!(Qol::default().tileset, Tileset::Original);
     }
 
     #[test]

@@ -71,6 +71,7 @@ pub mod text;
 pub mod aids;
 pub mod bindings;
 pub mod config;
+pub mod enhanced;
 pub mod msglog;
 pub mod options;
 pub mod qol;

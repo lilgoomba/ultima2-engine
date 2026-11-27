@@ -12,7 +12,7 @@
 
 use crate::bindings::{Action, Bindings, KeyName};
 use crate::gamedir::VideoMode;
-use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, MESSAGE_DELAYS, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
+use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, MESSAGE_DELAYS, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -112,6 +112,9 @@ impl Config {
         }
         if q.smoothing != d.smoothing {
             s += &format!("smoothing = \"{}\"   # off | linear | pixel-art\n", q.smoothing.as_str());
+        }
+        if q.tileset != d.tileset {
+            s += &format!("tiles = \"{}\"   # original | enhanced (also --tiles)\n", q.tileset.as_str());
         }
         if q.turbo != d.turbo {
             s += &format!("turbo = {}   # every timed wait 4x shorter (also F4)\n", q.turbo);
@@ -245,6 +248,7 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
             _ => Err("square or 4:3"),
         },
         "smoothing" => Smoothing::parse(v).map(|x| q.smoothing = x).ok_or("off, linear or pixel-art"),
+        "tiles" | "tileset" => Tileset::parse(v).map(|x| q.tileset = x).ok_or("original or enhanced"),
         "crt" => flag(v).map(|b| q.crt = b),
         "sound" => SoundMode::parse(v).map(|x| q.sound = x).ok_or("original or mute"),
         "master_volume" => parse_step(v, &VOLUMES).map(|n| q.master_volume = n).ok_or("0, 25, 50, 75 or 100"),
@@ -341,6 +345,8 @@ mod tests {
             "aspect",
             "smoothing",
             "window",
+            "tiles",
+            "tileset",
             "crt",
             "sound",
             "master_volume",
@@ -452,10 +458,30 @@ mod tests {
     }
 
     #[test]
+    fn tiles_round_trip() {
+        assert!(!Config::default().to_toml().contains("tiles"));
+        for ts in Tileset::ALL {
+            let c = Config { qol: Qol { tileset: ts, ..Qol::default() }, ..Default::default() };
+            let t = c.to_toml();
+            assert_eq!(Config::parse(&t).qol.tileset, ts);
+            if ts == Tileset::Original {
+                assert!(!t.contains("tiles"), "{t}");
+            } else {
+                assert!(t.contains("tiles = \"enhanced\""), "{t}");
+            }
+        }
+        assert_eq!(Config::parse("tiles = pack\n").qol.tileset, Tileset::Enhanced);
+        assert_eq!(Config::parse("tileset = original\n").qol.tileset, Tileset::Original);
+        let bad = Config::parse("tiles = huge\n");
+        assert_eq!((bad.qol.tileset, bad.warnings.len()), (Tileset::Original, 1));
+    }
+
+    #[test]
     fn new_options_round_trip() {
         let mut c = Config {
             qol: Qol {
                 crt: true,
+                tileset: Tileset::Enhanced,
                 sound: SoundMode::Mute,
                 master_volume: 50,
                 sfx_volume: 25,
@@ -480,6 +506,7 @@ mod tests {
         let t = c.to_toml();
         for needle in [
             "crt = true",
+            "tiles = \"enhanced\"",
             "sound = \"mute\"",
             "master_volume = 50",
             "sfx_volume = 25",

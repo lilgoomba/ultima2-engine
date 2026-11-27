@@ -16,6 +16,11 @@ APPDIR=build/AppDir
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/share/doc/ultima2-engine"
 cp LICENSE PLAYING.md "$APPDIR/usr/share/doc/ultima2-engine/"
+# Optional enhanced tiles (original engine-made art, CC BY-SA 4.0). No game data.
+if [ -d assets/enhanced ]; then
+    mkdir -p "$APPDIR/usr/share/ultima2-engine/enhanced"
+    cp -a assets/enhanced/. "$APPDIR/usr/share/ultima2-engine/enhanced/"
+fi
 
 # Safety net: nothing that looks like original game data goes in.
 bad=$(find "$APPDIR" -type f \( -iname '*.exe' -o -iname '*.bin' -o -iname '*.com' -o -iname '*.drv' -o -iname '*.pat' -o -iname 'EGATILES' -o -iname 'CGATILES' -o -iname 'PLAYER' -o -iname 'MONSTERS' \) -print)
