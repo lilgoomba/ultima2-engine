@@ -161,9 +161,12 @@ From a source checkout you can also run a demo that needs no game files
 | Esc / Alt-X | Quit |
 | Alt-R / Alt-M | Restart from the last save / return to the title |
 | Ctrl-Left / Ctrl-Right | Original speed adjustment (stored in the save; pacing ignores it) |
-| F1 | Engine options (not original), in three pages (Video: display, fullscreen, scaling, aspect, smoothing; Gameplay: Food use, God mode; Speed: Turbo, Msg delay). The game is paused while it is open. Tab or PgUp/PgDn turn pages, Up/Down choose, Left/Right/Space change, R resets the page, O resets everything; F1, Enter or Esc resume. Every default is the original game. See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md). |
-| F4 | Turbo on/off: every timed wait (flight, space, landing, ending) 4x shorter |
+| F1 | Engine options (not original), in five pages (Video, Sound, Gameplay, Controls, Interface). The game is paused while it is open. 1–5 or Tab / PgUp/PgDn turn pages, Up/Down choose, Left/Right/Space change, R resets the page, O resets everything; F1, Enter or Esc resume. Every default is the original game except save slots (on; Q/P unchanged) and confirm quit (off, so Esc still quits at once). See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md). |
+| F4 | Turbo on/off: every timed wait (flight, space, landing, ending, water) 4x shorter |
 | Alt+Enter | Fullscreen on/off (borderless desktop; also F1 → Video) |
+| F2 / F5 / F9 | Save slots (on by default): F2 picker, F5 quicksave, F9 quickload. Slot 1 is the live `PLAYER.U2` folder; extra slots sit beside it. Q and P are unchanged. Turn off under F1 → Interface. |
+| F3 / F6 / F12 | Help, character sheet, and a window screenshot (`~/Pictures/ultima2-engine`). F3 and F6 are off until enabled under F1 → Interface. |
+| PgUp / Tab | Message log, and the dungeon / world map of cells seen this run. Off until enabled under F1 → Interface. |
 | `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
 | `--preview`: `[` / `]` | Previous / next map |
 | `--preview`: Home | Recentre |
@@ -310,20 +313,11 @@ intermediate prompts run none. Walk outside and Q to persist the results.
 
 ### Engine options (F1; not original behaviour)
 
-Every default is the original game, and none is saved in `PLAYER`: they are kept in
+Every default is the original game (save slots are on, like Ultima I, but
+Q and P are unchanged; confirm quit stays off so Esc still quits at once).
+None is saved in `PLAYER`: they are kept in
 `~/.config/ultima2-engine/config.toml` (`$XDG_CONFIG_HOME` is honoured).
 
-* **Food use**: Full (the original's 0.19 a step, 0.10 a wait, ...), Half
-  (every charge exactly halved; food lasts twice as long) or Off (the clock
-  never eats; buying, stealing and gremlins still change food).
-* **God mode** (also `--god`): a testing cheat. Hits never fall, combat,
-  traps and starvation never kill, and any blow that lands kills (Minax
-  too). Story deaths (crash landing, the Sun, open space) still end the
-  game; thieves still steal.
-* **Turbo** (also F4): flight polls, space frames, the landing scan and the
-  ending run four times as fast. Game logic and random numbers are unchanged.
-* **Msg delay**: the text-only waits (launch and hyperwarp passages, the
-  ending's text, sleeping below ground) at 50%, 25% or none.
 * **Video** (`--mode` / `--video ega|cga`): EGA (default) or CGA. See
   [ENHANCEMENTS.md](docs/ENHANCEMENTS.md) for modes that are not offered.
 * **Fullscreen** (also Alt+Enter, `--fullscreen`): borderless desktop.
@@ -332,9 +326,32 @@ Every default is the original game, and none is saved in `PLAYER`: they are kept
 * **Aspect**: Square (the original 8:5) or 4:3 CRT correction.
 * **Smoothing** (also `--smoothing off|linear|pixel-art`): Off (default,
   hard square pixels), Linear (bilinear), or Pixel art (Scale2x / EPX to
-  1280 wide, then bilinear). See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
+  1280 wide, then bilinear).
+* **CRT** (also `--crt`): optional scanlines after smoothing; off by default.
+  `--screenshot` never applies it.
+* **Sound** (also `--sound original|mute`, `--mute`): the original beeps, or
+  silence. Master and effects volume are 100% by default (steps of 25%).
+* **Turbo** (also F4): flight polls, space frames, the landing scan, the
+  ending and idle water run four times as fast. Game logic and random
+  numbers are unchanged.
+* **Msg delay**: the text-only waits (launch and hyperwarp passages, the
+  ending's text, sleeping below ground) at 50%, 25% or none.
+* **Space speed**: Fast halves the space-frame waits.
+* **Food use**: Full (the original's 0.19 a step, 0.10 a wait, ...), Half
+  (every charge exactly halved; food lasts twice as long) or Off (the clock
+  never eats; buying, stealing and gremlins still change food).
+* **Arrow repeat / Gamepad / Keys**: optional held-arrow repeat, SDL
+  controller input, and remapping of the original letters (F1 → Controls).
+* **God mode** (also `--god`): a testing cheat. Hits never fall, combat,
+  traps and starvation never kill, and any blow that lands kills (Minax
+  too). Story deaths (crash landing, the Sun, open space) still end the
+  game; thieves still steal.
+* **Save slots** (on; F2 / F5 / F9): extra folders beside `PLAYER.U2`.
+* **Message log, dungeon map, world map, character, help, hints, confirm
+  quit**: off until enabled under F1 → Interface (PgUp, Tab, F6, F3).
 
-Details: [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
+Details, including which Ultima I options were left out and the deferred
+tileset and music work: [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
 
 ## 5. What is not here yet
 

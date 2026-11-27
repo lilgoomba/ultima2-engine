@@ -11,13 +11,21 @@ The rules are the same as there:
   defaults the engine shows the same screens, keeps the same timing,
   draws the same random numbers and writes the same `PLAYER` bytes as
   without them. The reference fixtures and smoke tests run at the
-  defaults and pass unchanged.
+  defaults and pass unchanged. Two documented exceptions, matching the
+  Ultima I engine's policy as closely as this game allows:
+  **save slots are on** (they only add F2 / F5 / F9; Q and P are
+  unchanged), and **confirm quit is off** (unlike Ultima I) so Esc and
+  the window close still quit at once, as the original did.
 * **None is saved in the game.** Options live in the engine's own config
   file. Q still writes the original 0x100-byte `PLAYER` record in the
-  original format; nothing about an option is ever stored there.
-* **Only keys the original never reads.** F1, F4 and Alt+Enter. The original
-  reads no function key; Alt+Enter is not one of its Alt-R / Alt-M / Alt-X
-  hot keys, so no command or prompt is affected.
+  original format; nothing about an option is ever stored there. Extra
+  save slots are sibling folders next to `PLAYER.U2`, never bytes inside
+  the record, and are not created until you use F2 or F5.
+* **Only keys the original never reads.** F1, F4 and Alt+Enter are always
+  taken by the engine. When save slots are on (the default), F2, F5 and
+  F9 are too. F3, F6, F12, PgUp and Tab are taken only when that aid is
+  turned on. The original reads no function key; Alt+Enter is not one of
+  its Alt-R / Alt-M / Alt-X hot keys, so no command or prompt is affected.
 
 ## The options menu (F1)
 
@@ -32,13 +40,19 @@ the original's.
 
 * **The game is paused** while it is open: no key reaches the game, no turn
   passes, no monster moves, no flight poll or space frame runs. Timed waits
-  (plane polls, space frames, the landing scan, the ending) resume with
-  the time they had left.
-* **Pages** (tabs): `1 Video`, `2 Gameplay` and `3 Speed`. Tab, PgDn or `]`
-  turns to the next page; PgUp or `[` the previous; `1`, `2` and `3` jump to a page.
+  (plane polls, space frames, the landing scan, the ending, water at the
+  Cmd: prompt) resume with the time they had left. The same pause applies
+  to the other engine screens (help, slots, maps, and so on). Losing the
+  window's focus also pauses play until a key, as in the Ultima I engine;
+  that is windowing behaviour, not an F1 row.
+* **Pages** (tabs): `1 Video`, `2 Sound`, `3 Gameplay`, `4 Controls`,
+  `5 Interface`. Tab, PgDn or `]` turns to the next page; PgUp or `[` the
+  previous; `1`–`5` jump to a page.
 * **Rows**: Up/Down choose a row; Left/Right or Space change its value; the
-  line under the rows says what the chosen setting does.
-* **R** puts the shown page back to the original game, **O** every page.
+  line under the rows says what the chosen setting does. On the Keys row,
+  Enter or Space opens the rebinding screen.
+* **R** puts the shown page back to the original game, **O** every page
+  (save slots stay on, confirm quit stays off, matching the defaults).
 * **F1, Enter or Esc** close it and resume the game.
 * Every change is applied at once and saved at once.
 
@@ -49,23 +63,43 @@ the original's.
 | Video | Scaling | **Whole pixels**, Fill window, Stretch | `scaling = "whole" \| "fill" \| "stretch"` |
 | Video | Aspect | **Square**, 4:3 | `aspect = "square" \| "4:3"` |
 | Video | Smoothing | **Off**, Linear, Pixel art | `smoothing = "off" \| "linear" \| "pixel-art"` |
+| Video | CRT | **Off**, On | `crt = false \| true` |
+| Sound | Sound | **Original**, Mute | `sound = "original" \| "mute"` |
+| Sound | Master vol | **100%**, 75, 50, 25, Mute | `master_volume = 100 \| 75 \| 50 \| 25 \| 0` |
+| Sound | Effects vol | **100%**, 75, 50, 25, Mute | `sfx_volume = 100 \| 75 \| 50 \| 25 \| 0` |
+| Gameplay | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
+| Gameplay | Msg delay | **Original**, 50%, 25%, None | `message_delay = 100 \| 50 \| 25 \| 0` |
+| Gameplay | Space speed | **Original**, Fast | `fast_space = false \| true` |
 | Gameplay | Food use | **Full**, Half, Off | `food_use = "original" \| "half" \| "off"` |
-| Gameplay | God mode | **Off**, On | `god_mode = false \| true` |
-| Speed | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
-| Speed | Msg delay | **Original**, 50%, 25%, None | `message_delay = 100 \| 50 \| 25 \| 0` |
+| Controls | Arrow repeat | **Off**, On | `arrow_repeat = false \| true` (alias `repeat`) |
+| Controls | Repeat delay | **250 ms**, 400, 600, 800 | `repeat_delay = 250 \| 400 \| 600 \| 800` |
+| Controls | Repeat rate | **Original**, 4/s, 8/s, 12/s, 16/s | `repeat_rate = 0 \| 4 \| 8 \| 12 \| 16` |
+| Controls | Gamepad | **Off**, On | `gamepad = false \| true` |
+| Controls | Keys | Enter to edit | `key_<action> = "…"` when remapped |
+| Controls | God mode | **Off**, On | `god_mode = false \| true` |
+| Interface | Save slots | **On (F2/F5/F9)**, Off | `save_slots = true \| false` (alias `slots`) |
+| Interface | Message log | **Off**, On (PgUp) | `message_log = false \| true` (alias `log`) |
+| Interface | Dungeon map | **Off**, On (Tab) | `automap = false \| true` |
+| Interface | World map | **Off**, On (Tab) | `minimap = false \| true` |
+| Interface | Character | **Off**, On (F6) | `character_screen = false \| true` (alias `charsheet`) |
+| Interface | Help | **Off**, On (F3) | `help_screen = false \| true` (alias `help`) |
+| Interface | Hints | **Off**, On | `hints = false \| true` |
+| Interface | Confirm quit | **Off**, On | `confirm_quit = false \| true` |
 
 F4 toggles Turbo from anywhere, without opening the menu, and saves it.
 Alt+Enter toggles Fullscreen the same way (borderless desktop). The window
 is resizable; its last place and size are stored as
 `window = "x,y,width,height"`. `--mode` / `--video ega|cga` choose the
 display for one run, `--scale N` is the starting window multiplier (default
-3, a 960×600 window), `--fullscreen` turns fullscreen on for one run, and
+3, a 960×600 window), `--fullscreen` turns fullscreen on for one run,
 `--smoothing off|linear|pixel-art` chooses smoothing for one run (as Ultima I;
-`--smoothing off` leaves the file's choice). `--screenshot` ignores the
-config file and `--smoothing` so a rendered frame stays original (unsmoothed
-nearest-neighbour pixels).
+`--smoothing off` leaves the file's choice), `--crt` turns the CRT filter
+on for one run, and `--sound original|mute` / `--mute` set the speaker.
+`--screenshot` ignores the config file and `--smoothing` / `--crt` / `--sound`
+so a rendered frame stays original (unsmoothed nearest-neighbour pixels,
+no CRT filter).
 
-### Video, scaling and fullscreen (Video)
+### Video, scaling, fullscreen and CRT (Video)
 
 The logical framebuffer stays 320×200, as the original's screen.
 
@@ -74,10 +108,11 @@ The logical framebuffer stays 320×200, as the original's screen.
   `PIC*` files, even when an EGA picture exists for the same stem. A mode
   whose tile file is missing is skipped. Tandy, VGA, Hercules and an
   enhanced art pack are not offered (this copy has no such assets; see
-  SPEC §1). Composite CGA (`cgacomp.drv`, `CGACOMP.PAL`) is also left out:
-  it has no separate tiles, and the composite palette has not been
-  measured. Changing the display reloads the tiles and intro pictures at
-  once. CGA driver colour tables are not yet applied (SPEC §1).
+  SPEC §1 and the scoping note below). Composite CGA (`cgacomp.drv`,
+  `CGACOMP.PAL`) is also left out: it has no separate tiles, and the
+  composite palette has not been measured. Changing the display reloads
+  the tiles and intro pictures at once. CGA driver colour tables are not
+  yet applied (SPEC §1).
 * **Fullscreen** (also Alt+Enter): borderless desktop fullscreen. Leaving
   it restores the windowed place and size.
 * **Scaling**, as Ultima I, plus Stretch: **Whole pixels** (default)
@@ -98,76 +133,145 @@ The logical framebuffer stays 320×200, as the original's screen.
   and aspect mode, fullscreen, resizing, EGA and CGA all take the same
   path. Changing the row recreates the textures so the new filter applies
   at once.
+* **CRT**: an optional scanline-and-glow filter applied after smoothing,
+  off by default (also `--crt`). It is not anti-aliasing. `--screenshot`
+  never applies it; F12 captures the window as it looks, filter included
+  if the option is on.
 
-R on the Video page resets fullscreen, scaling, aspect and smoothing to the
-original and keeps the chosen display (as Ultima I). O also puts the display
-back to EGA when those tiles are present.
+R on the Video page resets fullscreen, scaling, aspect, smoothing and CRT
+to the original and keeps the chosen display (as Ultima I). O also puts the
+display back to EGA when those tiles are present.
 
 ## What each option does
 
-### Food use (Gameplay)
+### Sound, master volume and effects volume (Sound)
 
-A rule change, as in Ultima I.
+The original's PC-speaker beeps, already played asynchronously so they
+never freeze the game.
 
-* **Full**: the original's costs (SPEC §12): 0.19 a step on foot, 0.38 on a
-  horse or a grounded plane, 0.10 a Space wait, 0.10 a dungeon turn, P free.
-* **Half**: every cost the food clock charges is halved exactly. The engine
-  adds the charge to a carry of half-hundredths, pays half and keeps the
-  odd half-hundredth for the next charge, so walking costs 0.09, 0.10, 0.09,
-  0.10, ... and any number of charges costs exactly half the original
-  (rounded down by at most 0.005 at any moment). Food therefore lasts twice
-  as long. The carry is engine state only, starting at zero each run; it is
-  never written to `PLAYER`. Below ground the 0.10 turn halves to exactly 0.05.
-* **Off**: the food clock never eats. Food still changes the other ways the
-  game changes it: buying it, stealing it, gremlins eating it below ground.
+* **Sound**: **Original** (default) plays the measured tones. **Mute**
+  (also `--mute` / `--sound mute`) silences them for the run, separately
+  from the original's Ctrl-S toggle (which still works when Sound is
+  Original). The values `enhanced` and `wav` are accepted as aliases of
+  Original until an optional sound pack exists; they do not change
+  playback.
+* **Master vol** and **Effects vol**: 100% (default), 75, 50, 25 or Mute
+  (0). The two percentages multiply. A coarser ladder than Ultima I's
+  10% steps, covering the same 0–100 range.
+
+### Turbo, Msg delay, Space speed and Food use (Gameplay)
+
+* **Turbo** (also F4): every timed wait is four times shorter, as in
+  Ultima I. In this engine the timed waits are the modal loops' pacing
+  (SPEC §22): plane-flight polls, the landing scan, space frames
+  (including the launch and hyperwarp passages), the ending's frames,
+  water at the Cmd: prompt, and the asleep-below-ground turns. Walking,
+  commands and dungeon moves already happen at once in the original
+  Upgrade (its calibrated delays are zero), so they are unaffected. Game
+  logic, the order of every poll and frame, and the random sequence are
+  untouched: only the wall-clock time between them changes.
+* **Msg delay**, as Ultima I's message delay: the text-and-animation
+  waits run at 50%, 25% or no delay. Here those are the waits that only
+  show text or an animation and read no key: the launch and hyperwarp
+  passages in space, the ending's destruction text, and the
+  asleep-below-ground turns. At **None** they run back to back (up to 32
+  frames per host pass). Polls that read keys (flying, steering, the
+  landing scan, the flyover) keep the Turbo pacing only.
+* **Space speed**: **Original** (default) uses the measured space-frame
+  waits. **Fast** halves those waits (after Turbo), for flight and
+  combat in space. Ground, dungeons and the ending are unchanged.
+* **Food use**: a rule change, as in Ultima I.
+  * **Full**: the original's costs (SPEC §12): 0.19 a step on foot, 0.38
+    on a horse or a grounded plane, 0.10 a Space wait, 0.10 a dungeon
+    turn, P free.
+  * **Half**: every cost the food clock charges is halved exactly. The
+    engine adds the charge to a carry of half-hundredths, pays half and
+    keeps the odd half-hundredth for the next charge, so walking costs
+    0.09, 0.10, 0.09, 0.10, ... and any number of charges costs exactly
+    half the original (rounded down by at most 0.005 at any moment).
+    Food therefore lasts twice as long. The carry is engine state only,
+    starting at zero each run; it is never written to `PLAYER`. Below
+    ground the 0.10 turn halves to exactly 0.05.
+  * **Off**: the food clock never eats. Food still changes the other
+    ways the game changes it: buying it, stealing it, gremlins eating it
+    below ground.
 
 Starvation works as in the original in Full and Half: death comes on a
 charge that cannot be paid (a subtraction borrow), not when the display
 reaches zero.
 
-### God mode (Gameplay)
+### Arrow repeat, gamepad, keys and God mode (Controls)
 
-A clearly labelled **testing cheat**, off by default, never stored in the
-save, matching the Ultima I engine's God mode ("Hits stay up; your hits kill
-at once"). Also `--god` on the command line for one run.
+* **Arrow repeat**: off by default, so held arrows do nothing extra
+  (SDL's own key-repeat is not used for walking). On, a held arrow (or
+  pad direction) starts repeating after **Repeat delay** (250, 400, 600
+  or 800 ms; default 250) at **Repeat rate**: **Original** (0, one step
+  per pass of the play loop, the Upgrade's pace) or 4 / 8 / 12 / 16
+  steps a second.
+* **Gamepad**: off by default. On, an SDL game controller's d-pad and
+  face buttons are turned into the same keys the keyboard already
+  sends (arrows, Enter, Esc, and the usual letters).
+* **Keys**: Enter opens a list of the 22 movement and command actions.
+  Choose a row and press the new key. Defaults are the original's
+  letters and arrows (E is Enter, W is Wear, and so on). A remapped
+  letter is stolen from any other action that had it. F1–F12, Alt-R /
+  Alt-M / Alt-X, Alt+Enter and Ctrl-S cannot be bound. Remaps are stored
+  in the config as `key_<action> = "…"`, never in `PLAYER`.
+* **God mode** (also `--god`): a clearly labelled **testing cheat**, off
+  by default, never stored in the save, matching the Ultima I engine's
+  God mode ("Hits stay up; your hits kill at once").
+  * **Hits never fall** from combat, terrain or traps: overhead monster
+    blows and specials, swamp and force fields, monster blows below
+    ground. A monster phase that would have killed the party is undone
+    (death's zeroing of hits, food, gold and experience is given back).
+  * **Starvation never kills**: a charge that cannot be paid empties the
+    larder (food 0.00) and play goes on. Food is still eaten at the rate
+    the Food use option says, as in Ultima I.
+  * **A dungeon trap** without tools does not kill.
+  * **A blow that lands kills**: A)ttack overhead and below ground,
+    F)ire from a ship. That includes Minax, who dies to the first blow
+    that lands instead of fleeing. Misses still miss (the hit roll is
+    unchanged), and every random draw happens exactly as without God
+    mode; kills still give their normal rewards.
+  * **Unchanged**, as in Ultima I: thieves still steal, gremlins still
+    eat food, monsters still move and attack (they just do no harm),
+    and story deaths still end the game: a crash landing, the rocket
+    exploding, the Sun, open space.
 
-* **Hits never fall** from combat, terrain or traps: overhead monster blows
-  and specials, swamp and force fields, monster blows below ground. A
-  monster phase that would have killed the party is undone (death's zeroing
-  of hits, food, gold and experience is given back).
-* **Starvation never kills**: a charge that cannot be paid empties the
-  larder (food 0.00) and play goes on. Food is still eaten at the rate the
-  Food use option says, as in Ultima I.
-* **A dungeon trap** without tools does not kill.
-* **A blow that lands kills**: A)ttack overhead and below ground, F)ire from
-  a ship. That includes Minax, who dies to the first blow that lands instead
-  of fleeing. Misses still miss (the hit roll is unchanged), and every
-  random draw happens exactly as without God mode; kills still give their
-  normal rewards.
-* **Unchanged**, as in Ultima I: thieves still steal, gremlins still eat food,
-  monsters still move and attack (they just do no harm), and story deaths
-  still end the game: a crash landing, the rocket exploding, the Sun, open
-  space. (Ultima I keeps its docking story death the same way.)
+### Save slots, the log, maps, character, help, hints and confirm quit (Interface)
 
-### Turbo (Speed)
+* **Save slots** (on by default, like Ultima I): F2 opens a picker for
+  five slots and a quick slot; F5 copies the live `PLAYER.U2` folder to
+  the quick slot; F9 copies the quick slot back over the live folder.
+  Slot 1 is the official in-progress `PLAYER.U2` directory Q already
+  writes (outdoors only). Slots 2–5 and the quick slot are sibling
+  folders (`PLAYER.U2-slot2` … `PLAYER.U2-slot5`, `PLAYER.U2-quick`)
+  next to it in the game directory. Nothing is written into the PLAYER
+  record, and the root template `PLAYER` file is not touched. The
+  picker will not delete slot 1. Q and P themselves are unchanged.
+* **Message log** (off): PgUp shows recent message-window lines; the
+  game is paused. Esc or PgUp resumes.
+* **Dungeon map** (off): Tab below ground shows the levels you have
+  already seen on this run (not a full reveal). Esc or Tab resumes.
+* **World map** (off): Tab outdoors or in a town shows a mini-map of
+  the cells you have already seen on this run, with your position
+  marked. Esc or Tab resumes. The two Tab maps share the key: the
+  dungeon map in a crawl, the world map otherwise.
+* **Character** (off): F6 shows a one-page sheet of the current PLAYER
+  fields (attributes, counts, location). Esc or F6 resumes. Z)tats is
+  still the original command and still takes a turn.
+* **Help** (off): F3 is a command reference, including the engine keys.
+  Esc or F3 resumes.
+* **Hints** (off): a short reminder is appended in the message window
+  when a command is waiting for a direction.
+* **Confirm quit** (off, unlike Ultima I): when on, Esc or closing the
+  window asks "Quit the game? Y / N" and pauses until you answer. Off,
+  they quit at once, as the original did.
 
-As in Ultima I: every timed wait is four times shorter (also F4). In this
-engine the timed waits are the modal loops' pacing (SPEC §22): plane-flight
-polls, the landing scan, space frames (including the launch and hyperwarp
-passages), the ending's frames and the asleep-below-ground turns. Walking,
-commands and dungeon moves already happen at once in the original Upgrade
-(its calibrated delays are zero), so they are unaffected. Game logic, the
-order of every poll and frame, and the random sequence are untouched: only
-the wall-clock time between them changes.
-
-### Msg delay (Speed)
-
-As Ultima I's message delay: the text-and-animation waits run at 50%, 25%
-or no delay. Here those are the waits that only show text or an animation
-and read no key: the launch and hyperwarp passages in space, the ending's
-destruction text, and the asleep-below-ground turns. At **None** they run
-back to back (up to 32 frames per host pass). Polls that read keys (flying,
-steering, the landing scan, the flyover) keep the Turbo pacing only.
+F12 (always available) writes a PNG of the window under
+`$XDG_PICTURES_HOME/ultima2-engine`, else `~/Pictures/ultima2-engine`.
+That is a picture of what is on the screen (filters included). It is
+not the `--screenshot` flag, which stays original.
 
 ## The config file
 
@@ -176,8 +280,9 @@ steering, the landing scan, the flyover) keep the Turbo pacing only.
 changed. Like Ultima I's:
 
 * plain `key = value` lines, quotes optional, `#` comments;
-* each key is written only when it differs from the original default, so a
-  file at the defaults holds only its two header comments;
+* each key is written only when it differs from the engine default, so a
+  file at the defaults holds only its two header comments (save slots
+  being on is the default, so it is not written);
 * comments, unknown keys and tables are kept and written back unchanged;
   an unusable line is reported on the terminal and skipped, never fatal;
 * written through a temporary file and renamed.
@@ -189,25 +294,32 @@ Example:
 # None of these are original game behaviour; all defaults are the original.
 turbo = true   # every timed wait 4x shorter (also F4)
 food_use = "half"   # original | half | off
+crt = true   # scanlines after smoothing (also --crt)
+sound = "mute"
 ```
 
 `--screenshot` runs never read or write the file, so a rendered frame is
 always the original's. `--god` turns God mode on for the run.
-`--mode` / `--video`, `--fullscreen` and `--smoothing` apply for the run; a
-later F1 or Alt+Enter change is saved as usual. `--smoothing off` does not
-override a file that already has Linear or Pixel art (as Ultima I).
+`--mode` / `--video`, `--fullscreen`, `--smoothing`, `--crt`, `--sound`
+and `--mute` apply for the run; a later F1 or Alt+Enter change is saved
+as usual. `--smoothing off` does not override a file that already has
+Linear or Pixel art (as Ultima I).
 
 ## Differences from the Ultima I engine
 
-* Video, fullscreen, scaling and smoothing follow Ultima I's Video page
-  and config keys (`video`, `fullscreen`, `scaling`, `smoothing`, `window`,
-  `--scale`, `--fullscreen`, `--smoothing`, Alt+Enter, Whole / Fill, Off /
-  Linear / Pixel art). This engine also offers Stretch and a 4:3 aspect
-  row, which Ultima I does not. Ultima I's Enhanced / Tandy video,
-  CRT filter and vehicle-facing are not present: this copy has no enhanced
-  pack or Tandy tiles, and the CRT option is a scanline-and-glow filter,
-  not anti-aliasing, so it is left out of the smoothing row. Speed settings
-  stay on their own page and God mode with Food use.
+* Video, fullscreen, scaling, smoothing and CRT follow Ultima I's Video
+  page and config keys (`video`, `fullscreen`, `scaling`, `smoothing`,
+  `crt`, `window`, `--scale`, `--fullscreen`, `--smoothing`, `--crt`,
+  Alt+Enter, Whole / Fill, Off / Linear / Pixel art). This engine also
+  offers Stretch and a 4:3 aspect row, which Ultima I does not. Ultima
+  I's Enhanced / Tandy video and vehicle-facing are not present: this
+  copy has no enhanced pack or Tandy tiles (see the scoping note).
+* Sound, volumes, space speed, arrow repeat, gamepad, key rebinding,
+  save slots, the message log, both maps, the character sheet, help,
+  hints and confirm quit follow the same F1 pages and hot keys as
+  Ultima I, with the confirm-quit default left off so Esc stays
+  immediate. Master and effects volume use five steps (0 / 25 / 50 /
+  75 / 100) instead of Ultima I's 10% steps.
 * Ultima I draws its menu as the shop window over the map; Ultima II has no
   such box, so the menu uses Ultima II's full text screen (the Z)tats screen).
 * The Food use values read "Full, Half, Off" (Ultima I: "Original, Half,
@@ -218,3 +330,56 @@ override a file that already has Linear or Pixel art (as Ultima I).
 * Ultima I's message delay scales the pauses after messages. The Ultima II
   Upgrade has no such pauses (its calibrated delays are zero, SPEC §22), so
   the option scales the text-and-animation waits listed above.
+* Ultima I options that do not fit this game are not offered (they are
+  not stubs):
+  * **Vehicle turn** — Ultima I only, and only with its enhanced video
+    pack (vehicles face the way they last moved).
+  * **CPU timing** — Ultima I replaces processor-bound waits so a
+    speaker effect no longer freezes the game. This engine already
+    queues beeps asynchronously, so the option would do nothing.
+  * **Confirm** (a gold threshold before selling or dropping) — Ultima
+    I's inventory sell/drop. Ultima II shops already confirm a quoted
+    price with Y; there is no drop-by-value inventory command.
+  * **Message pauses** — Ultima I waits for a key after a signpost or
+    the princess-rescue text. Ultima II signposts and services already
+    have their own key and phase flow; there is no princess rescue.
+  * **Docking fees** — Ultima I's 500-coin space-station refuel. Ultima
+    II burns Tri-lithium and has no station dock.
+  * **Attack gem** — Ultima I's optional alternative to G in Mondain's
+    lair. Ultima II has no equivalent gem command.
+  * **The Space page** (Steady aim, Enemy speed, Hit box, Space map,
+    Kill counter, Ace need) — Ultima I first-person fighters and the
+    Space Ace award. Ultima II space is a 2D starfield with hyperwarp.
+
+## Deferred: enhanced tilesets and music
+
+These two Ultima I features are deliberately not in this port. A later
+pass can add them without changing defaults or the official FILE.
+
+**Enhanced tilesets / art.** Ultima I can load an optional art pack
+(and Tandy tiles) in place of the original CGA/EGA set, and then offer
+vehicle-facing (sprites mirrored to the last move) on that pack only.
+This Ultima II copy ships only the Upgrade `EGATILES` / `CGATILES` and
+the matching `PIC*` pictures. There is no Tandy tile file, no second
+theme folder the engine is agreed to treat as an "enhanced" set, and no
+measured facing frames for horses, ships, planes or rockets. Wiring a
+pack would mean: a documented layout for replacement tiles (and any
+extra facing or scaling frames), a Video-page row (or a detected pack)
+that stays off unless the files are present, a path that never substitutes
+tiles during `--screenshot`, and a re-check that default EGA/CGA frames
+still pixel-match the original. Until that pack and measurement exist,
+the Video page stays on the shipped sets only.
+
+**Music (and footsteps / enhanced sound).** Ultima I can play its own
+area music as a layer on top of the original beeps, with a separate
+music-volume row, and optional outdoor footsteps that run only with the
+enhanced sound pack — never by changing the original silence between
+beeps. This engine already plays the measured PC-speaker tones, with
+mute and master/effects volume. There is no agreed music pack, no
+mapped area themes (overworld eras, towns, dungeons, space, ending),
+and no footstep samples. A later pass would add Music / Music volume
+(and maybe Footsteps) on the Sound page, default off, as a separate
+layer that does not rewrite or time-stretch the original beeps, and
+would ignore the pack during `--screenshot`. The config already accepts
+`enhanced` / `wav` as aliases of `original` so a future pack can land
+without renaming the key; those aliases do not change playback today.

@@ -70,8 +70,17 @@ indices and monster hit bytes use their separately documented encodings.
   files are used when CGA is selected; the CGA driver's colour tables
   (text, helm view, stars) are not yet studied, so those still follow the
   measured `ega.drv` tables (SPEC §28, §24, §21). Engine window scaling,
-  aspect correction and smoothing (docs/ENHANCEMENTS.md) leave the logical
-  320×200 framebuffer unchanged; the default is unsmoothed nearest-neighbour.
+  aspect correction, smoothing and an optional CRT scanline filter
+  (docs/ENHANCEMENTS.md) leave the logical 320×200 framebuffer unchanged;
+  the default is unsmoothed nearest-neighbour with the filter off.
+  `--screenshot` ignores the config so a rendered frame stays original.
+  Other engine options (sound, volumes, space speed, arrow repeat, gamepad,
+  key remapping, save slots, the message log, maps, help, the character
+  sheet, hints and confirm quit) are also documented there; they are not
+  part of the original and, at their defaults, do not change screens,
+  timing, random numbers or `PLAYER` bytes. Save slots add only F2 / F5 / F9
+  (Q and P stay as specified below). Enhanced tilesets and music are not
+  offered yet (see the scoping note in docs/ENHANCEMENTS.md).
 
 The game is started, after the Upgrade, via `ultima2.com`; the main
 program is `ULTIMAII.EXE`.
