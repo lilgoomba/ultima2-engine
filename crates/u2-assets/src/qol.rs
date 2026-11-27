@@ -320,6 +320,8 @@ impl SoundMode {
 
 /// Volume steps offered by the menu (per cent).
 pub const VOLUMES: [u8; 5] = [0, 25, 50, 75, 100];
+/// Music volume steps (as Ultima I; Off is the Music toggle, not 0%).
+pub const MUSIC_VOLUMES: [u8; 10] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 /// The auto-repeat delays (ms) and rates (steps per second) offered.
 pub const REPEAT_DELAYS: [u16; 4] = [250, 400, 600, 800];
 /// 0 is the game's own pace: one step per pass of the command loop.
@@ -390,6 +392,10 @@ pub struct Qol {
     pub master_volume: u8,
     /// Effects' loudness (the original's beeps), in per cent.
     pub sfx_volume: u8,
+    /// The engine's own area music (off by default; never in the save).
+    pub music: bool,
+    /// Music loudness, in per cent (10..=100 in steps of 10; default 50).
+    pub music_volume: u8,
     /// Ask before quitting during play (window close or Esc). Off: original
     /// immediate quit. (Ultima I defaults this on; this engine keeps Esc
     /// immediate unless the player turns it on.)
@@ -425,6 +431,8 @@ impl Default for Qol {
             sound: SoundMode::Original,
             master_volume: 100,
             sfx_volume: 100,
+            music: false,
+            music_volume: 50,
             confirm_quit: false,
         }
     }
@@ -497,6 +505,19 @@ impl Qol {
 
     pub fn cycle_volume(field: &mut u8, back: bool) {
         *field = cycle(&VOLUMES, *field, back);
+    }
+
+    pub fn cycle_music_volume(field: &mut u8, back: bool) {
+        *field = cycle(&MUSIC_VOLUMES, *field, back);
+    }
+
+    /// Combined music gain in 0..=1 (mute, music off, or a zero master is silence).
+    pub fn music_gain(&self) -> f32 {
+        if self.sound == SoundMode::Mute || !self.music || self.master_volume == 0 || self.music_volume == 0 {
+            0.0
+        } else {
+            (f32::from(self.master_volume) / 100.0) * (f32::from(self.music_volume) / 100.0)
+        }
     }
 
     pub fn cycle_repeat_delay(&mut self, back: bool) {
@@ -616,8 +637,10 @@ mod tests {
         assert!(!q.repeat && q.repeat_delay == 250 && q.repeat_rate == 0 && !q.gamepad);
         assert_eq!(q.sound, SoundMode::Original);
         assert_eq!((q.master_volume, q.sfx_volume), (100, 100));
+        assert!(!q.music && q.music_volume == 50);
         assert!(!q.confirm_quit, "Esc still quits immediately");
         assert_eq!(q.sfx_gain(), 1.0);
+        assert_eq!(q.music_gain(), 0.0);
         assert!(!q.faster());
         let d = Duration::from_nanos(164_776_317);
         for w in [Wait::Poll, Wait::Message] {
@@ -792,5 +815,22 @@ mod tests {
         let (delay, rate) = q.repeat_timing(Duration::from_millis(200));
         assert_eq!(delay, Duration::from_millis(400));
         assert_eq!(rate, Duration::from_millis(250), "4 steps/s but never shorter than the poll");
+    }
+
+    #[test]
+    fn music_is_off_until_enabled() {
+        let mut q = Qol::default();
+        assert_eq!(q.music_gain(), 0.0);
+        q.music = true;
+        assert!((q.music_gain() - 0.5).abs() < 1e-6);
+        q.music_volume = 80;
+        assert!((q.music_gain() - 0.8).abs() < 1e-6);
+        q.master_volume = 50;
+        assert!((q.music_gain() - 0.4).abs() < 1e-6);
+        q.sound = SoundMode::Mute;
+        assert_eq!(q.music_gain(), 0.0);
+        q.sound = SoundMode::Original;
+        Qol::cycle_music_volume(&mut q.music_volume, false);
+        assert_eq!(q.music_volume, 90);
     }
 }

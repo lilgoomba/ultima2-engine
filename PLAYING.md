@@ -338,6 +338,12 @@ None is saved in `PLAYER`: they are kept in
   `--screenshot` never applies it.
 * **Sound** (also `--sound original|mute`, `--mute`): the original beeps, or
   silence. Master and effects volume are 100% by default (steps of 25%).
+  Mute also silences the music.
+* **Music** (also `--music`): the engine's own area music, off by default,
+  as a layer over the beeps. Music volume defaults to 50% (steps of 10%).
+  F1 → Sound turns it on. `--screenshot` never plays it, and it is not
+  stored in a save. Turbo does not change the tempo. `--music-demo <path>`
+  writes each track and a short medley as WAV and exits.
 * **Turbo** (also F4): flight polls, space frames, the landing scan, the
   ending and idle water run four times as fast. Game logic and random
   numbers are unchanged.
@@ -357,8 +363,9 @@ None is saved in `PLAYER`: they are kept in
 * **Message log, dungeon map, world map, character, help, hints, confirm
   quit**: off until enabled under F1 → Interface (PgUp, Tab, F6, F3).
 
-Details, including which Ultima I options were left out and the deferred
-music work: [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
+Details, including which Ultima I options were left out:
+[docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md). Music titles and licences
+are listed in [CREDITS](CREDITS).
 
 ## 5. What is not here yet
 

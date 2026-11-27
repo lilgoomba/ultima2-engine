@@ -19,3 +19,29 @@ Public format documentation cited in docs/SPEC.md
 
 Icon (packaging/ultima2-engine.png)
   Original pixel art made for this project. CC-BY-SA 4.0.
+
+Music (crates/u2-assets/src/music.rs)
+  Sixteen original compositions written for this project and kept as
+  compact scores, rendered at run time by a chiptune synthesizer ported
+  from ultima1-engine (GPL-3.0-or-later). No recordings, samples,
+  Origin music, later Ultima soundtracks, or Ultima I engine melodies
+  were used. Compositions CC-BY-SA 4.0, "ultima2-engine contributors";
+  the synthesizer, score writer, renderer and player remain
+  GPL-3.0-or-later as the rest of the engine.
+    title       "The Enchantress Waits"    C Aeolian, 70 bpm, loops (title / generation)
+    pangea      "The First Continent"      E Dorian, 86 bpm, loops (9,000,000 B.C.)
+    bc          "Years Before"             D Phrygian, 94 bpm, loops (1423 B.C.)
+    ad          "Nineteen Ninety"          A major, 116 bpm, loops (1990 A.D.)
+    aftermath   "After the Fire"           Bb Aeolian, 98 bpm, loops (2112 A.D.)
+    legends     "Time of Legends"          F Lydian, 82 bpm, loops (Time of Legends)
+    worlds      "Between Worlds"           F# Dorian, 108 bpm, loops (galactic wilderness)
+    town        "A Place to Rest"          Eb Mixolydian, 104 bpm, loops (villages and towns)
+    castle      "The King's Audience"      B major, 88 bpm, loops (castles other than MAPX03)
+    dungeon     "Down the Dark Towers"     Ab Phrygian, 62 bpm, loops (towers and dungeons)
+    space       "Between the Spheres"      C# Dorian, 94 bpm, loops (rocket / space)
+    timedoor    "The Gate Opens"           sting, once (time-door travel)
+    lair        "Minax's Lair"             Bb harmonic minor, 136 bpm, loops (MAPX03)
+    victory     "The Enchantress Falls"    sting, once (Minax defeated)
+    ending      "The Ages Made Whole"      A major, 76 bpm, 16 bars, loops (ending)
+    death       "Cut Down"                 sting, once (the player has died)
+

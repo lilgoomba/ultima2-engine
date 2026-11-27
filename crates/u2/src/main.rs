@@ -22,6 +22,7 @@ use u2_assets::exe::Exe;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
 use u2_assets::map::{AnyMap, MapId, MapKind};
 use u2_assets::msglog::MsgLog;
+use u2_assets::music::{self, Track};
 use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
@@ -59,6 +60,10 @@ struct Args {
     tiles: Option<Tileset>,
     /// `--pack`: directory of an enhanced-tile pack (manifest.toml).
     pack: Option<PathBuf>,
+    /// `--music`: enable the engine's area music for this run (F1 → Sound).
+    music: bool,
+    /// `--music-demo <path>`: write each track (and a short medley) as WAV and exit.
+    music_demo: Option<PathBuf>,
 }
 
 const USAGE: &str = "\
@@ -109,6 +114,8 @@ OPTIONS:
     --pack <dir>          Enhanced-tile pack (directory with manifest.toml)
     --sound <mode>        original or mute (also F1 → Sound)
     --mute                Same as --sound mute
+    --music               Enable the engine's area music for this run (also F1 → Sound)
+    --music-demo <path>   Write each track and a short medley as WAV and exit
     --portable            Keep config next to the AppImage or binary
     --cols <n>            Visible columns (default 20)
     --rows <n>            Visible rows (default 10)
@@ -143,6 +150,8 @@ fn parse_args() -> Result<Args, String> {
         portable: false,
         tiles: None,
         pack: None,
+        music: false,
+        music_demo: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -185,6 +194,8 @@ fn parse_args() -> Result<Args, String> {
                 a.tiles = Some(Tileset::parse(&v).ok_or("--tiles wants original or enhanced")?);
             }
             "--pack" => a.pack = Some(val("--pack")?.into()),
+            "--music" => a.music = true,
+            "--music-demo" => a.music_demo = Some(val("--music-demo")?.into()),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -655,6 +666,9 @@ impl Settings {
             if let Some(ts) = a.tiles {
                 qol.tileset = ts;
             }
+            if a.music {
+                qol.music = true;
+            }
         }
         let detected = g.detect_video_mode().ok_or("no EGATILES / CGATILES found")?;
         // Config `video = "enhanced"` requests the pack when the CLI did not choose.
@@ -868,6 +882,46 @@ fn apply_sound(speaker: &mut audio::Speaker, qol: &Qol) {
     speaker.gain = qol.sfx_gain();
 }
 
+fn play_track(st: &PlayState) -> Option<Track> {
+    if !st.alive() {
+        return Some(Track::Death);
+    }
+    if st.ending.is_some() {
+        return Some(Track::Ending);
+    }
+    let in_space = st.space.is_some() || st.helm_view.is_some();
+    Some(Track::for_play(st.map_id, in_space, st.in_dungeon()))
+}
+
+fn pulse_music(speaker: &mut audio::Speaker, qol: &Qol, want: Option<Track>, paused: bool) {
+    speaker.set_area(want);
+    speaker.sync_music(qol, paused);
+}
+
+fn write_music_demo(path: &Path) -> Result<(), String> {
+    const RATE: u32 = 44_100;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let dir = if ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("ogg") || ext.eq_ignore_ascii_case("mp3") {
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."))
+    } else {
+        path
+    };
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for t in Track::ALL {
+        let s = music::render(t, RATE);
+        let f = dir.join(format!("{}.wav", t.name()));
+        std::fs::write(&f, music::encode_wav(RATE, &s)).map_err(|e| format!("{}: {e}", f.display()))?;
+        let secs = s.len() as f32 / RATE as f32;
+        println!("wrote {} — {} ({secs:.1}s) {}", t.name(), t.title(), f.display());
+    }
+    let medley = music::render_medley(RATE, 8.0, 0.4);
+    let mpath = if ext.eq_ignore_ascii_case("wav") { path.to_path_buf() } else { dir.join("medley.wav") };
+    std::fs::write(&mpath, music::encode_wav(RATE, &medley)).map_err(|e| format!("{}: {e}", mpath.display()))?;
+    let secs = medley.len() as f32 / RATE as f32;
+    println!("wrote medley ({secs:.1}s) {}", mpath.display());
+    Ok(())
+}
+
 fn credit_pause(opened: std::time::Instant, next_flight: &mut std::time::Instant, next_space: &mut std::time::Instant, next_water: &mut std::time::Instant) {
     let paused = opened.elapsed();
     *next_flight += paused;
@@ -1042,6 +1096,7 @@ fn show_intro(
         let picture = intro.picture_stem().and_then(|s| pictures.get(s));
         let rgb = composite_screen(picture, &ops, colours, font);
         let labels: Vec<String> = intro.lines(texts).into_iter().map(|l| String::from_utf8_lossy(&l.text).trim().to_string()).filter(|s| !s.is_empty()).collect();
+        pulse_music(&mut ui.speaker, &settings.qol, Some(Track::Title), menu.is_some());
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { labels.join(" | ") };
         let wait = settings.qol.scaled(u2_assets::intro::TICK * intro.wait_ticks(), Wait::Message);
         let deadline = std::time::Instant::now() + wait;
@@ -1127,6 +1182,7 @@ fn front_end(
     let mut menu: Option<OptionsMenu> = None;
     loop {
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        pulse_music(&mut ui.speaker, &settings.qol, Some(Track::Title), menu.is_some());
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
         if let Some(m) = menu.as_ref() {
             present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), &format!("ultima2-engine  {shown}"), &settings.qol, settings.pack.as_ref())?;
@@ -1188,6 +1244,8 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     // Original layout (SPEC §27): 20×10 tiles = 320×160 viewport plus the
     // 40-pixel (rows 20..=24) text window, making a 320×200 screen.
     let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale, &settings)?;
+    ui.speaker.set_interactive(a.screenshot.is_none());
+    apply_sound(&mut ui.speaker, &settings.qol);
     // Testing overrides (--map, --start, --screenshot) go straight to play.
     let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
     let mut show_startup_intro = !play;
@@ -1416,8 +1474,18 @@ fn apply_play(spk: &mut audio::Speaker, g: &GameDir, st: &mut PlayState, r: Turn
         TurnResult::Combat { .. } => Some(true),
         _ => None,
     };
+    let era = matches!(r, TurnResult::NeedEra { .. });
+    let won = r == TurnResult::Won;
+    let before = st.map_id;
     spk.play_turn(&st.message, hit);
     apply_result(g, st, r);
+    if era && st.map_id != before {
+        let dest = Track::for_play(st.map_id, st.space.is_some() || st.helm_view.is_some(), st.in_dungeon());
+        spk.play_sting(Track::TimeDoor, Some(dest));
+    }
+    if won {
+        spk.play_sting(Track::Victory, Some(Track::Ending));
+    }
     for e in st.pending_effects.drain(..) {
         spk.play(e);
     }
@@ -1934,8 +2002,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut seen = u2_assets::aids::SeenMaps::default();
     let mut held_dir: Option<enh::RepeatState> = None;
     apply_sound(speaker, &settings.qol);
+    speaker.set_interactive(a.screenshot.is_none());
     loop {
         let paused = menu.is_some() || aid.is_some();
+        pulse_music(speaker, &settings.qol, play_track(&st), paused);
         // The engine options the game honours (docs/ENHANCEMENTS.md).
         let q = settings.qol;
         // Idle water (SPEC §3): while the overhead or town map is shown,
@@ -2909,6 +2979,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(path) = &args.music_demo {
+        return match write_music_demo(path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

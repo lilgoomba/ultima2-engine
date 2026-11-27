@@ -11,7 +11,7 @@
 //! skipped.
 
 use crate::bindings::{Action, Bindings, KeyName};
-use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice, MESSAGE_DELAYS, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
+use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice, MESSAGE_DELAYS, MUSIC_VOLUMES, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -142,6 +142,12 @@ impl Config {
         if q.sfx_volume != d.sfx_volume {
             s += &format!("sfx_volume = {}   # per cent: 0 | 25 | 50 | 75 | 100\n", q.sfx_volume);
         }
+        if q.music != d.music {
+            s += &format!("music = {}   # engine area music, off by default (also --music)\n", q.music);
+        }
+        if q.music_volume != d.music_volume {
+            s += &format!("music_volume = {}   # per cent: 10..=100 in steps of 10 (default 50)\n", q.music_volume);
+        }
         if q.fast_space != d.fast_space {
             s += &format!("fast_space = {}   # space waits half as long\n", q.fast_space);
         }
@@ -255,6 +261,8 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "sound" => SoundMode::parse(v).map(|x| q.sound = x).ok_or("original or mute"),
         "master_volume" => parse_step(v, &VOLUMES).map(|n| q.master_volume = n).ok_or("0, 25, 50, 75 or 100"),
         "sfx_volume" | "effects_volume" => parse_step(v, &VOLUMES).map(|n| q.sfx_volume = n).ok_or("0, 25, 50, 75 or 100"),
+        "music" => flag(v).map(|b| q.music = b),
+        "music_volume" => parse_step(v, &MUSIC_VOLUMES).map(|n| q.music_volume = n).ok_or("10, 20, ... or 100"),
         "fast_space" => flag(v).map(|b| q.fast_space = b),
         "save_slots" | "slots" => flag(v).map(|b| q.slots = b),
         "message_log" | "log" => flag(v).map(|b| q.log = b),
@@ -353,6 +361,8 @@ mod tests {
             "sound",
             "master_volume",
             "sfx_volume",
+            "music",
+            "music_volume",
             "fast_space",
             "save_slots",
             "message_log",
@@ -502,6 +512,8 @@ mod tests {
                 sound: SoundMode::Mute,
                 master_volume: 50,
                 sfx_volume: 25,
+                music: true,
+                music_volume: 80,
                 fast_space: true,
                 slots: false,
                 log: true,
@@ -527,6 +539,8 @@ mod tests {
             "sound = \"mute\"",
             "master_volume = 50",
             "sfx_volume = 25",
+            "music = true",
+            "music_volume = 80",
             "fast_space = true",
             "save_slots = false",
             "message_log = true",
@@ -554,5 +568,13 @@ mod tests {
         assert_eq!(a.qol.sound, SoundMode::Original, "enhanced falls back until a pack exists");
         assert!(Config::parse("repeat_delay = 123\n").warnings.len() == 1);
         assert!(portable_path(Path::new("/opt")).ends_with("ultima2-engine/config.toml"));
+    }
+
+    #[test]
+    fn music_volume_rejects_odd_steps() {
+        let c = Config::parse("music_volume = 55\nmusic = true\n");
+        assert!(c.qol.music);
+        assert_eq!(c.qol.music_volume, 50);
+        assert_eq!(c.warnings.len(), 1);
     }
 }

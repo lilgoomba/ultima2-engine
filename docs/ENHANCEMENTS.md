@@ -67,6 +67,8 @@ the original's.
 | Sound | Sound | **Original**, Mute | `sound = "original" \| "mute"` |
 | Sound | Master vol | **100%**, 75, 50, 25, Mute | `master_volume = 100 \| 75 \| 50 \| 25 \| 0` |
 | Sound | Effects vol | **100%**, 75, 50, 25, Mute | `sfx_volume = 100 \| 75 \| 50 \| 25 \| 0` |
+| Sound | Music | **Off**, On | `music = false \| true` |
+| Sound | Music volume | 10% … **50%** … 100% (steps of 10) | `music_volume = 10 \| 20 \| … \| 100` |
 | Gameplay | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
 | Gameplay | Msg delay | **Original**, 50%, 25%, None | `message_delay = 100 \| 50 \| 25 \| 0` |
 | Gameplay | Space speed | **Original**, Fast | `fast_space = false \| true` |
@@ -184,6 +186,26 @@ never freeze the game.
 * **Master vol** and **Effects vol**: 100% (default), 75, 50, 25 or Mute
   (0). The two percentages multiply. A coarser ladder than Ultima I's
   10% steps, covering the same 0–100 range.
+* **Music** (also `--music`): **Off** (default). When On, the engine
+  plays its own area music as a separate layer over the original beeps.
+  Mute silences the music as well as the beeps; Ctrl-S still only
+  toggles the beeps. Music is ignored by `--screenshot`, is never
+  written into a save, and is mixed on the audio callback so turbo and
+  other speed settings do not change its tempo. Changing area
+  crossfades over about a second; time-door, victory and death stings
+  play once and then yield to the next area (or to silence). The
+  options menu (F1) and a lost window focus pause it. `--music-demo
+  <path>` writes each track and a short medley as WAV and exits
+  (no game files needed).
+* **Music volume**: 10% to 100% in steps of 10 (default 50%), as in
+  Ultima I. Off is the Music row, not a 0% step. The effective loudness
+  is master × music volume.
+
+The compositions are original to this engine (CC BY-SA 4.0); the
+chiptune synthesizer is ported from ultima1-engine (GPL-3.0-or-later).
+See CREDITS for titles, keys and which game states they follow. None of
+the scores copy Origin's or later Ultima soundtracks, and none reuse
+the Ultima I engine's melodies.
 
 ### Turbo, Msg delay, Space speed and Food use (Gameplay)
 
@@ -327,9 +349,10 @@ sound = "mute"
 `--screenshot` runs never read or write the file, so a rendered frame is
 always the original's. `--god` turns God mode on for the run.
 `--mode` / `--video`, `--fullscreen`, `--smoothing`, `--crt`, `--tiles`,
-`--enhanced`, `--pack`, `--sound` and `--mute` apply for the run; a later F1 or Alt+Enter change is saved
+`--enhanced`, `--pack`, `--sound`, `--mute` and `--music` apply for the run; a later F1 or Alt+Enter change is saved
 as usual. `--smoothing off` does not override a file that already has
-Linear or Pixel art (as Ultima I).
+Linear or Pixel art (as Ultima I). `--screenshot` ignores the config,
+including music, CRT and Enhanced tiles.
 
 ## Differences from the Ultima I engine
 
@@ -343,12 +366,18 @@ Linear or Pixel art (as Ultima I).
   `--tiles` and `--enhanced` remain aliases. This engine also offers Stretch
   and a 4:3 aspect row, which Ultima I does not. The first-person dungeon,
   space starfield and pictures stay original in Enhanced.
-* Sound, volumes, space speed, arrow repeat, gamepad, key rebinding,
+* Sound, volumes, music, space speed, arrow repeat, gamepad, key rebinding,
   save slots, the message log, both maps, the character sheet, help,
   hints and confirm quit follow the same F1 pages and hot keys as
   Ultima I, with the confirm-quit default left off so Esc stays
   immediate. Master and effects volume use five steps (0 / 25 / 50 /
-  75 / 100) instead of Ultima I's 10% steps.
+  75 / 100) instead of Ultima I's 10% steps. Music volume uses the same
+  10% ladder as Ultima I (default 50%, Off is the Music toggle). The
+  chiptune synthesizer, renderer and player are ported from Ultima I;
+  the scores are new Ultima II compositions (era overworlds, a galactic
+  wilderness, a time-door sting, Minax's lair). This engine also offers
+  `--music` to turn music on for one run; `--music-demo` writes WAV
+  samples, as Ultima I's flag does.
 * Ultima I draws its menu as the shop window over the map; Ultima II has no
   such box, so the menu uses Ultima II's full text screen (the Z)tats screen).
 * The Food use values read "Full, Half, Off" (Ultima I: "Original, Half,
@@ -380,22 +409,17 @@ Linear or Pixel art (as Ultima I).
     Kill counter, Ace need) — Ultima I first-person fighters and the
     Space Ace award. Ultima II space is a 2D starfield with hyperwarp.
 
-## Deferred: original music
+## Original music
 
-Enhanced tiles are in this port (F1 → Video, cycling CGA / EGA / Enhanced; see above). Music
-is still deferred, as a later pass that will not change defaults or the
-official FILE.
+The engine can play its own area music as a layer on top of the
+original beeps (F1 → Sound → Music, or `--music`). It is off by
+default, ignored by `--screenshot`, and is not stored in PLAYER.
 
-**Music (and footsteps / enhanced sound).** Ultima I can play its own
-area music as a layer on top of the original beeps, with a separate
-music-volume row, and optional outdoor footsteps that run only with the
-enhanced sound pack — never by changing the original silence between
-beeps. This engine already plays the measured PC-speaker tones, with
-mute and master/effects volume. There is no agreed music pack, no
-mapped area themes (overworld eras, towns, dungeons, space, ending),
-and no footstep samples. A later pass would add Music / Music volume
-(and maybe Footsteps) on the Sound page, default off, as a separate
-layer that does not rewrite or time-stretch the original beeps, and
-would ignore the pack during `--screenshot`. The config already accepts
-`enhanced` / `wav` as aliases of `original` so a future pack can land
-without renaming the key; those aliases do not change playback today.
+Tracks follow the game's state: the title and generation screens; each
+Earth era's overworld (Pangea, 1423 B.C., 1990 A.D., Aftermath, Time
+of Legends); galactic wilderness; towns; castles; towers and dungeons;
+space; a time-door sting when an era is crossed; Minax's lair (MAPX03);
+a victory sting and an ending processional; and a death sting. See
+CREDITS for titles. Footsteps and an enhanced sound pack are still
+not offered; `sound = "enhanced"` / `"wav"` remain aliases of
+Original and do not change the beeps.

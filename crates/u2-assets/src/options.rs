@@ -33,6 +33,8 @@ pub enum Row {
     Sound,
     MasterVol,
     SfxVol,
+    Music,
+    MusicVol,
     Turbo,
     Delay,
     SpaceSpeed,
@@ -82,7 +84,7 @@ impl Page {
     pub fn rows(self) -> &'static [Row] {
         match self {
             Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
-            Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol],
+            Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Music, Row::MusicVol],
             Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
             Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit],
@@ -91,7 +93,7 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 27] = [
+pub const ROWS: [Row; 29] = [
     Row::Video,
     Row::Fullscreen,
     Row::Scaling,
@@ -101,6 +103,8 @@ pub const ROWS: [Row; 27] = [
     Row::Sound,
     Row::MasterVol,
     Row::SfxVol,
+    Row::Music,
+    Row::MusicVol,
     Row::Turbo,
     Row::Delay,
     Row::SpaceSpeed,
@@ -144,6 +148,8 @@ impl Row {
             Row::Sound => "Sound",
             Row::MasterVol => "Master vol",
             Row::SfxVol => "Effects vol",
+            Row::Music => "Music",
+            Row::MusicVol => "Music volume",
             Row::Turbo => "Turbo",
             Row::Delay => "Msg delay",
             Row::SpaceSpeed => "Space speed",
@@ -177,6 +183,8 @@ impl Row {
             Row::Sound => "The original's beeps, or silence (Ctrl-S still toggles for this run).",
             Row::MasterVol => "Loudness of everything, in per cent.",
             Row::SfxVol => "Loudness of the beeps, in per cent.",
+            Row::Music => "Our own music for each area, separate from the beeps.",
+            Row::MusicVol => "How loud the music is (off is the Music row).",
             Row::Turbo => "Every timed wait runs four times as fast (also F4).",
             Row::Delay => "Text-only waits: warps, sleep and the ending's text.",
             Row::SpaceSpeed => "Space frames wait half as long.",
@@ -280,6 +288,8 @@ impl OptionsMenu {
                 Row::Sound => q.sound = d.sound,
                 Row::MasterVol => q.master_volume = d.master_volume,
                 Row::SfxVol => q.sfx_volume = d.sfx_volume,
+                Row::Music => q.music = d.music,
+                Row::MusicVol => q.music_volume = d.music_volume,
                 Row::Turbo => q.turbo = d.turbo,
                 Row::Delay => q.message_delay = d.message_delay,
                 Row::SpaceSpeed => q.fast_space = d.fast_space,
@@ -322,6 +332,8 @@ impl OptionsMenu {
             Row::Sound => q.sound.label().into(),
             Row::MasterVol => pct(q.master_volume),
             Row::SfxVol => pct(q.sfx_volume),
+            Row::Music => on_off(q.music, "On", "Off"),
+            Row::MusicVol => format!("{}%", q.music_volume),
             Row::Turbo => on_off(q.turbo, "On (F4)", "Off (F4)"),
             Row::Delay if q.message_delay == 100 => "Original".into(),
             Row::Delay if q.message_delay == 0 => "None".into(),
@@ -415,6 +427,8 @@ impl OptionsMenu {
                     Row::Sound => self.qol.sound = qol::cycle(&SoundMode::ALL, self.qol.sound, back),
                     Row::MasterVol => Qol::cycle_volume(&mut self.qol.master_volume, back),
                     Row::SfxVol => Qol::cycle_volume(&mut self.qol.sfx_volume, back),
+                    Row::Music => self.qol.music ^= true,
+                    Row::MusicVol => Qol::cycle_music_volume(&mut self.qol.music_volume, back),
                     Row::Turbo => self.qol.turbo ^= true,
                     Row::Delay => self.qol.cycle_delay(back),
                     Row::SpaceSpeed => self.qol.fast_space ^= true,
@@ -596,6 +610,12 @@ mod tests {
         assert_eq!(m.qol.sound, SoundMode::Mute);
         at(&mut m, Row::MasterVol).key(keys::LEFT);
         assert_eq!(m.qol.master_volume, 75);
+        assert_eq!(m.value(Row::Music), "Off");
+        assert_eq!(m.value(Row::MusicVol), "50%");
+        at(&mut m, Row::Music).key(keys::RIGHT);
+        assert!(m.qol.music && m.value(Row::Music) == "On");
+        at(&mut m, Row::MusicVol).key(keys::RIGHT);
+        assert_eq!(m.qol.music_volume, 60);
         m.key(b'3');
         assert_eq!((m.page(), m.current()), (Page::Gameplay, Row::Turbo));
         m.key(b' ');
