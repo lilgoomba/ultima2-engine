@@ -184,6 +184,47 @@ pub const MESSAGE_DELAYS: [u8; 4] = [100, 50, 25, 0];
 /// How much turbo divides every wait by (as Ultima I).
 pub const TURBO: f64 = 4.0;
 
+/// PC-speaker effects: the original's beeps, or silence. An enhanced
+/// sound pack is not offered yet (see docs/ENHANCEMENTS.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SoundMode {
+    #[default]
+    Original,
+    Mute,
+}
+
+impl SoundMode {
+    pub const ALL: [SoundMode; 2] = [SoundMode::Original, SoundMode::Mute];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SoundMode::Original => "original",
+            SoundMode::Mute => "mute",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            SoundMode::Original => "Original",
+            SoundMode::Mute => "Mute",
+        }
+    }
+    pub fn parse(s: &str) -> Option<SoundMode> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "original" | "on" | "beeps" | "speaker" => Some(SoundMode::Original),
+            // Reserved for a later pack; behaves as Original until then.
+            "enhanced" | "wav" => Some(SoundMode::Original),
+            "mute" | "off" | "silent" | "none" => Some(SoundMode::Mute),
+            _ => None,
+        }
+    }
+}
+
+/// Volume steps offered by the menu (per cent).
+pub const VOLUMES: [u8; 5] = [0, 25, 50, 75, 100];
+/// The auto-repeat delays (ms) and rates (steps per second) offered.
+pub const REPEAT_DELAYS: [u16; 4] = [250, 400, 600, 800];
+/// 0 is the game's own pace: one step per pass of the command loop.
+pub const REPEAT_RATES: [u8; 5] = [0, 4, 8, 12, 16];
+
 /// What kind of wait the front end is timing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
@@ -215,11 +256,74 @@ pub struct Qol {
     /// Off (square 8:5 pixels) is the original.
     pub aspect_4_3: bool,
     pub smoothing: Smoothing,
+    /// CRT scanlines and a slight horizontal glow, applied after smoothing.
+    pub crt: bool,
+    /// Save slots (F2) and quicksave/quickload (F5/F9). Q still writes PLAYER.U2.
+    pub slots: bool,
+    /// The message log (PgUp).
+    pub log: bool,
+    /// Space waits run at half length.
+    pub fast_space: bool,
+    /// The dungeon automap (Tab below ground).
+    pub automap: bool,
+    /// The overworld and town mini-map (Tab outdoors and in towns).
+    pub minimap: bool,
+    /// The engine character screen (F6). Z)tats is unchanged.
+    pub charsheet: bool,
+    /// The command reference (F3).
+    pub help: bool,
+    /// Short hints in the message window when a command prompts.
+    pub hints: bool,
+    /// Engine auto-repeat for a held arrow or pad direction.
+    pub repeat: bool,
+    /// Milliseconds before the repeat starts.
+    pub repeat_delay: u16,
+    /// Steps per second while it repeats (0: one step per command-loop pass).
+    pub repeat_rate: u8,
+    /// SDL game controllers.
+    pub gamepad: bool,
+    /// Original beeps or silence (enhanced sound is not offered yet).
+    pub sound: SoundMode,
+    /// Loudness of everything, in per cent (100: as the engine always played).
+    pub master_volume: u8,
+    /// Effects' loudness (the original's beeps), in per cent.
+    pub sfx_volume: u8,
+    /// Ask before quitting during play (window close or Esc). Off: original
+    /// immediate quit. (Ultima I defaults this on; this engine keeps Esc
+    /// immediate unless the player turns it on.)
+    pub confirm_quit: bool,
 }
 
 impl Default for Qol {
     fn default() -> Self {
-        Qol { turbo: false, message_delay: 100, food_use: FoodUse::Original, god_mode: false, fullscreen: false, scaling: Scaling::Whole, aspect_4_3: false, smoothing: Smoothing::Off }
+        Qol {
+            turbo: false,
+            message_delay: 100,
+            food_use: FoodUse::Original,
+            god_mode: false,
+            fullscreen: false,
+            scaling: Scaling::Whole,
+            aspect_4_3: false,
+            smoothing: Smoothing::Off,
+            crt: false,
+            // Extra keys only (F2/F5/F9); Q and P are unchanged.
+            slots: true,
+            log: false,
+            fast_space: false,
+            automap: false,
+            minimap: false,
+            charsheet: false,
+            help: false,
+            hints: false,
+            repeat: false,
+            repeat_delay: 250,
+            repeat_rate: 0,
+            gamepad: false,
+            sound: SoundMode::Original,
+            master_volume: 100,
+            sfx_volume: 100,
+            confirm_quit: false,
+        }
     }
 }
 
@@ -236,9 +340,17 @@ impl Qol {
     /// The factor a wait of kind `w` is multiplied by: exactly 1.0 for
     /// every wait with the settings at their defaults.
     pub fn wait_factor(&self, w: Wait) -> f64 {
+        self.wait_factor_at(w, false)
+    }
+
+    /// Like [`wait_factor`], with space waits halved when `fast_space` is on.
+    pub fn wait_factor_at(&self, w: Wait, in_space: bool) -> f64 {
         let mut f = if self.turbo { 1.0 / TURBO } else { 1.0 };
         if w == Wait::Message {
             f *= f64::from(self.message_delay.min(100)) / 100.0;
+        }
+        if in_space && self.fast_space {
+            f *= 0.5;
         }
         f
     }
@@ -246,7 +358,11 @@ impl Qol {
     /// `d` scaled for a wait of kind `w`. The default returns `d` itself
     /// (no float round trip), so the original pacing is kept to the nanosecond.
     pub fn scaled(&self, d: std::time::Duration, w: Wait) -> std::time::Duration {
-        let f = self.wait_factor(w);
+        self.scaled_at(d, w, false)
+    }
+
+    pub fn scaled_at(&self, d: std::time::Duration, w: Wait, in_space: bool) -> std::time::Duration {
+        let f = self.wait_factor_at(w, in_space);
         if f == 1.0 {
             d
         } else {
@@ -256,7 +372,36 @@ impl Qol {
 
     /// Whether any speed setting differs from the original.
     pub fn faster(&self) -> bool {
-        self.turbo || self.message_delay != 100
+        self.turbo || self.message_delay != 100 || self.fast_space
+    }
+
+    /// Combined effects gain in 0..=1 (mute or a zero volume is silence).
+    pub fn sfx_gain(&self) -> f32 {
+        if self.sound == SoundMode::Mute || self.master_volume == 0 || self.sfx_volume == 0 {
+            0.0
+        } else {
+            (f32::from(self.master_volume) / 100.0) * (f32::from(self.sfx_volume) / 100.0)
+        }
+    }
+
+    /// The auto-repeat's first wait and its step. `poll` is one pass of the
+    /// command loop at the current speed; the step is never shorter.
+    pub fn repeat_timing(&self, poll: std::time::Duration) -> (std::time::Duration, std::time::Duration) {
+        use std::time::Duration;
+        let rate = if self.repeat_rate == 0 { poll } else { Duration::from_millis(1000 / u64::from(self.repeat_rate.max(1))) };
+        (Duration::from_millis(u64::from(self.repeat_delay)), rate.max(poll))
+    }
+
+    pub fn cycle_volume(field: &mut u8, back: bool) {
+        *field = cycle(&VOLUMES, *field, back);
+    }
+
+    pub fn cycle_repeat_delay(&mut self, back: bool) {
+        self.repeat_delay = cycle(&REPEAT_DELAYS, self.repeat_delay, back);
+    }
+
+    pub fn cycle_repeat_rate(&mut self, back: bool) {
+        self.repeat_rate = cycle(&REPEAT_RATES, self.repeat_rate, back);
     }
 
     /// The next message delay in [`MESSAGE_DELAYS`] (`back`: the one before).
@@ -307,6 +452,52 @@ pub fn pixel_art(rgb: &[u8], w: usize, h: usize) -> (usize, usize, Vec<u8>) {
     (w, h, v)
 }
 
+/// How many output rows (and columns) a source pixel becomes under the CRT
+/// filter: a 320x200 frame is drawn at 3x, a smoothed 1280-wide frame at 2x.
+pub fn crt_factor(w: usize) -> usize {
+    if w <= 320 {
+        3
+    } else {
+        2
+    }
+}
+
+/// The CRT filter: `rgb` (`w` x `h`) enlarged `k` times with dark gaps
+/// between the scanlines and a slight horizontal glow. A pure picture
+/// effect; the frame it is given is not changed.
+pub fn crt(rgb: &[u8], w: usize, h: usize, k: usize) -> Vec<u8> {
+    let k = k.max(2);
+    let ow = w * k;
+    let mut out = vec![0u8; ow * h * k * 3];
+    // Brightness of the k output rows of one scanline (per 256).
+    let rows: &[u32] = if k == 2 { &[256, 112] } else { &[256, 236, 96] };
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 3;
+            let l = if x > 0 { i - 3 } else { i };
+            let r = if x + 1 < w { i + 3 } else { i };
+            for sx in 0..k {
+                // The pixel, a little of its neighbour on that side.
+                let n = if sx == 0 {
+                    l
+                } else if sx == k - 1 {
+                    r
+                } else {
+                    i
+                };
+                let px: [u32; 3] = std::array::from_fn(|c| (u32::from(rgb[i + c]) * 7 + u32::from(rgb[n + c])) / 8);
+                for (sy, &b) in rows.iter().enumerate().take(k) {
+                    let o = ((y * k + sy) * ow + x * k + sx) * 3;
+                    for c in 0..3 {
+                        out[o + c] = (px[c] * b / 256).min(255) as u8;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +508,13 @@ mod tests {
         let q = Qol::default();
         assert!(!q.turbo && !q.god_mode && q.message_delay == 100 && q.food_use == FoodUse::Original);
         assert!(!q.fullscreen && !q.aspect_4_3 && q.scaling == Scaling::Whole && q.smoothing == Smoothing::Off);
+        assert!(!q.crt && q.slots && !q.log && !q.fast_space);
+        assert!(!q.automap && !q.minimap && !q.charsheet && !q.help && !q.hints);
+        assert!(!q.repeat && q.repeat_delay == 250 && q.repeat_rate == 0 && !q.gamepad);
+        assert_eq!(q.sound, SoundMode::Original);
+        assert_eq!((q.master_volume, q.sfx_volume), (100, 100));
+        assert!(!q.confirm_quit, "Esc still quits immediately");
+        assert_eq!(q.sfx_gain(), 1.0);
         assert!(!q.faster());
         let d = Duration::from_nanos(164_776_317);
         for w in [Wait::Poll, Wait::Message] {
@@ -424,5 +622,56 @@ mod tests {
         assert_eq!(Smoothing::parse("xbr"), Some(Smoothing::PixelArt));
         assert_eq!(Smoothing::parse("none"), Some(Smoothing::Off));
         assert_eq!(Smoothing::parse("hqx"), None);
+    }
+
+    #[test]
+    fn crt_enlarges_and_darkens_scanlines() {
+        assert_eq!(crt_factor(320), 3);
+        assert_eq!(crt_factor(1280), 2);
+        // A 2x2 white square: the last output row of each source row is dim.
+        let rgb = vec![255u8; 2 * 2 * 3];
+        let out = crt(&rgb, 2, 2, 3);
+        assert_eq!(out.len(), 2 * 3 * 2 * 3 * 3);
+        let at = |x: usize, y: usize| [out[(y * 6 + x) * 3], out[(y * 6 + x) * 3 + 1], out[(y * 6 + x) * 3 + 2]];
+        assert_eq!(at(1, 0), [255, 255, 255], "first scanline stays bright");
+        assert!(at(1, 2)[0] < 120, "third row of the scanline is the dark gap");
+        assert!(at(1, 2)[0] > 0, "glow leaves a little light in the gap");
+        // Neighbour glow: a white pixel next to black is a little less than 255 on the edge.
+        let mut img = vec![0u8; 2 * 1 * 3];
+        img[0..3].copy_from_slice(&[255, 255, 255]);
+        let out = crt(&img, 2, 1, 3);
+        let edge = out[0]; // left column of the white pixel (mixes with itself at x=0)
+        assert_eq!(edge, 255);
+        let right = out[2 * 3]; // right column of the white pixel mixes toward black
+        assert!(right < 255 && right > 200, "horizontal glow, got {right}");
+    }
+
+    #[test]
+    fn volume_and_fast_space() {
+        let mut q = Qol::default();
+        assert_eq!(q.sfx_gain(), 1.0);
+        q.sound = SoundMode::Mute;
+        assert_eq!(q.sfx_gain(), 0.0);
+        q.sound = SoundMode::Original;
+        q.master_volume = 50;
+        q.sfx_volume = 50;
+        assert!((q.sfx_gain() - 0.25).abs() < 1e-6);
+        Qol::cycle_volume(&mut q.master_volume, false);
+        assert_eq!(q.master_volume, 75);
+        let d = Duration::from_millis(100);
+        assert_eq!(q.scaled(d, Wait::Poll), d);
+        q.fast_space = true;
+        assert_eq!(q.scaled_at(d, Wait::Poll, true), Duration::from_millis(50));
+        assert_eq!(q.scaled(d, Wait::Poll), d, "non-space waits stay the same");
+        assert!(q.faster());
+        assert_eq!(SoundMode::parse("enhanced"), Some(SoundMode::Original));
+        assert_eq!(SoundMode::parse("mute"), Some(SoundMode::Mute));
+        q.cycle_repeat_delay(false);
+        assert_eq!(q.repeat_delay, 400);
+        q.cycle_repeat_rate(false);
+        assert_eq!(q.repeat_rate, 4);
+        let (delay, rate) = q.repeat_timing(Duration::from_millis(200));
+        assert_eq!(delay, Duration::from_millis(400));
+        assert_eq!(rate, Duration::from_millis(250), "4 steps/s but never shorter than the poll");
     }
 }

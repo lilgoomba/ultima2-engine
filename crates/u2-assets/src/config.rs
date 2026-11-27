@@ -10,8 +10,9 @@
 //! never stops the game from starting; an unusable line is reported and
 //! skipped.
 
+use crate::bindings::{Action, Bindings, KeyName};
 use crate::gamedir::VideoMode;
-use crate::qol::{FoodUse, Qol, Scaling, Smoothing, MESSAGE_DELAYS};
+use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, MESSAGE_DELAYS, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub struct Config {
     /// The window's last place and size (x, y, width, height), restored
     /// at start; fullscreen is kept in `qol`.
     pub window: Option<(i32, i32, u32, u32)>,
+    /// Optional key remapping (only keys that differ from the original).
+    pub bindings: Bindings,
     /// Lines that could not be used (reported, never fatal).
     pub warnings: Vec<String>,
     /// The file's other lines, kept as they were for saving: top-level ones
@@ -74,6 +77,10 @@ impl Config {
                     Some(w) => c.window = Some(w),
                     None => c.warnings.push(format!("line {}: window wants \"x,y,width,height\"", n + 1)),
                 },
+                k if Action::from_config_key(k).is_some() => match KeyName::parse(&v) {
+                    Some(name) => c.bindings.set(Action::from_config_key(k).expect("checked"), name),
+                    None => c.warnings.push(format!("line {}: {k} wants a key name (not an engine key)", n + 1)),
+                },
                 _ => match qol_key(&mut c.qol, k, &v) {
                     Some(Ok(())) => {}
                     Some(Err(want)) => c.warnings.push(format!("line {}: {k} wants {want}", n + 1)),
@@ -117,6 +124,63 @@ impl Config {
         }
         if q.god_mode != d.god_mode {
             s += &format!("god_mode = {}   # testing cheat: Hits never fall; hits kill\n", q.god_mode);
+        }
+        if q.crt != d.crt {
+            s += &format!("crt = {}   # scanlines after smoothing (also --crt)\n", q.crt);
+        }
+        if q.sound != d.sound {
+            s += &format!("sound = \"{}\"   # original | mute (also --sound / --mute)\n", q.sound.as_str());
+        }
+        if q.master_volume != d.master_volume {
+            s += &format!("master_volume = {}   # per cent: 0 | 25 | 50 | 75 | 100\n", q.master_volume);
+        }
+        if q.sfx_volume != d.sfx_volume {
+            s += &format!("sfx_volume = {}   # per cent: 0 | 25 | 50 | 75 | 100\n", q.sfx_volume);
+        }
+        if q.fast_space != d.fast_space {
+            s += &format!("fast_space = {}   # space waits half as long\n", q.fast_space);
+        }
+        if q.slots != d.slots {
+            s += &format!("save_slots = {}   # F2 slots and F5/F9 quicksave (alias slots)\n", q.slots);
+        }
+        if q.log != d.log {
+            s += &format!("message_log = {}   # PgUp (alias log)\n", q.log);
+        }
+        if q.automap != d.automap {
+            s += &format!("automap = {}   # Tab in a dungeon\n", q.automap);
+        }
+        if q.minimap != d.minimap {
+            s += &format!("minimap = {}   # Tab outdoors and in towns\n", q.minimap);
+        }
+        if q.charsheet != d.charsheet {
+            s += &format!("character_screen = {}   # F6 (alias charsheet)\n", q.charsheet);
+        }
+        if q.help != d.help {
+            s += &format!("help_screen = {}   # F3 (alias help)\n", q.help);
+        }
+        if q.hints != d.hints {
+            s += &format!("hints = {}   # short prompts in the message window\n", q.hints);
+        }
+        if q.repeat != d.repeat {
+            s += &format!("arrow_repeat = {}   # held arrows repeat (alias repeat)\n", q.repeat);
+        }
+        if q.repeat_delay != d.repeat_delay {
+            s += &format!("repeat_delay = {}   # ms: 250 | 400 | 600 | 800\n", q.repeat_delay);
+        }
+        if q.repeat_rate != d.repeat_rate {
+            s += &format!("repeat_rate = {}   # steps/s: 0 | 4 | 8 | 12 | 16\n", q.repeat_rate);
+        }
+        if q.gamepad != d.gamepad {
+            s += &format!("gamepad = {}   # SDL game controllers\n", q.gamepad);
+        }
+        if q.confirm_quit != d.confirm_quit {
+            s += &format!("confirm_quit = {}   # ask before Esc or window close\n", q.confirm_quit);
+        }
+        for a in Action::ALL {
+            let name = self.bindings.get(a);
+            if name != a.default_key() {
+                s += &format!("{} = \"{}\"\n", a.config_key(), name);
+            }
         }
         if let Some((x, y, w, h)) = self.window {
             s += &format!("window = \"{x},{y},{w},{h}\"   # x, y, width, height (remembered)\n");
@@ -181,6 +245,23 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
             _ => Err("square or 4:3"),
         },
         "smoothing" => Smoothing::parse(v).map(|x| q.smoothing = x).ok_or("off, linear or pixel-art"),
+        "crt" => flag(v).map(|b| q.crt = b),
+        "sound" => SoundMode::parse(v).map(|x| q.sound = x).ok_or("original or mute"),
+        "master_volume" => parse_step(v, &VOLUMES).map(|n| q.master_volume = n).ok_or("0, 25, 50, 75 or 100"),
+        "sfx_volume" | "effects_volume" => parse_step(v, &VOLUMES).map(|n| q.sfx_volume = n).ok_or("0, 25, 50, 75 or 100"),
+        "fast_space" => flag(v).map(|b| q.fast_space = b),
+        "save_slots" | "slots" => flag(v).map(|b| q.slots = b),
+        "message_log" | "log" => flag(v).map(|b| q.log = b),
+        "automap" | "dungeon_map" => flag(v).map(|b| q.automap = b),
+        "minimap" | "world_map" => flag(v).map(|b| q.minimap = b),
+        "character_screen" | "charsheet" => flag(v).map(|b| q.charsheet = b),
+        "help_screen" | "help" => flag(v).map(|b| q.help = b),
+        "hints" => flag(v).map(|b| q.hints = b),
+        "arrow_repeat" | "repeat" => flag(v).map(|b| q.repeat = b),
+        "repeat_delay" => parse_step(v, &REPEAT_DELAYS).map(|n| q.repeat_delay = n).ok_or("250, 400, 600 or 800"),
+        "repeat_rate" => parse_step(v, &REPEAT_RATES).map(|n| q.repeat_rate = n).ok_or("0, 4, 8, 12 or 16"),
+        "gamepad" => flag(v).map(|b| q.gamepad = b),
+        "confirm_quit" => flag(v).map(|b| q.confirm_quit = b),
         _ => return None,
     };
     Some(r)
@@ -216,10 +297,20 @@ fn unquote(v: &str) -> String {
     }
 }
 
+fn parse_step<T: Copy + PartialEq + std::str::FromStr>(v: &str, allowed: &[T]) -> Option<T> {
+    let n: T = v.trim_end_matches('%').parse().ok()?;
+    allowed.contains(&n).then_some(n)
+}
+
 /// `$XDG_CONFIG_HOME/ultima2-engine/config.toml`, else
 /// `$HOME/.config/ultima2-engine/config.toml`.
 pub fn default_path() -> Option<PathBuf> {
     path_from(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), std::env::var_os("HOME").map(PathBuf::from))
+}
+
+/// Config next to the AppImage or binary (`--portable`).
+pub fn portable_path(exe_dir: &Path) -> PathBuf {
+    exe_dir.join("ultima2-engine").join("config.toml")
 }
 
 pub fn path_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
@@ -239,7 +330,36 @@ mod tests {
         let d = Config::default();
         assert_eq!(d.qol, Qol::default());
         let t = d.to_toml();
-        for k in ["turbo", "message_delay", "food_use", "god_mode", "video", "fullscreen", "scaling", "aspect", "smoothing", "window"] {
+        for k in [
+            "turbo",
+            "message_delay",
+            "food_use",
+            "god_mode",
+            "video",
+            "fullscreen",
+            "scaling",
+            "aspect",
+            "smoothing",
+            "window",
+            "crt",
+            "sound",
+            "master_volume",
+            "sfx_volume",
+            "fast_space",
+            "save_slots",
+            "message_log",
+            "automap",
+            "minimap",
+            "character_screen",
+            "help_screen",
+            "hints",
+            "arrow_repeat",
+            "repeat_delay",
+            "repeat_rate",
+            "gamepad",
+            "confirm_quit",
+            "key_",
+        ] {
             assert!(!t.lines().any(|l| l.starts_with(k)), "{k} written at its default:\n{t}");
         }
         assert_eq!(Config::parse(&t), d);
@@ -290,7 +410,7 @@ mod tests {
 
     #[test]
     fn video_scaling_and_window_round_trip() {
-        let mut c =
+        let c =
             Config { video: Some(VideoMode::Cga), qol: Qol { fullscreen: true, scaling: Scaling::Fill, aspect_4_3: true, ..Qol::default() }, window: Some((-5, 40, 1280, 800)), ..Default::default() };
         let t = c.to_toml();
         assert!(t.contains("video = \"cga\""), "{t}");
@@ -329,5 +449,66 @@ mod tests {
         assert_eq!(Config::parse("smoothing = none\n").qol.smoothing, Smoothing::Off);
         let bad = Config::parse("smoothing = hq4x\n");
         assert_eq!((bad.qol.smoothing, bad.warnings.len()), (Smoothing::Off, 1));
+    }
+
+    #[test]
+    fn new_options_round_trip() {
+        let mut c = Config {
+            qol: Qol {
+                crt: true,
+                sound: SoundMode::Mute,
+                master_volume: 50,
+                sfx_volume: 25,
+                fast_space: true,
+                slots: false,
+                log: true,
+                automap: true,
+                minimap: true,
+                charsheet: true,
+                help: true,
+                hints: true,
+                repeat: true,
+                repeat_delay: 600,
+                repeat_rate: 8,
+                gamepad: true,
+                confirm_quit: true,
+                ..Qol::default()
+            },
+            ..Default::default()
+        };
+        c.bindings.set(Action::Attack, KeyName::parse("j").unwrap());
+        let t = c.to_toml();
+        for needle in [
+            "crt = true",
+            "sound = \"mute\"",
+            "master_volume = 50",
+            "sfx_volume = 25",
+            "fast_space = true",
+            "save_slots = false",
+            "message_log = true",
+            "automap = true",
+            "minimap = true",
+            "character_screen = true",
+            "help_screen = true",
+            "hints = true",
+            "arrow_repeat = true",
+            "repeat_delay = 600",
+            "repeat_rate = 8",
+            "gamepad = true",
+            "confirm_quit = true",
+            "key_attack = \"j\"",
+        ] {
+            assert!(t.contains(needle), "missing {needle} in:\n{t}");
+        }
+        let back = Config::parse(&t);
+        assert_eq!(back.qol, c.qol);
+        assert_eq!(back.bindings.get(Action::Attack), "j");
+        // Aliases and defaults.
+        let a = Config::parse("slots = off\nlog = on\ncharsheet = yes\nhelp = 1\nrepeat = true\neffects_volume = 75\nsound = enhanced\n");
+        assert!(!a.qol.slots && a.qol.log && a.qol.charsheet && a.qol.help && a.qol.repeat);
+        assert_eq!(a.qol.sfx_volume, 75);
+        assert_eq!(a.qol.sound, SoundMode::Original, "enhanced falls back until a pack exists");
+        assert!(Config::parse("repeat_delay = 123\n").warnings.len() == 1);
+        assert!(portable_path(Path::new("/opt")).ends_with("ultima2-engine/config.toml"));
     }
 }

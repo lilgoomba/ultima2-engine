@@ -3,6 +3,7 @@
 //! boarding, combat and dungeon crawling. `--preview` is the map viewer.
 
 mod audio;
+mod enh;
 
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Keycode, Mod};
@@ -12,19 +13,24 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
+use u2_assets::aids;
+use u2_assets::bindings::Bindings;
 use u2_assets::config::{self, Config};
 use u2_assets::equipment::{EquipmentKind, Selection};
 use u2_assets::exe::Exe;
 use u2_assets::gamedir::{self, GameDir, VideoMode};
 use u2_assets::map::{AnyMap, MapId, MapKind};
+use u2_assets::msglog::MsgLog;
 use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
+use u2_assets::qol::SoundMode;
 use u2_assets::qol::{self, Qol, Smoothing, Wait};
 use u2_assets::render::{render_dungeon_atlas, render_world};
 use u2_assets::save::PlayerRecord;
 use u2_assets::services::{ServiceKind, ServiceOutcome, ServiceRules, ServiceSession};
 use u2_assets::shops::{Outcome as ShopOutcome, ShopRules, ShopSession};
+use u2_assets::slots::{self, Slot};
 
 struct Args {
     game_dir: Option<PathBuf>,
@@ -42,6 +48,12 @@ struct Args {
     fullscreen: bool,
     /// `--smoothing`: how the enlarged picture is smoothed (F1 → Video).
     smoothing: Smoothing,
+    /// `--crt`: CRT scanlines for this run (F1 → Video).
+    crt: bool,
+    /// `--sound` / `--mute` for this run (F1 → Sound). `None` leaves the file.
+    sound: Option<SoundMode>,
+    /// `--portable`: keep the config next to the AppImage or binary.
+    portable: bool,
 }
 
 const USAGE: &str = "\
@@ -62,11 +74,12 @@ Pub/oracle/king services work. O + direction offers gold; hotel may ask attribut
 R readies a weapon, W wears armour, M readies a spell; then choose a digit.
 C casts the ready spell; F fires a ship's cannons. Slaying Minax (MAPX03)
 runs the original ending (SPEC §27). Z shows the Z)tats screen. See SPEC.
-F1 opens the engine options (Video: display, fullscreen, scaling, aspect,
-smoothing; Gameplay: food use, God mode; Speed: turbo, message delay), none
-of them original behaviour and every default the original game; F4 toggles
-turbo; Alt+Enter toggles fullscreen. They are kept in
-~/.config/ultima2-engine/config.toml, never in PLAYER (see ENHANCEMENTS.md).
+F1 opens the engine options (Video, Sound, Gameplay, Controls, Interface;
+none of them original behaviour and every default the original game). F4
+toggles turbo; Alt+Enter toggles fullscreen. F2/F5/F9 are save slots when
+enabled; F3 help, F6 character, F12 screenshot, PgUp the message log, Tab
+the maps. They are kept in ~/.config/ultima2-engine/config.toml (or next to
+the AppImage with --portable), never in PLAYER (see ENHANCEMENTS.md).
 Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
 shows the intro and the title menu: P plays the saved game, C generates a
@@ -85,11 +98,15 @@ OPTIONS:
     --scale <n>           Window size multiplier (default 3)
     --fullscreen          Fullscreen for this run (also Alt+Enter)
     --smoothing <mode>    off (default), linear, or pixel-art (also F1 → Video)
+    --crt                 CRT scanlines for this run (also F1 → Video)
+    --sound <mode>        original or mute (also F1 → Sound)
+    --mute                Same as --sound mute
+    --portable            Keep config next to the AppImage or binary
     --cols <n>            Visible columns (default 20)
     --rows <n>            Visible rows (default 10)
     --start <x,y>         Initial top-left cell
     --screenshot <file>   Render one frame to a PNG and exit (ignores the config)
-    --god                 God mode for this run (testing cheat; F1 > Gameplay)
+    --god                 God mode for this run (testing cheat; F1 > Controls)
     -h, --help            Show this help
 
 KEYS (play): arrows or N/S and keypad move (E is Enter; W is Wear).
@@ -100,7 +117,23 @@ R/W/M then digit ready weapon / wear armour / ready spell (0 selects; Esc ignore
     KEYS (preview): arrows scroll, [ ] prev/next map, Home recentres, Esc quits.";
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { game_dir: None, mode: None, scale: 3, cols: 20, rows: 10, start: None, screenshot: None, map: None, preview: false, god: false, fullscreen: false, smoothing: Smoothing::Off };
+    let mut a = Args {
+        game_dir: None,
+        mode: None,
+        scale: 3,
+        cols: 20,
+        rows: 10,
+        start: None,
+        screenshot: None,
+        map: None,
+        preview: false,
+        god: false,
+        fullscreen: false,
+        smoothing: Smoothing::Off,
+        crt: false,
+        sound: None,
+        portable: false,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -127,6 +160,13 @@ fn parse_args() -> Result<Args, String> {
             "--map" => a.map = Some(val("--map")?),
             "--preview" => a.preview = true,
             "--god" => a.god = true,
+            "--crt" => a.crt = true,
+            "--mute" => a.sound = Some(SoundMode::Mute),
+            "--sound" => {
+                let v = val("--sound")?;
+                a.sound = Some(SoundMode::parse(&v).ok_or("--sound wants original or mute")?);
+            }
+            "--portable" => a.portable = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -317,6 +357,9 @@ fn run(a: Args) -> Result<(), String> {
 /// One SDL window shared by the title, generation and play screens.
 struct Ui {
     _sdl: sdl2::Sdl,
+    /// Kept so controller events are delivered when Gamepad is on.
+    _gc: Option<sdl2::GameControllerSubsystem>,
+    _pad: Option<sdl2::controller::GameController>,
     canvas: sdl2::render::Canvas<sdl2::video::Window>,
     events: sdl2::EventPump,
     speaker: audio::Speaker,
@@ -363,7 +406,15 @@ fn open_ui(fb_w: u32, fb_h: u32, scale: u32, settings: &Settings) -> Result<Ui, 
     }
     let events = sdl.event_pump()?;
     let speaker = audio::Speaker::open(&sdl);
-    Ok(Ui { _sdl: sdl, canvas, events, speaker, fb_w, fb_h })
+    let (gc, pad) = match sdl.game_controller() {
+        Ok(gc) => {
+            let n = gc.num_joysticks().unwrap_or(0);
+            let pad = (0..n).find_map(|i| gc.open(i).ok());
+            (Some(gc), pad)
+        }
+        Err(_) => (None, None),
+    };
+    Ok(Ui { _sdl: sdl, _gc: gc, _pad: pad, canvas, events, speaker, fb_w, fb_h })
 }
 
 /// Centre the 320×200 (or current) framebuffer in the window, letterboxed
@@ -400,12 +451,20 @@ fn blit_smoothed<'a>(
     qol: &Qol,
 ) -> Result<(), String> {
     let linear = qol.smoothing != Smoothing::Off;
-    let (tw, th, owned) = if qol.smoothing == Smoothing::PixelArt {
+    let (mut tw, mut th, mut owned) = if qol.smoothing == Smoothing::PixelArt {
         let (w, h, v) = qol::pixel_art(rgb, src_w as usize, src_h as usize);
         (w as u32, h as u32, Some(v))
     } else {
         (src_w, src_h, None)
     };
+    if qol.crt {
+        let (w, h) = (tw as usize, th as usize);
+        let src = owned.as_deref().unwrap_or(rgb);
+        let k = qol::crt_factor(w);
+        owned = Some(qol::crt(src, w, h, k));
+        tw = (w * k) as u32;
+        th = (h * k) as u32;
+    }
     let data = owned.as_deref().unwrap_or(rgb);
     let need = slot.as_ref().map_or(true, |(w, h, lin, _)| *w != tw || *h != th || *lin != linear);
     if need {
@@ -538,11 +597,18 @@ struct Settings {
     window: Option<(i32, i32, u32, u32)>,
     geom_moved: bool,
     avail: [bool; 2],
+    bindings: Bindings,
 }
 
 impl Settings {
     fn load(a: &Args, g: &GameDir) -> Result<Self, String> {
-        let path = if a.screenshot.is_some() { None } else { config::default_path() };
+        let path = if a.screenshot.is_some() {
+            None
+        } else if a.portable {
+            exe_dir().map(|d| config::portable_path(&d))
+        } else {
+            config::default_path()
+        };
         let cfg = path.as_deref().map(Config::load).unwrap_or_default();
         for w in &cfg.warnings {
             eprintln!("config: {w}");
@@ -559,6 +625,14 @@ impl Settings {
         if a.screenshot.is_none() && a.smoothing != Smoothing::Off {
             qol.smoothing = a.smoothing;
         }
+        if a.screenshot.is_none() && a.crt {
+            qol.crt = true;
+        }
+        if a.screenshot.is_none() {
+            if let Some(s) = a.sound {
+                qol.sound = s;
+            }
+        }
         let detected = g.detect_video_mode().ok_or("no EGATILES / CGATILES found")?;
         let chosen = if a.screenshot.is_some() { a.mode } else { a.mode.or(cfg.video) };
         let video = match chosen {
@@ -570,7 +644,16 @@ impl Settings {
             None => detected,
         };
         let window = if a.screenshot.is_some() { None } else { cfg.window };
-        Ok(Settings { qol, path, video, detected, window, geom_moved: false, avail: VideoMode::ALL.map(|m| g.has_video(m)) })
+        Ok(Settings {
+            qol,
+            path,
+            video,
+            detected,
+            window,
+            geom_moved: false,
+            avail: VideoMode::ALL.map(|m| g.has_video(m)),
+            bindings: if a.screenshot.is_some() { Bindings::default() } else { cfg.bindings },
+        })
     }
 
     /// Rewrite our keys in the file, keeping every other line it has.
@@ -582,6 +665,7 @@ impl Settings {
         }
         let mut c = Config::load(p);
         c.qol = self.qol;
+        c.bindings = self.bindings.clone();
         c.video = (self.video != self.detected).then_some(self.video);
         if let Some(w) = self.window {
             c.window = Some(w);
@@ -694,27 +778,78 @@ fn menu_key(k: Keycode) -> Option<u8> {
 
 /// One key while the options menu is open: false when it closes (F1, Enter
 /// or Esc). Every change is applied and saved at once, as in Ultima I.
-fn menu_event(menu: &mut OptionsMenu, settings: &mut Settings, k: Keycode) -> bool {
+fn menu_event(menu: &mut OptionsMenu, settings: &mut Settings, k: Keycode) -> MenuFlow {
     if k == Keycode::F1 {
-        return false;
+        return MenuFlow::Close;
     }
-    let Some(key) = menu_key(k) else { return true };
+    let Some(key) = menu_key(k) else { return MenuFlow::Stay };
     match menu.key(key) {
         MenuKey::Changed => {
             settings.qol = menu.qol;
             settings.video = menu.video;
             settings.save();
-            true
+            MenuFlow::Stay
         }
-        MenuKey::Close => false,
-        MenuKey::Stay => true,
+        MenuKey::Close => MenuFlow::Close,
+        MenuKey::Rebind => MenuFlow::Rebind,
+        MenuKey::Stay => MenuFlow::Stay,
     }
+}
+
+/// How the options menu ended one key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuFlow {
+    Stay,
+    Close,
+    Rebind,
 }
 
 /// Title menu / generation screen loop. The text screen is shown in the
 /// Composite a 320×200 RGB frame: optional full-screen picture (EGA preferred,
 /// otherwise CGA) with text ops drawn on top. Text uses the EGA palette and the
 /// driver's attribute table; pixels the text did not touch keep the picture.
+fn pad_keycode(button: sdl2::controller::Button) -> Option<Keycode> {
+    use sdl2::controller::Button;
+    Some(match button {
+        Button::DPadUp => Keycode::Up,
+        Button::DPadDown => Keycode::Down,
+        Button::DPadLeft => Keycode::Left,
+        Button::DPadRight => Keycode::Right,
+        Button::A => Keycode::Return,
+        Button::B => Keycode::Escape,
+        Button::Start | Button::Guide => Keycode::F1,
+        Button::Back => Keycode::Escape,
+        Button::X => Keycode::Space,
+        Button::Y => Keycode::Z,
+        _ => return None,
+    })
+}
+
+fn apply_sound(speaker: &mut audio::Speaker, qol: &Qol) {
+    // Mute and volume go through gain only, so Ctrl-S (`enabled`) still
+    // works when Sound is Original and is not stuck off after leaving Mute.
+    speaker.gain = qol.sfx_gain();
+}
+
+fn credit_pause(opened: std::time::Instant, next_flight: &mut std::time::Instant, next_space: &mut std::time::Instant, next_water: &mut std::time::Instant) {
+    let paused = opened.elapsed();
+    *next_flight += paused;
+    *next_space += paused;
+    *next_water += paused;
+}
+
+fn engine_screenshot(canvas: &mut sdl2::render::Canvas<sdl2::video::Window>, fallback_w: u32, fallback_h: u32, fallback: &[u8]) -> Result<PathBuf, String> {
+    let path = enh::next_screenshot_path();
+    let (w, h) = canvas.output_size()?;
+    let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap_or_else(|_| Vec::new());
+    if pixels.len() == (w * h * 3) as usize {
+        write_png(&path, w, h, &pixels)?;
+    } else {
+        write_png(&path, fallback_w, fallback_h, fallback)?;
+    }
+    Ok(path)
+}
+
 fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMode)>, ops: &[u2_assets::text::TextOp], colours: &[u8; 8], font: &u2_assets::font8x8::Font) -> Vec<u8> {
     let mut rgb = vec![0u8; 320 * 200 * 3];
     if let Some((img, mode)) = picture {
@@ -797,7 +932,7 @@ fn show_intro(
                     Event::KeyDown { keycode: Some(k), keymod, .. } if alt_enter(k, keymod) => settings.toggle_fullscreen(ui),
                     Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
                         let old = settings.video;
-                        if !menu_event(menu.as_mut().expect("open"), settings, k) {
+                        if menu_event(menu.as_mut().expect("open"), settings, k) == MenuFlow::Close {
                             menu = None;
                         }
                         if settings.video != old {
@@ -879,7 +1014,7 @@ fn front_end(
                 }
                 Event::KeyDown { keycode: Some(k), keymod, .. } if alt_enter(k, keymod) => settings.toggle_fullscreen(ui),
                 Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
-                    if !menu_event(menu.as_mut().expect("open"), settings, k) {
+                    if menu_event(menu.as_mut().expect("open"), settings, k) == MenuFlow::Close {
                         menu = None;
                     }
                     settings.apply_window(ui);
@@ -1663,14 +1798,20 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     // The options menu (F1): open over the game, which waits meanwhile.
     let mut menu: Option<OptionsMenu> = None;
     let mut menu_opened = std::time::Instant::now();
+    let mut aid: Option<enh::Aid> = None;
+    let mut msg_log = MsgLog::default();
+    let mut seen = u2_assets::aids::SeenMaps::default();
+    let mut held_dir: Option<enh::RepeatState> = None;
+    apply_sound(speaker, &settings.qol);
     loop {
+        let paused = menu.is_some() || aid.is_some();
         // The engine options the game honours (docs/ENHANCEMENTS.md).
         let q = settings.qol;
         // Idle water (SPEC §3): while the overhead or town map is shown,
         // rotate tile 0 up four rows once per 0x4B02 wait. F1, Ztats, the
         // helm view, space and dungeons do not animate it. Turbo (Wait::Poll)
         // shortens the period; the default is the original three BIOS ticks.
-        if menu.is_none() && ztats_screen.is_none() && st.helm_view.is_none() && st.space.is_none() && !st.in_dungeon() {
+        if !paused && ztats_screen.is_none() && st.helm_view.is_none() && st.space.is_none() && !st.in_dungeon() {
             let now = std::time::Instant::now();
             if now >= next_water_poll {
                 st.advance_water();
@@ -1688,7 +1829,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             st.play_line_done = false;
             cmd_prompted = false;
         }
-        let play_idle = menu.is_none()
+        let play_idle = !paused
             && ztats_screen.is_none()
             && shop.is_none()
             && service.is_none()
@@ -1722,6 +1863,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         st.text.compact();
         let modal = if menu.is_some() {
             "options"
+        } else if aid.is_some() {
+            "aid"
         } else if ztats_screen.is_some() {
             "ztats"
         } else if shop.is_some() {
@@ -1790,9 +1933,22 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             );
             (left, top, fb)
         };
-        let _ = (fb_left, fb_top);
+        if !st.in_dungeon() && st.space.is_none() && st.helm_view.is_none() && st.ending.is_none() {
+            seen.mark_world_view(st.map_id, fb_left as u8, fb_top as u8, a.cols as u8, a.rows as u8);
+        }
+        if let Some(c) = st.crawl.as_ref() {
+            seen.mark_dungeon(st.map_id, c);
+        }
+        enh::ingest_log(&mut msg_log, settings.qol.log, &st.text);
+        if settings.qol.hints {
+            if let Some(h) = enh::hint_for(st.pending) {
+                if !st.message.contains(h) && !st.message.is_empty() {
+                    st.message.push_str(h);
+                }
+            }
+        }
         let mut band_ops = st.text.ops.clone();
-        if st.ending.is_none() && st.helm_view.is_none() && menu.is_none() && ztats_screen.is_none() {
+        if st.ending.is_none() && st.helm_view.is_none() && menu.is_none() && aid.is_none() && ztats_screen.is_none() {
             let p = &st.player;
             if let Some(space) = st.space.as_ref() {
                 band_ops.extend(u2_assets::text::space_status_ops(p.byte(u2_assets::save::off::ITEMS + 15), space.coords));
@@ -1811,6 +1967,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &text_pal);
         if let Some(m) = menu.as_ref() {
             blit_smoothed(canvas, &tc, &mut slot, &text_frame(&m.draw(), &text_colours, &font, &EGA_PALETTE, 320, 200), 320, 200, &settings.qol)?;
+        } else if let Some(kind) = aid.as_ref() {
+            let frame = aid_frame(kind, &st, g, &msg_log, &seen, &settings.bindings, &text_colours, &font);
+            blit_smoothed(canvas, &tc, &mut slot, &frame, 320, 200, &settings.qol)?;
         } else if let Some(ops) = ztats_screen.as_ref() {
             // The 320x200 text screen is uploaded on its own so SDL upscales it
             // without dropping glyph rows (and so Pixel art can filter it).
@@ -1852,11 +2011,17 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         let status = format!("{title}  {}  Hits:{} Food:{} Gold:{}  {place}  {}  {}", st.player.name(), st.player.hits(), st.player.food(), st.player.gold(), era, st.message);
         // Packaged SDL/X11 builds were observed to keep a stale title when it
         // contains non-ASCII text, so the status line is kept ASCII.
-        let status = if menu.is_some() { format!("{title}  Options (F1)  the game is paused") } else { status };
+        let status = if menu.is_some() {
+            format!("{title}  Options (F1)  the game is paused")
+        } else if aid.is_some() {
+            format!("{title}  the game is paused")
+        } else {
+            status
+        };
         let status: String = status.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect();
         canvas.window_mut().set_title(&status).map_err(|e| e.to_string())?;
 
-        if menu.is_none() && st.in_dungeon() && st.alive() && st.combat_status.sleep != 0 {
+        if !paused && st.in_dungeon() && st.alive() && st.combat_status.sleep != 0 {
             // 0x29C0: asleep below ground, each loop prints the Z line and
             // runs the dungeon phase without reading a key.
             std::thread::sleep(q.scaled(Duration::from_millis(16), Wait::Message));
@@ -1864,14 +2029,14 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             apply_play(speaker, g, &mut st, r);
             continue;
         }
-        if menu.is_none() && !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {
+        if !paused && !st.modal_active() && st.alive() && st.combat_status.sleep != 0 {
             st.pending = None;
             st.movement_phase = false;
             st.show("Asleep");
             st.finish_turn();
             continue;
         }
-        if menu.is_none() && st.pending.is_some() && st.alive() && !st.modal_active() {
+        if !paused && st.pending.is_some() && st.alive() && !st.modal_active() {
             let now = std::time::Instant::now();
             let deadline = *dir_deadline.get_or_insert(now + cadence.direction_timeout());
             if now >= deadline {
@@ -1882,28 +2047,66 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         } else if st.pending.is_none() {
             dir_deadline = None;
         }
-        for ev in events.poll_iter() {
+        let mut evs: Vec<_> = events.poll_iter().collect();
+        if settings.qol.gamepad {
+            let mut more = Vec::new();
+            for ev in &evs {
+                if let Event::ControllerButtonDown { button, .. } = ev {
+                    if let Some(k) = pad_keycode(*button) {
+                        more.push(Event::KeyDown { timestamp: 0, window_id: 0, keycode: Some(k), scancode: None, keymod: Mod::NOMOD, repeat: false });
+                    }
+                }
+            }
+            evs.extend(more);
+        }
+        for ev in evs {
             if is_window_change(&ev) {
                 settings.note_window_on(canvas.window());
                 continue;
             }
             match ev {
                 Event::Quit { .. } => {
-                    settings.keep_window_on(canvas.window());
+                    if settings.qol.confirm_quit && !matches!(aid, Some(enh::Aid::ConfirmQuit)) {
+                        aid = Some(enh::Aid::ConfirmQuit);
+                        if menu.is_none() {
+                            menu_opened = std::time::Instant::now();
+                        }
+                        continue;
+                    }
                     settings.keep_window_on(canvas.window());
                     return Ok(PlayEnd::Quit);
+                }
+                Event::Window { win_event: WindowEvent::FocusLost, .. } => {
+                    if aid.is_none() && menu.is_none() {
+                        aid = Some(enh::Aid::FocusPause);
+                        menu_opened = std::time::Instant::now();
+                    }
+                }
+                Event::KeyUp { keycode: Some(k), .. } => {
+                    if held_dir.as_ref().is_some_and(|h| h.key == k) {
+                        held_dir = None;
+                    }
                 }
                 Event::KeyDown { keycode: Some(k), keymod, .. } if alt_enter(k, keymod) => settings.toggle_fullscreen_on(canvas),
                 Event::KeyDown { keycode: Some(k), .. } if menu.is_some() => {
                     let old = settings.video;
-                    if !menu_event(menu.as_mut().expect("open"), settings, k) {
-                        menu = None;
-                        // Timed waits resume with the time they had left.
-                        let paused = menu_opened.elapsed();
-                        next_flight_poll += paused;
-                        next_space_poll += paused;
-                        next_water_poll += paused;
+                    match menu_event(menu.as_mut().expect("open"), settings, k) {
+                        MenuFlow::Close => {
+                            menu = None;
+                            // Timed waits resume with the time they had left.
+                            let paused = menu_opened.elapsed();
+                            next_flight_poll += paused;
+                            next_space_poll += paused;
+                            next_water_poll += paused;
+                        }
+                        MenuFlow::Rebind => {
+                            menu = None;
+                            aid = Some(enh::Aid::Rebind { cursor: 0, listening: false });
+                            // Stay paused; timers are credited when the last overlay closes.
+                        }
+                        MenuFlow::Stay => {}
                     }
+                    apply_sound(speaker, &settings.qol);
                     if settings.video != old {
                         if let Ok(set) = g.load_tiles(settings.video) {
                             tiles = set;
@@ -1913,6 +2116,18 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                     }
                     settings.apply_window_on(canvas);
                 }
+                Event::KeyDown { keycode: Some(k), .. } if aid.is_some() => match handle_aid_key(&mut aid, k, &mut *settings, &mut st, g, &mut msg_log) {
+                    AidResult::Open => {}
+                    AidResult::Closed => credit_pause(menu_opened, &mut next_flight_poll, &mut next_space_poll, &mut next_water_poll),
+                    AidResult::Reload => {
+                        settings.keep_window_on(canvas.window());
+                        return Ok(PlayEnd::Reload);
+                    }
+                    AidResult::Quit => {
+                        settings.keep_window_on(canvas.window());
+                        return Ok(PlayEnd::Quit);
+                    }
+                },
                 // F1, F4 and Alt+Enter are the engine's: the original never
                 // reads a function key, so no game key or prompt is affected.
                 Event::KeyDown { keycode: Some(Keycode::F1), .. } => {
@@ -1920,7 +2135,57 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                     menu_opened = std::time::Instant::now();
                 }
                 Event::KeyDown { keycode: Some(Keycode::F4), .. } => st.message = settings.toggle_turbo().into(),
+                Event::KeyDown { keycode: Some(Keycode::F2), .. } if settings.qol.slots => {
+                    aid = Some(enh::Aid::Slots { chosen: 0 });
+                    menu_opened = std::time::Instant::now();
+                }
+                Event::KeyDown { keycode: Some(Keycode::F3), .. } if settings.qol.help => {
+                    aid = Some(enh::Aid::Help);
+                    menu_opened = std::time::Instant::now();
+                }
+                Event::KeyDown { keycode: Some(Keycode::F5), .. } if settings.qol.slots => {
+                    save_game(g, &mut st);
+                    if st.outdoors() && st.alive() {
+                        match slots::copy_slot(&slots::slot_dir(g, Slot::Number(1)), &slots::slot_dir(g, Slot::Quick)) {
+                            Ok(()) => st.message = "Quicksaved (F5)".into(),
+                            Err(e) => st.message = e,
+                        }
+                    }
+                }
+                Event::KeyDown { keycode: Some(Keycode::F6), .. } if settings.qol.charsheet => {
+                    aid = Some(enh::Aid::Sheet);
+                    menu_opened = std::time::Instant::now();
+                }
+                Event::KeyDown { keycode: Some(Keycode::F9), .. } if settings.qol.slots => {
+                    let src = slots::slot_dir(g, Slot::Quick);
+                    if slots::occupied(&src) {
+                        if let Err(e) = slots::copy_slot(&src, &slots::slot_dir(g, Slot::Number(1))) {
+                            st.message = e;
+                        } else {
+                            settings.keep_window_on(canvas.window());
+                            return Ok(PlayEnd::Reload);
+                        }
+                    } else {
+                        st.message = "No quicksave".into();
+                    }
+                }
+                Event::KeyDown { keycode: Some(Keycode::F12), .. } => match engine_screenshot(canvas, 320, 200, &fb) {
+                    Ok(path) => st.message = format!("Saved {}", path.display()),
+                    Err(e) => st.message = e,
+                },
+                Event::KeyDown { keycode: Some(Keycode::PageUp), .. } if settings.qol.log && !yelling => {
+                    aid = Some(enh::Aid::Log);
+                    menu_opened = std::time::Instant::now();
+                }
+                Event::KeyDown { keycode: Some(Keycode::Tab), .. } if tab_map_ok(&settings.qol, &st) => {
+                    aid = Some(if st.in_dungeon() { enh::Aid::AutoMap } else { enh::Aid::MiniMap });
+                    menu_opened = std::time::Instant::now();
+                }
                 Event::KeyDown { keycode: Some(k), keymod, .. } => {
+                    let k = match enh::remap_key(k, &settings.bindings) {
+                        Some(k) => k,
+                        None => continue,
+                    };
                     let bios = bios_key(k, keymod);
                     if bios.is_some_and(|key| ctrl_s(speaker, key)) {
                         continue;
@@ -2042,12 +2307,20 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         continue;
                     }
                     if k == Keycode::Escape {
+                        if settings.qol.confirm_quit {
+                            aid = Some(enh::Aid::ConfirmQuit);
+                            menu_opened = std::time::Instant::now();
+                            continue;
+                        }
                         settings.keep_window_on(canvas.window());
                         return Ok(PlayEnd::Quit);
                     }
                     let pending = st.pending.is_some();
                     let dir = direction_key(k, pending);
                     if let Some((dx, dy)) = dir {
+                        if enh::is_direction_key(k) {
+                            held_dir = Some(enh::RepeatState::start(k, std::time::Instant::now()));
+                        }
                         {
                             let r = st.direction(dx, dy);
                             if let TurnResult::Shop { kind } = r {
@@ -2104,7 +2377,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                             }
                             if r == TurnResult::SpaceStarted {
                                 space_keys.clear();
-                                next_space_poll = std::time::Instant::now() + q.scaled(space_pace.period, space_wait(&st));
+                                next_space_poll = std::time::Instant::now() + q.scaled_at(space_pace.period, space_wait(&st), true);
                             }
                             apply_play(speaker, g, &mut st, r);
                         }
@@ -2192,8 +2465,18 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 _ => {}
             }
         }
-        if menu.is_some() {
-            // Paused: no poll, frame or turn runs until the menu closes.
+        if play_idle {
+            if let Some(h) = held_dir.as_mut() {
+                if let Some(k) = h.poll(std::time::Instant::now(), &settings.qol, flight_pace.period) {
+                    if let Some((dx, dy)) = direction_key(k, false) {
+                        let r = st.direction(dx, dy);
+                        apply_play(speaker, g, &mut st, r);
+                    }
+                }
+            }
+        }
+        if menu.is_some() || aid.is_some() {
+            // Paused: no poll, frame or turn runs until the overlay closes.
             std::thread::sleep(Duration::from_millis(16));
             continue;
         }
@@ -2228,7 +2511,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             // CS:6C4C / 726B: 0x5ED2 with CX=1 once per space frame.
             speaker.play(u2_assets::speaker::Effect::SpaceClick);
             apply_play(speaker, g, &mut st, r);
-            let period = q.scaled(space_pace.period, space_wait(&st));
+            let period = q.scaled_at(space_pace.period, space_wait(&st), true);
             next_space_poll += period;
             if next_space_poll <= now {
                 next_space_poll = now + period;
@@ -2259,6 +2542,223 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         let base = if st.space.is_some() { 4 } else { 16 };
         // Faster settings shorten the host pass so scaled waits are kept.
         std::thread::sleep(Duration::from_millis(if q.faster() { base.min(4) } else { base }));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AidResult {
+    Open,
+    Closed,
+    Reload,
+    Quit,
+}
+
+fn tab_map_ok(qol: &Qol, st: &PlayState) -> bool {
+    if st.in_dungeon() {
+        qol.automap
+    } else {
+        qol.minimap && st.space.is_none() && st.flight.is_none() && st.landing.is_none() && st.ending.is_none()
+    }
+}
+
+fn aid_frame(kind: &enh::Aid, st: &PlayState, g: &GameDir, log: &MsgLog, seen: &u2_assets::aids::SeenMaps, bindings: &Bindings, colours: &[u8; 8], font: &u2_assets::font8x8::Font) -> Vec<u8> {
+    let text = |ops: Vec<u2_assets::text::TextOp>| text_frame(&ops, colours, font, &EGA_PALETTE, 320, 200);
+    match kind {
+        enh::Aid::Rebind { cursor, listening } => text(aids::rebind_screen(bindings, *cursor, *listening)),
+        enh::Aid::Slots { chosen } => text(aids::slot_screen(g, *chosen)),
+        enh::Aid::Log => text(log.draw()),
+        enh::Aid::Help => text(aids::help_screen()),
+        enh::Aid::Sheet => text(aids::character_screen(&st.player, st.map_id, &format!("{:?}", st.transport))),
+        enh::Aid::AutoMap => {
+            if let Some(c) = st.crawl.as_ref() {
+                let seen = seen.get(st.map_id).cloned().unwrap_or_default();
+                text(aids::automap(c, &seen))
+            } else {
+                text(aids::help_screen())
+            }
+        }
+        enh::Aid::MiniMap => {
+            let seen = seen.get(st.map_id).cloned().unwrap_or_default();
+            let mut rgb = aids::minimap_rgb(&st.map, &seen, st.player.x(), st.player.y());
+            // Caption in the message band.
+            let cap = aids::minimap_caption();
+            let band = text_frame(&cap, colours, font, &EGA_PALETTE, 320, 200);
+            // Overlay non-black caption pixels (text lives in the lower band).
+            for (i, px) in band.chunks(3).enumerate() {
+                if px != [0, 0, 0] {
+                    rgb[i * 3..i * 3 + 3].copy_from_slice(px);
+                }
+            }
+            rgb
+        }
+        enh::Aid::ConfirmQuit => text(confirm_quit_screen()),
+        enh::Aid::FocusPause => text(focus_pause_screen()),
+    }
+}
+
+fn confirm_quit_screen() -> Vec<u2_assets::text::TextOp> {
+    let mut w = u2_assets::text::TextWriter::new();
+    w.right = 0x27;
+    w.at(4, 10);
+    w.attr = 2;
+    w.text(b"Quit the game?  Y / N");
+    w.at(6, 12);
+    w.attr = 0;
+    w.text(b"(Esc is No. The game is paused.)");
+    w.ops
+}
+
+fn focus_pause_screen() -> Vec<u2_assets::text::TextOp> {
+    let mut w = u2_assets::text::TextWriter::new();
+    w.right = 0x27;
+    w.at(5, 10);
+    w.attr = 2;
+    w.text(b"Paused (the window is unfocused)");
+    w.at(8, 12);
+    w.attr = 0;
+    w.text(b"Click or press a key to resume");
+    w.ops
+}
+
+fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Settings, st: &mut PlayState, g: &GameDir, msg_log: &mut MsgLog) -> AidResult {
+    let some = aid.as_mut().expect("open");
+    match some {
+        enh::Aid::FocusPause => {
+            *aid = None;
+            return AidResult::Closed;
+        }
+        enh::Aid::ConfirmQuit => match k {
+            Keycode::Y => return AidResult::Quit,
+            Keycode::N | Keycode::Escape => {
+                *aid = None;
+                return AidResult::Closed;
+            }
+            _ => return AidResult::Open,
+        },
+        enh::Aid::Help => {
+            if matches!(k, Keycode::Escape | Keycode::F3 | Keycode::Return) {
+                *aid = None;
+                return AidResult::Closed;
+            }
+            return AidResult::Open;
+        }
+        enh::Aid::Sheet => {
+            if matches!(k, Keycode::Escape | Keycode::F6 | Keycode::Return) {
+                *aid = None;
+                return AidResult::Closed;
+            }
+            return AidResult::Open;
+        }
+        enh::Aid::AutoMap | enh::Aid::MiniMap => {
+            if matches!(k, Keycode::Escape | Keycode::Tab | Keycode::Return) {
+                *aid = None;
+                return AidResult::Closed;
+            }
+            return AidResult::Open;
+        }
+        enh::Aid::Log => {
+            match k {
+                Keycode::PageUp | Keycode::Up => msg_log.page_up(),
+                Keycode::PageDown | Keycode::Down => msg_log.page_down(),
+                Keycode::Home => msg_log.home(),
+                Keycode::End => msg_log.end(),
+                Keycode::Escape | Keycode::Return => {
+                    *aid = None;
+                    return AidResult::Closed;
+                }
+                _ => {}
+            }
+            return AidResult::Open;
+        }
+        enh::Aid::Slots { chosen } => {
+            match k {
+                Keycode::Up => *chosen = (*chosen + aids::SLOT_COUNT - 1) % aids::SLOT_COUNT,
+                Keycode::Down => *chosen = (*chosen + 1) % aids::SLOT_COUNT,
+                Keycode::Escape | Keycode::F2 => {
+                    *aid = None;
+                    return AidResult::Closed;
+                }
+                Keycode::S => {
+                    let slot = aids::slot_at(*chosen);
+                    save_game(g, st);
+                    if st.outdoors() && st.alive() {
+                        if !matches!(slot, Slot::Number(1)) {
+                            if let Err(e) = slots::copy_slot(&slots::slot_dir(g, Slot::Number(1)), &slots::slot_dir(g, slot)) {
+                                st.message = e;
+                            } else {
+                                st.message = format!("Saved {}", slot.label());
+                            }
+                        } else {
+                            st.message = "Saved slot 1 (the live Q save)".into();
+                        }
+                    }
+                }
+                Keycode::D => {
+                    let slot = aids::slot_at(*chosen);
+                    match slots::delete_slot(g, slot) {
+                        Ok(()) => st.message = format!("Deleted {}", slot.label()),
+                        Err(e) => st.message = e,
+                    }
+                }
+                Keycode::L | Keycode::Return => {
+                    let slot = aids::slot_at(*chosen);
+                    if matches!(slot, Slot::Number(1)) {
+                        return AidResult::Reload;
+                    }
+                    let src = slots::slot_dir(g, slot);
+                    if !slots::occupied(&src) {
+                        st.message = "that slot is empty".into();
+                        return AidResult::Open;
+                    }
+                    if let Err(e) = slots::copy_slot(&src, &slots::slot_dir(g, Slot::Number(1))) {
+                        st.message = e;
+                        return AidResult::Open;
+                    }
+                    return AidResult::Reload;
+                }
+                Keycode::Num1 => *chosen = 0,
+                Keycode::Num2 => *chosen = 1,
+                Keycode::Num3 => *chosen = 2,
+                Keycode::Num4 => *chosen = 3,
+                Keycode::Num5 => *chosen = 4,
+                Keycode::Q => *chosen = 5,
+                _ => {}
+            }
+            return AidResult::Open;
+        }
+        enh::Aid::Rebind { cursor, listening } => {
+            if *listening {
+                if k == Keycode::Escape {
+                    *listening = false;
+                    return AidResult::Open;
+                }
+                if let Some(name) = enh::keycode_name(k) {
+                    match aids::rebind_apply(&mut settings.bindings, u2_assets::bindings::Action::ALL[*cursor], &name) {
+                        Ok(()) => {
+                            settings.save();
+                            *listening = false;
+                        }
+                        Err(e) => st.message = e.into(),
+                    }
+                }
+                return AidResult::Open;
+            }
+            match k {
+                Keycode::Up => *cursor = (*cursor + u2_assets::bindings::Action::ALL.len() - 1) % u2_assets::bindings::Action::ALL.len(),
+                Keycode::Down => *cursor = (*cursor + 1) % u2_assets::bindings::Action::ALL.len(),
+                Keycode::Return | Keycode::Space => *listening = true,
+                Keycode::R => {
+                    settings.bindings = Bindings::default();
+                    settings.save();
+                }
+                Keycode::Escape | Keycode::F1 => {
+                    *aid = None;
+                    return AidResult::Closed;
+                }
+                _ => {}
+            }
+            return AidResult::Open;
+        }
     }
 }
 
@@ -3620,31 +4120,50 @@ mod tests {
         use u2_assets::qol::FoodUse;
         let dir = std::env::temp_dir().join(format!("u2-menu-test-{}", std::process::id()));
         let path = dir.join("ultima2-engine").join("config.toml");
-        let mut s = Settings { qol: Qol::default(), path: Some(path.clone()), video: VideoMode::Ega, detected: VideoMode::Ega, window: None, geom_moved: false, avail: [true, true] };
+        let mut s = Settings {
+            qol: Qol::default(),
+            path: Some(path.clone()),
+            video: VideoMode::Ega,
+            detected: VideoMode::Ega,
+            window: None,
+            geom_moved: false,
+            avail: [true, true],
+            bindings: Bindings::default(),
+        };
         let mut m = s.open_menu();
-        assert!(menu_event(&mut m, &mut s, Keycode::Tab), "Video -> Gameplay");
-        assert!(menu_event(&mut m, &mut s, Keycode::Right));
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Num3), MenuFlow::Stay, "jump to Gameplay");
+        assert_eq!(m.page(), u2_assets::options::Page::Gameplay);
+        // Food is the last Gameplay row.
+        for _ in 0..3 {
+            assert_eq!(menu_event(&mut m, &mut s, Keycode::Down), MenuFlow::Stay);
+        }
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Right), MenuFlow::Stay);
         assert_eq!(s.qol.food_use, FoodUse::Half);
-        assert!(menu_event(&mut m, &mut s, Keycode::Down));
-        assert!(menu_event(&mut m, &mut s, Keycode::Space));
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Num4), MenuFlow::Stay, "Controls");
+        // God mode is the last Controls row.
+        for _ in 0..5 {
+            assert_eq!(menu_event(&mut m, &mut s, Keycode::Down), MenuFlow::Stay);
+        }
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Space), MenuFlow::Stay);
         assert!(s.qol.god_mode);
-        assert!(menu_event(&mut m, &mut s, Keycode::Tab));
-        assert!(menu_event(&mut m, &mut s, Keycode::Down));
-        assert!(menu_event(&mut m, &mut s, Keycode::Left));
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Num3), MenuFlow::Stay);
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Down), MenuFlow::Stay); // Msg delay
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Left), MenuFlow::Stay);
         assert_eq!(s.qol.message_delay, 0);
-        assert!(!menu_event(&mut m, &mut s, Keycode::F1), "F1 closes");
-        assert!(!menu_event(&mut m, &mut s, Keycode::Escape), "so does Esc");
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::F1), MenuFlow::Close, "F1 closes");
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::Escape), MenuFlow::Close, "so does Esc");
         assert_eq!(s.toggle_turbo(), "Turbo on (F4)");
         let saved = Config::load(&path).qol;
         assert_eq!(saved, Qol { turbo: true, message_delay: 0, food_use: FoodUse::Half, god_mode: true, ..Qol::default() });
-        // R on the Speed page and O put the original back; the file then holds none of our keys.
-        assert!(menu_event(&mut m, &mut s, Keycode::O));
+        // O puts the original back; the file then holds none of our keys.
+        assert_eq!(menu_event(&mut m, &mut s, Keycode::O), MenuFlow::Stay);
         assert_eq!(s.qol, Qol::default());
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.lines().any(|l| l.contains('=') && !l.starts_with('#')), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
         // A run without a config path (screenshots) never writes one.
-        let mut none = Settings { qol: Qol::default(), path: None, video: VideoMode::Ega, detected: VideoMode::Ega, window: None, geom_moved: false, avail: [true, true] };
+        let mut none =
+            Settings { qol: Qol::default(), path: None, video: VideoMode::Ega, detected: VideoMode::Ega, window: None, geom_moved: false, avail: [true, true], bindings: Bindings::default() };
         none.toggle_turbo();
         assert!(none.qol.turbo);
     }

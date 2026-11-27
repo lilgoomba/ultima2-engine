@@ -5,7 +5,7 @@
 //! paused: no turn passes and timed waits resume where they were.
 
 use crate::gamedir::VideoMode;
-use crate::qol::{self, FoodUse, Qol, Scaling, Smoothing};
+use crate::qol::{self, FoodUse, Qol, Scaling, Smoothing, SoundMode};
 use crate::text::{TextOp, TextWriter};
 
 /// Keys the menu reads (translated by the front end).
@@ -29,51 +29,103 @@ pub enum Row {
     Scaling,
     Aspect,
     Smoothing,
-    Food,
-    GodMode,
+    Crt,
+    Sound,
+    MasterVol,
+    SfxVol,
     Turbo,
     Delay,
+    SpaceSpeed,
+    Food,
+    Repeat,
+    RepeatDelay,
+    RepeatRate,
+    Gamepad,
+    Keys,
+    GodMode,
+    Slots,
+    Log,
+    Automap,
+    Minimap,
+    CharSheet,
+    Help,
+    Hints,
+    ConfirmQuit,
 }
 
-/// The menu's pages (tabs), in order.
+/// The menu's pages (tabs), in order. Categories follow Ultima I. The
+/// Ultima I Space page (front-view combat aids) has no Ultima II equivalent
+/// and is omitted; Space speed lives on Gameplay, as it does there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Video,
+    Sound,
     Gameplay,
-    Speed,
+    Controls,
+    Interface,
 }
 
 impl Page {
-    pub const ALL: [Page; 3] = [Page::Video, Page::Gameplay, Page::Speed];
+    pub const ALL: [Page; 5] = [Page::Video, Page::Sound, Page::Gameplay, Page::Controls, Page::Interface];
 
     pub fn label(self) -> &'static str {
         match self {
             Page::Video => "Video",
+            Page::Sound => "Sound",
             Page::Gameplay => "Gameplay",
-            Page::Speed => "Speed",
+            Page::Controls => "Controls",
+            Page::Interface => "Interface",
         }
     }
 
     /// The page's rows, top to bottom.
     pub fn rows(self) -> &'static [Row] {
         match self {
-            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing],
-            Page::Gameplay => &[Row::Food, Row::GodMode],
-            Page::Speed => &[Row::Turbo, Row::Delay],
+            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
+            Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol],
+            Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food],
+            Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
+            Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit],
         }
     }
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 9] = [Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Food, Row::GodMode, Row::Turbo, Row::Delay];
+pub const ROWS: [Row; 27] = [
+    Row::Video,
+    Row::Fullscreen,
+    Row::Scaling,
+    Row::Aspect,
+    Row::Smoothing,
+    Row::Crt,
+    Row::Sound,
+    Row::MasterVol,
+    Row::SfxVol,
+    Row::Turbo,
+    Row::Delay,
+    Row::SpaceSpeed,
+    Row::Food,
+    Row::Repeat,
+    Row::RepeatDelay,
+    Row::RepeatRate,
+    Row::Gamepad,
+    Row::Keys,
+    Row::GodMode,
+    Row::Slots,
+    Row::Log,
+    Row::Automap,
+    Row::Minimap,
+    Row::CharSheet,
+    Row::Help,
+    Row::Hints,
+    Row::ConfirmQuit,
+];
 
 /// Where the values start: one blank after the longest label.
-const VALUE_COL: u8 = 16;
+const VALUE_COL: u8 = 18;
 /// The text width the menu uses (columns 2..=37).
 const WIDTH: usize = 36;
 
-/// Text attributes (the driver's text colour table, SPEC §28): the
-/// headings, the labels, the selected value and the notes.
 const HEAD: u8 = 2;
 const LABEL: u8 = 0;
 const VALUE: u8 = 2;
@@ -88,10 +140,28 @@ impl Row {
             Row::Scaling => "Scaling",
             Row::Aspect => "Aspect",
             Row::Smoothing => "Smoothing",
-            Row::Food => "Food use",
-            Row::GodMode => "God mode",
+            Row::Crt => "CRT filter",
+            Row::Sound => "Sound",
+            Row::MasterVol => "Master vol",
+            Row::SfxVol => "Effects vol",
             Row::Turbo => "Turbo",
             Row::Delay => "Msg delay",
+            Row::SpaceSpeed => "Space speed",
+            Row::Food => "Food use",
+            Row::Repeat => "Arrow repeat",
+            Row::RepeatDelay => "Repeat delay",
+            Row::RepeatRate => "Repeat rate",
+            Row::Gamepad => "Gamepad",
+            Row::Keys => "Keys",
+            Row::GodMode => "God mode",
+            Row::Slots => "Save slots",
+            Row::Log => "Message log",
+            Row::Automap => "Dungeon map",
+            Row::Minimap => "World map",
+            Row::CharSheet => "Character",
+            Row::Help => "Help screen",
+            Row::Hints => "Hints",
+            Row::ConfirmQuit => "Confirm quit",
         }
     }
 
@@ -103,10 +173,28 @@ impl Row {
             Row::Scaling => "Whole pixels stay the same size; Fill or Stretch uses the window.",
             Row::Aspect => "Square pixels are the original 8:5; 4:3 is CRT aspect correction.",
             Row::Smoothing => "How the enlarged picture is smoothed.",
-            Row::Food => "How fast food runs out: full, half or none (a rule change).",
-            Row::GodMode => "Testing cheat: Hits stay up; your hits kill at once.",
+            Row::Crt => "Scanlines and a slight glow after smoothing (never in --screenshot).",
+            Row::Sound => "The original's beeps, or silence (Ctrl-S still toggles for this run).",
+            Row::MasterVol => "Loudness of everything, in per cent.",
+            Row::SfxVol => "Loudness of the beeps, in per cent.",
             Row::Turbo => "Every timed wait runs four times as fast (also F4).",
             Row::Delay => "Text-only waits: warps, sleep and the ending's text.",
+            Row::SpaceSpeed => "Space frames wait half as long.",
+            Row::Food => "How fast food runs out: full, half or none (a rule change).",
+            Row::Repeat => "Held arrows (and the pad) repeat at the rate below.",
+            Row::RepeatDelay => "How long a held arrow waits before it repeats.",
+            Row::RepeatRate => "Steps a second; 0 is one step per command-loop pass.",
+            Row::Gamepad => "SDL game controllers: the pad moves, A confirms, Start opens F1.",
+            Row::Keys => "Enter opens the rebinding list. F-keys and Esc stay reserved.",
+            Row::GodMode => "Testing cheat: Hits stay up; your hits kill at once.",
+            Row::Slots => "F2 picks a slot; F5/F9 quicksave and quickload. Q is unchanged.",
+            Row::Log => "PgUp shows the last messages (the window still holds four lines).",
+            Row::Automap => "Tab below ground shows tiles you have walked.",
+            Row::Minimap => "Tab outdoors or in a town shows a map of seen tiles.",
+            Row::CharSheet => "F6 shows a one-page character sheet. Z)tats is unchanged.",
+            Row::Help => "F3 shows a command reference, including the engine keys.",
+            Row::Hints => "A short hint is added when a command is waiting for a key.",
+            Row::ConfirmQuit => "Ask before Esc or closing the window. Off is the original.",
         }
     }
 }
@@ -116,6 +204,8 @@ pub enum MenuKey {
     Stay,
     /// A value changed (apply it and save the config).
     Changed,
+    /// Enter on the Keys row: open the rebinding screen.
+    Rebind,
     Close,
 }
 
@@ -176,10 +266,28 @@ impl OptionsMenu {
                 Row::Scaling => q.scaling = d.scaling,
                 Row::Aspect => q.aspect_4_3 = d.aspect_4_3,
                 Row::Smoothing => q.smoothing = d.smoothing,
-                Row::Food => q.food_use = d.food_use,
-                Row::GodMode => q.god_mode = d.god_mode,
+                Row::Crt => q.crt = d.crt,
+                Row::Sound => q.sound = d.sound,
+                Row::MasterVol => q.master_volume = d.master_volume,
+                Row::SfxVol => q.sfx_volume = d.sfx_volume,
                 Row::Turbo => q.turbo = d.turbo,
                 Row::Delay => q.message_delay = d.message_delay,
+                Row::SpaceSpeed => q.fast_space = d.fast_space,
+                Row::Food => q.food_use = d.food_use,
+                Row::Repeat => q.repeat = d.repeat,
+                Row::RepeatDelay => q.repeat_delay = d.repeat_delay,
+                Row::RepeatRate => q.repeat_rate = d.repeat_rate,
+                Row::Gamepad => q.gamepad = d.gamepad,
+                Row::Keys => {}
+                Row::GodMode => q.god_mode = d.god_mode,
+                Row::Slots => q.slots = d.slots,
+                Row::Log => q.log = d.log,
+                Row::Automap => q.automap = d.automap,
+                Row::Minimap => q.minimap = d.minimap,
+                Row::CharSheet => q.charsheet = d.charsheet,
+                Row::Help => q.help = d.help,
+                Row::Hints => q.hints = d.hints,
+                Row::ConfirmQuit => q.confirm_quit = d.confirm_quit,
             }
         }
     }
@@ -187,9 +295,11 @@ impl OptionsMenu {
     /// The value shown for `r`.
     pub fn value(&self, r: Row) -> String {
         let q = &self.qol;
+        let on_off = |b, on: &str, off: &str| if b { on } else { off }.to_string();
+        let pct = |n: u8| if n == 0 { "Mute".into() } else { format!("{n}%") };
         match r {
             Row::Video => self.video.label().into(),
-            Row::Fullscreen => if q.fullscreen { "On (Alt+Enter)" } else { "Off (Alt+Enter)" }.into(),
+            Row::Fullscreen => on_off(q.fullscreen, "On (Alt+Enter)", "Off (Alt+Enter)"),
             Row::Scaling => q.scaling.label().into(),
             Row::Aspect => if q.aspect_4_3 { "4:3" } else { "Square" }.into(),
             Row::Smoothing => match q.smoothing {
@@ -198,12 +308,31 @@ impl OptionsMenu {
                 Smoothing::PixelArt => "Pixel art",
             }
             .into(),
-            Row::Food => q.food_use.label().into(),
-            Row::GodMode => if q.god_mode { "On" } else { "Off" }.into(),
-            Row::Turbo => if q.turbo { "On (F4)" } else { "Off (F4)" }.into(),
+            Row::Crt => on_off(q.crt, "On", "Off"),
+            Row::Sound => q.sound.label().into(),
+            Row::MasterVol => pct(q.master_volume),
+            Row::SfxVol => pct(q.sfx_volume),
+            Row::Turbo => on_off(q.turbo, "On (F4)", "Off (F4)"),
             Row::Delay if q.message_delay == 100 => "Original".into(),
             Row::Delay if q.message_delay == 0 => "None".into(),
             Row::Delay => format!("{}%", q.message_delay),
+            Row::SpaceSpeed => on_off(q.fast_space, "Fast", "Original"),
+            Row::Food => q.food_use.label().into(),
+            Row::Repeat => on_off(q.repeat, "On", "Off"),
+            Row::RepeatDelay => format!("{} ms", q.repeat_delay),
+            Row::RepeatRate if q.repeat_rate == 0 => "Original".into(),
+            Row::RepeatRate => format!("{}/s", q.repeat_rate),
+            Row::Gamepad => on_off(q.gamepad, "On", "Off"),
+            Row::Keys => "Enter to edit".into(),
+            Row::GodMode => on_off(q.god_mode, "On", "Off"),
+            Row::Slots => on_off(q.slots, "On (F2/F5/F9)", "Off"),
+            Row::Log => on_off(q.log, "On (PgUp)", "Off"),
+            Row::Automap => on_off(q.automap, "On (Tab)", "Off"),
+            Row::Minimap => on_off(q.minimap, "On (Tab)", "Off"),
+            Row::CharSheet => on_off(q.charsheet, "On (F6)", "Off"),
+            Row::Help => on_off(q.help, "On (F3)", "Off"),
+            Row::Hints => on_off(q.hints, "On", "Off"),
+            Row::ConfirmQuit => on_off(q.confirm_quit, "On", "Off"),
         }
     }
 
@@ -252,19 +381,37 @@ impl OptionsMenu {
                 }
                 MenuKey::Changed
             }
+            keys::ENTER if self.current() == Row::Keys => MenuKey::Rebind,
             keys::LEFT | keys::RIGHT | b' ' => {
                 let back = k == keys::LEFT;
-                let cur = self.current();
-                match cur {
+                match self.current() {
                     Row::Video => self.cycle_video(back),
                     Row::Fullscreen => self.qol.fullscreen ^= true,
                     Row::Scaling => self.qol.scaling = qol::cycle(&Scaling::ALL, self.qol.scaling, back),
                     Row::Aspect => self.qol.aspect_4_3 ^= true,
                     Row::Smoothing => self.qol.smoothing = qol::cycle(&Smoothing::ALL, self.qol.smoothing, back),
-                    Row::Food => self.qol.food_use = qol::cycle(&FoodUse::ALL, self.qol.food_use, back),
-                    Row::GodMode => self.qol.god_mode ^= true,
+                    Row::Crt => self.qol.crt ^= true,
+                    Row::Sound => self.qol.sound = qol::cycle(&SoundMode::ALL, self.qol.sound, back),
+                    Row::MasterVol => Qol::cycle_volume(&mut self.qol.master_volume, back),
+                    Row::SfxVol => Qol::cycle_volume(&mut self.qol.sfx_volume, back),
                     Row::Turbo => self.qol.turbo ^= true,
                     Row::Delay => self.qol.cycle_delay(back),
+                    Row::SpaceSpeed => self.qol.fast_space ^= true,
+                    Row::Food => self.qol.food_use = qol::cycle(&FoodUse::ALL, self.qol.food_use, back),
+                    Row::Repeat => self.qol.repeat ^= true,
+                    Row::RepeatDelay => self.qol.cycle_repeat_delay(back),
+                    Row::RepeatRate => self.qol.cycle_repeat_rate(back),
+                    Row::Gamepad => self.qol.gamepad ^= true,
+                    Row::Keys => return MenuKey::Rebind,
+                    Row::GodMode => self.qol.god_mode ^= true,
+                    Row::Slots => self.qol.slots ^= true,
+                    Row::Log => self.qol.log ^= true,
+                    Row::Automap => self.qol.automap ^= true,
+                    Row::Minimap => self.qol.minimap ^= true,
+                    Row::CharSheet => self.qol.charsheet ^= true,
+                    Row::Help => self.qol.help ^= true,
+                    Row::Hints => self.qol.hints ^= true,
+                    Row::ConfirmQuit => self.qol.confirm_quit ^= true,
                 }
                 MenuKey::Changed
             }
@@ -286,17 +433,22 @@ impl OptionsMenu {
         let center = |s: &str| 2 + (WIDTH.saturating_sub(s.len()) / 2) as u8;
         let title = "Options  (the game is paused)";
         at(&mut w, center(title), 1, title, HEAD);
-        // The tabs; the page shown in the selected colour.
-        let tabs: Vec<String> = Page::ALL.iter().enumerate().map(|(i, p)| format!("{} {}", i + 1, p.label())).collect();
-        let width = tabs.iter().map(|s| s.len()).sum::<usize>() + 3 * (tabs.len() - 1);
-        let mut col = center(&" ".repeat(width));
-        for (i, s) in tabs.iter().enumerate() {
-            at(&mut w, col, 3, s, if i == self.page { SELECTED } else { LABEL });
-            col += s.len() as u8 + 3;
+        // Tabs on two lines, as Ultima I, so five pages fit.
+        for (line, pages) in [(3u8, 0..3usize), (4, 3..Page::ALL.len())] {
+            let text: Vec<String> = pages.clone().map(|i| format!("{} {}", i + 1, Page::ALL[i].label())).collect();
+            if text.is_empty() {
+                continue;
+            }
+            let width = text.iter().map(|s| s.len()).sum::<usize>() + 2 * (text.len() - 1);
+            let mut col = center(&" ".repeat(width));
+            for (i, s) in pages.zip(&text) {
+                at(&mut w, col, line, s, if i == self.page { SELECTED } else { LABEL });
+                col += s.len() as u8 + 2;
+            }
         }
         let rows = self.page().rows();
         for (i, &r) in rows.iter().enumerate() {
-            let row = 5 + 2 * i as u8;
+            let row = 6 + i as u8;
             let sel = i == self.row;
             if sel {
                 at(&mut w, 2, row, ">", SELECTED);
@@ -304,17 +456,16 @@ impl OptionsMenu {
             at(&mut w, 4, row, &format!("{}:", r.label()), LABEL);
             at(&mut w, VALUE_COL, row, &format!("<{}>", self.value(r)), if sel { SELECTED } else { VALUE });
         }
-        // Five Video rows still leave two lines for the description before the help at row 17.
-        let under = (6 + 2 * rows.len() as u8).min(15);
+        let under = (6 + rows.len() as u8).min(17);
         for (i, l) in wrap(self.current().describe(), WIDTH).iter().take(2).enumerate() {
             at(&mut w, 2, under + i as u8, l, LABEL);
         }
-        let help = [format!("Tab/1-{}: page  R: reset  O: all", Page::ALL.len()), "Arrows/Space: change".into(), "F1, Enter or Esc: resume".into()];
+        let help = [format!("Tab/1-{}: page  R: reset  O: all", Page::ALL.len()), "Arrows/Space: change  Esc: resume".into()];
         for (i, h) in help.iter().enumerate() {
-            at(&mut w, center(h), 17 + i as u8, h, HEAD);
+            at(&mut w, center(h), (under + 3 + i as u8).min(22), h, HEAD);
         }
         for (i, h) in ["Engine options, not the original's.", "Every default is the original game."].iter().enumerate() {
-            at(&mut w, center(h), 21 + i as u8, h, NOTE);
+            at(&mut w, center(h), 23 + i as u8, h, NOTE);
         }
         w.ops
     }
@@ -360,10 +511,16 @@ mod tests {
     fn every_row_on_one_page_and_fits() {
         let all: Vec<Row> = Page::ALL.iter().flat_map(|p| p.rows().iter().copied()).collect();
         assert_eq!(all, ROWS.to_vec());
+        assert_eq!(Page::ALL.len(), 5);
         for r in ROWS {
-            assert!(4 + r.label().len() + 1 < VALUE_COL as usize, "{r:?}");
+            assert!(4 + r.label().len() + 1 < VALUE_COL as usize, "{r:?} label too long for column {VALUE_COL}");
             assert!(wrap(r.describe(), WIDTH).len() <= 2, "{r:?} describes in two lines");
         }
+        // Eight Interface rows + description still sit above the footer.
+        assert!(6 + Page::Interface.rows().len() + 2 <= 22);
+        let help1 = format!("Tab/1-{}: page  R: reset  O: all", Page::ALL.len());
+        let help2 = "Arrows/Space: change  Esc: resume";
+        assert!(help1.len() <= WIDTH && help2.len() <= WIDTH, "footer {help1:?} / {help2:?}");
     }
 
     #[test]
@@ -391,34 +548,46 @@ mod tests {
         assert_eq!(m.qol.smoothing, Smoothing::Off);
         m.key(keys::LEFT);
         assert_eq!(m.qol.smoothing, Smoothing::PixelArt);
+        at(&mut m, Row::Crt).key(keys::RIGHT);
+        assert!(m.qol.crt && m.value(Row::Crt) == "On");
         m.key(b'r');
-        assert!(!m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3 && m.qol.smoothing == Smoothing::Off, "R resets the Video page's window rows");
+        assert!(!m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3 && m.qol.smoothing == Smoothing::Off && !m.qol.crt, "R resets the Video page's window rows");
         assert_eq!(m.video, VideoMode::Cga, "R keeps the chosen display");
         m.key(b'2');
-        assert_eq!((m.page(), m.current()), (Page::Gameplay, Row::Food));
-        assert_eq!(m.value(Row::Food), "Full");
-        assert_eq!(m.key(keys::RIGHT), MenuKey::Changed);
-        assert_eq!(m.qol.food_use, FoodUse::Half);
-        m.key(b' ');
-        assert_eq!(m.qol.food_use, FoodUse::Off);
-        m.key(keys::LEFT);
-        assert_eq!(m.qol.food_use, FoodUse::Half);
-        m.key(keys::DOWN);
-        assert_eq!(m.current(), Row::GodMode);
+        assert_eq!((m.page(), m.current()), (Page::Sound, Row::Sound));
+        assert_eq!(m.value(Row::Sound), "Original");
         m.key(keys::RIGHT);
-        assert!(m.qol.god_mode);
-        assert_eq!(m.key(keys::TAB), MenuKey::Stay);
-        assert_eq!((m.page(), m.current()), (Page::Speed, Row::Turbo));
+        assert_eq!(m.qol.sound, SoundMode::Mute);
+        at(&mut m, Row::MasterVol).key(keys::LEFT);
+        assert_eq!(m.qol.master_volume, 75);
+        m.key(b'3');
+        assert_eq!((m.page(), m.current()), (Page::Gameplay, Row::Turbo));
         m.key(b' ');
         assert!(m.qol.turbo && m.value(Row::Turbo) == "On (F4)");
         at(&mut m, Row::Delay).key(keys::RIGHT);
         assert_eq!((m.qol.message_delay, m.value(Row::Delay)), (50, "50%".to_string()));
-        m.key(keys::LEFT);
-        m.key(keys::LEFT);
-        assert_eq!(m.value(Row::Delay), "None");
+        at(&mut m, Row::SpaceSpeed).key(b' ');
+        assert!(m.qol.fast_space && m.value(Row::SpaceSpeed) == "Fast");
+        at(&mut m, Row::Food).key(keys::RIGHT);
+        assert_eq!(m.qol.food_use, FoodUse::Half);
         m.key(b'r');
-        assert!(!m.qol.turbo && m.qol.message_delay == 100, "R resets the Speed page");
-        assert!(m.qol.god_mode, "other pages kept");
+        assert!(!m.qol.turbo && m.qol.message_delay == 100 && !m.qol.fast_space && m.qol.food_use == FoodUse::Original, "R resets Gameplay");
+        assert_eq!(m.qol.sound, SoundMode::Mute, "other pages kept");
+        m.key(b'4');
+        assert_eq!(m.page(), Page::Controls);
+        at(&mut m, Row::Keys);
+        assert_eq!(m.key(keys::ENTER), MenuKey::Rebind);
+        at(&mut m, Row::GodMode).key(keys::RIGHT);
+        assert!(m.qol.god_mode);
+        m.key(b'5');
+        assert_eq!((m.page(), m.current()), (Page::Interface, Row::Slots));
+        assert_eq!(m.value(Row::Slots), "On (F2/F5/F9)");
+        m.key(keys::RIGHT);
+        assert!(!m.qol.slots);
+        at(&mut m, Row::ConfirmQuit);
+        assert_eq!(m.value(Row::ConfirmQuit), "Off");
+        m.key(keys::RIGHT);
+        assert!(m.qol.confirm_quit);
         m.key(b'O');
         assert_eq!(m.qol, Qol::default());
         assert_eq!(m.video, VideoMode::Ega);
@@ -431,17 +600,17 @@ mod tests {
     fn pages_turn_and_wrap() {
         let mut m = OptionsMenu::new(Qol::default());
         m.key(keys::UP);
-        assert_eq!(m.current(), Row::Smoothing, "up wraps within the Video page");
+        assert_eq!(m.current(), Row::Crt, "up wraps within the Video page");
         m.key(keys::PGUP);
-        assert_eq!((m.page(), m.row), (Page::Speed, 0));
+        assert_eq!((m.page(), m.row), (Page::Interface, 0));
         m.key(b']');
         assert_eq!(m.page(), Page::Video);
         m.key(b'2');
-        assert_eq!(m.page(), Page::Gameplay);
-        m.key(b'3');
-        assert_eq!(m.page(), Page::Speed);
-        m.key(b'4');
-        assert_eq!(m.page(), Page::Speed, "no fourth page");
+        assert_eq!(m.page(), Page::Sound);
+        m.key(b'5');
+        assert_eq!(m.page(), Page::Interface);
+        m.key(b'6');
+        assert_eq!(m.page(), Page::Interface, "no sixth page");
         m.key(b'1');
         assert_eq!(m.page(), Page::Video);
     }
@@ -452,22 +621,122 @@ mod tests {
         let ops = m.draw();
         let s = screen(&ops);
         assert!(s[1].contains("Options"));
-        assert!(s[3].contains("1 Video") && s[3].contains("2 Gameplay") && s[3].contains("3 Speed"));
-        assert!(s[5].contains("Video:") && s[5].contains("<EGA>") && s[5].contains('>'));
+        assert!(s[3].contains("1 Video") && s[3].contains("2 Sound") && s[3].contains("3 Gameplay"));
+        assert!(s[4].contains("4 Controls") && s[4].contains("5 Interface"));
+        assert!(s[6].contains("Video:") && s[6].contains("<EGA>") && s[6].contains('>'));
         assert!(s[7].contains("Fullscreen:") && s[7].contains("<Off (Alt+Enter)>"));
-        assert!(s[9].contains("Scaling:") && s[9].contains("<Whole pixels>"));
-        assert!(s[11].contains("Aspect:") && s[11].contains("<Square>"));
-        assert!(s[13].contains("Smoothing:") && s[13].contains("<Off>"));
-        assert!(s[15].contains("The display:"));
-        assert!(s[22].contains("default is the original"));
+        assert!(s[8].contains("Scaling:") && s[8].contains("<Whole pixels>"));
+        assert!(s[9].contains("Aspect:") && s[9].contains("<Square>"));
+        assert!(s[10].contains("Smoothing:") && s[10].contains("<Off>"));
+        assert!(s[11].contains("CRT filter:") && s[11].contains("<Off>"));
         assert!(ops.iter().all(|o| matches!(o, TextOp::Put { col, row, .. } if *col < 40 && *row < 25)), "no scroll, all on screen");
         let mut m = m;
-        m.key(b'2');
-        let s = screen(&m.draw());
-        assert!(s[5].contains("Food use:") && s[5].contains("<Full>"));
         m.key(b'3');
         let s = screen(&m.draw());
-        assert!(s[5].contains("Turbo:") && s[5].contains("<Off (F4)>"));
+        assert!(s[6].contains("Turbo:") && s[6].contains("<Off (F4)>"));
         assert!(s[7].contains("Msg delay:") && s[7].contains("<Original>"));
+        assert!(s[8].contains("Space speed:") && s[8].contains("<Original>"));
+        m.key(b'5');
+        let s = screen(&m.draw());
+        assert!(s[6].contains("Save slots:") && s[6].contains("<On (F2/F5/F9)>"));
+        assert!(s[13].contains("Confirm quit:") && s[13].contains("<Off>"));
+    }
+
+    /// When `U2_ENH_PORT_DIR` is set, write a PNG of each F1 page (and a CRT
+    /// sample) for the enhancement-port screenshots.
+    #[test]
+    fn write_enh_port_frames_when_asked() {
+        let Ok(dir) = std::env::var("U2_ENH_PORT_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        use crate::font8x8::FONT8X8;
+        use crate::palette::EGA_PALETTE;
+        let colours = [11u8, 13, 15, 13, 12, 12, 9, 15];
+        let mut m = OptionsMenu::new(Qol::default());
+        for (i, name) in ["video", "sound", "gameplay", "controls", "interface"].iter().enumerate() {
+            m.page = i;
+            m.row = 0;
+            write_ops_png(&dir.join(format!("f1-{name}.png")), &m.draw(), &colours, &FONT8X8, &EGA_PALETTE);
+        }
+        // Sample of the CRT filter on a 32x20 white-on-black block.
+        let mut rgb = vec![0u8; 32 * 20 * 3];
+        for y in 4..16 {
+            for x in 8..24 {
+                rgb[(y * 32 + x) * 3..((y * 32 + x) * 3 + 3)].copy_from_slice(&[180u8, 220, 255]);
+            }
+        }
+        let out = crate::qol::crt(&rgb, 32, 20, 3);
+        write_rgb_png(&dir.join("crt-filter-sample.png"), 32 * 3, 20 * 3, &out);
+        // Other engine screens.
+        write_ops_png(&dir.join("help-f3.png"), &crate::aids::help_screen(), &colours, &FONT8X8, &EGA_PALETTE);
+        write_ops_png(&dir.join("message-log.png"), &crate::msglog::MsgLog::default().draw(), &colours, &FONT8X8, &EGA_PALETTE);
+        let b = crate::bindings::Bindings::default();
+        write_ops_png(&dir.join("keys-rebind.png"), &crate::aids::rebind_screen(&b, 0, false), &colours, &FONT8X8, &EGA_PALETTE);
+        // Confirm-quit prompt (same text as the host overlay).
+        let mut w = crate::text::TextWriter::new();
+        w.right = 0x27;
+        w.at(4, 10);
+        w.attr = 2;
+        w.text(b"Quit the game?  Y / N");
+        w.at(6, 12);
+        w.attr = 0;
+        w.text(b"(Esc is No. The game is paused.)");
+        write_ops_png(&dir.join("confirm-quit.png"), &w.ops, &colours, &FONT8X8, &EGA_PALETTE);
+        // Character sheet from a temporary copy of the official FILE, if present.
+        let official = std::path::Path::new("/workspace/u2-reference/playthrough/runs/run1/checkpoints/11-str-99/PLAYER");
+        if let Ok(bytes) = std::fs::read(official) {
+            if let Ok(p) = crate::save::PlayerRecord::parse(&bytes) {
+                let map = crate::map::MapId::parse("MAPX00").unwrap();
+                write_ops_png(&dir.join("character-f6.png"), &crate::aids::character_screen(&p, map, "Foot"), &colours, &FONT8X8, &EGA_PALETTE);
+            }
+        }
+        // Slot picker against an empty temporary game folder (never the official dir).
+        let root = std::env::temp_dir().join(format!("u2-enh-port-slots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        if let Ok(g) = crate::gamedir::GameDir::new(&root) {
+            write_ops_png(&dir.join("slots-f2.png"), &crate::aids::slot_screen(&g, 0), &colours, &FONT8X8, &EGA_PALETTE);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        // Optional play-frame CRT compare: U2_ENH_PORT_PLAY_PNG is a 320x200 RGB PNG.
+        if let Ok(src) = std::env::var("U2_ENH_PORT_PLAY_PNG") {
+            if let Ok((w, h, rgb)) = read_rgb_png(std::path::Path::new(&src)) {
+                write_rgb_png(&dir.join("ega-play-crt-off.png"), w, h, &rgb);
+                let on = crate::qol::crt(&rgb, w as usize, h as usize, 3);
+                write_rgb_png(&dir.join("ega-play-crt-on.png"), w * 3, h * 3, &on);
+            }
+        }
+    }
+
+    fn write_ops_png(path: &std::path::Path, ops: &[TextOp], colours: &[u8; 8], font: &crate::font8x8::Font, palette: &[[u8; 3]; 16]) {
+        use crate::text::render_into_with;
+        let mut idx = vec![0u8; 320 * 200];
+        render_into_with(ops, colours, &mut idx, font);
+        let mut rgb = vec![0u8; 320 * 200 * 3];
+        for (i, &v) in idx.iter().enumerate() {
+            rgb[i * 3..i * 3 + 3].copy_from_slice(&palette[v as usize & 15]);
+        }
+        write_rgb_png(path, 320, 200, &rgb);
+    }
+
+    fn write_rgb_png(path: &std::path::Path, w: u32, h: u32, rgb: &[u8]) {
+        let f = std::fs::File::create(path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(rgb).unwrap();
+    }
+
+    fn read_rgb_png(path: &std::path::Path) -> Result<(u32, u32, Vec<u8>), String> {
+        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let dec = png::Decoder::new(f);
+        let mut reader = dec.read_info().map_err(|e| e.to_string())?;
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        buf.truncate(info.buffer_size());
+        if info.color_type != png::ColorType::Rgb || info.bit_depth != png::BitDepth::Eight {
+            return Err(format!("expected 8-bit RGB, got {:?} {:?}", info.color_type, info.bit_depth));
+        }
+        Ok((info.width, info.height, buf))
     }
 }

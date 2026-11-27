@@ -12,13 +12,15 @@ pub struct Speaker {
     /// DS:0x54D starts at 0 (sound on). Ctrl-S xors that flag; we store the
     /// playable sense (true = not muted).
     pub enabled: bool,
+    /// Combined master × effects gain (0..=1). Applied on top of `enabled`.
+    pub gain: f32,
 }
 
 impl Speaker {
     pub fn open(sdl: &sdl2::Sdl) -> Self {
         match try_open(sdl) {
-            Some((audio, device, rate)) => Self { device: Some(device), _audio: Some(audio), sample_rate: rate, enabled: true },
-            None => Self { device: None, _audio: None, sample_rate: 22_050, enabled: true },
+            Some((audio, device, rate)) => Self { device: Some(device), _audio: Some(audio), sample_rate: rate, enabled: true, gain: 1.0 },
+            None => Self { device: None, _audio: None, sample_rate: 22_050, enabled: true, gain: 1.0 },
         }
     }
 
@@ -36,11 +38,17 @@ impl Speaker {
     }
 
     pub fn play(&mut self, effect: Effect) {
-        if !self.enabled {
+        if !self.enabled || self.gain <= 0.0 {
             return;
         }
         let Some(dev) = self.device.as_mut() else { return };
-        let samples = speaker::render(&effect.tones(), self.sample_rate, 8_000);
+        let mut samples = speaker::render(&effect.tones(), self.sample_rate, 8_000);
+        if (self.gain - 1.0).abs() > 0.001 {
+            let g = self.gain;
+            for s in &mut samples {
+                *s = (*s as f32 * g) as i16;
+            }
+        }
         let _ = dev.queue_audio(&samples);
     }
 }

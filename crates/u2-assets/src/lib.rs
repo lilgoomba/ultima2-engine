@@ -68,6 +68,10 @@ pub mod text;
 
 /// Engine options (not original behaviour; every default is the original):
 /// the settings, their config file and the F1 menu (docs/ENHANCEMENTS.md).
+pub mod aids;
+pub mod bindings;
 pub mod config;
+pub mod msglog;
 pub mod options;
 pub mod qol;
+pub mod slots;

@@ -488,15 +488,7 @@ impl FrontEnd {
 
     fn draw_title(&mut self, t: &Texts) {
         self.screen.clear();
-        crate::intro::paint_title_strings(
-            &mut self.screen,
-            &t.title_ultima,
-            &t.title_revenge,
-            &t.title_of_the,
-            &t.title_enchantress,
-            &t.title_copyright,
-            &t.title_and_origin,
-        );
+        crate::intro::paint_title_strings(&mut self.screen, &t.title_ultima, &t.title_revenge, &t.title_of_the, &t.title_enchantress, &t.title_copyright, &t.title_and_origin);
         self.screen.at(0x0B, 5);
         self.screen.print(&t.title_type);
         for (i, s) in t.title_choices.iter().enumerate() {

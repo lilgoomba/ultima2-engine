@@ -1,0 +1,333 @@
+//! Engine-only screens: help (F3), the character sheet (F6), the dungeon
+//! automap and the overworld mini-map (Tab), the save-slot picker (F2),
+//! and the key-rebinding list. All are drawn as the original's 40×25 text
+//! screen (or, for the mini-map, as a 320×200 RGB frame).
+
+use crate::bindings::{Action, Bindings, KeyName};
+use crate::crawl::Crawl;
+use crate::gamedir::GameDir;
+use crate::map::{MapId, WorldMap};
+use crate::save::PlayerRecord;
+use crate::slots::{self, Slot};
+use crate::text::{TextOp, TextWriter};
+use std::collections::{HashMap, HashSet};
+
+const HEAD: u8 = 2;
+const LABEL: u8 = 0;
+const NOTE: u8 = 6;
+
+fn writer() -> TextWriter {
+    let mut w = TextWriter::new();
+    w.right = 0x27;
+    w
+}
+
+fn at(w: &mut TextWriter, col: u8, row: u8, s: &str, attr: u8) {
+    w.at(col, row);
+    w.attr = attr;
+    w.text(s.as_bytes());
+}
+
+fn center(w: &mut TextWriter, row: u8, s: &str, attr: u8) {
+    let col = 2 + (36usize.saturating_sub(s.len()) / 2) as u8;
+    at(w, col, row, s, attr);
+}
+
+/// F3 command reference.
+pub fn help_screen() -> Vec<TextOp> {
+    let mut w = writer();
+    center(&mut w, 1, "Commands  (the game is paused)", HEAD);
+    let lines = [
+        "Arrows/N/S move   E enter/leave",
+        "B board   X X-it   P pass (free)",
+        "Space wait (0.10 food)   Q save",
+        "A then direction: attack",
+        "T then direction: talk/shop",
+        "O then direction: offer gold",
+        "R/W/M then digit: ready/wear/spell",
+        "C cast   F fire (ship)   G get",
+        "K climb   D descend   L launch",
+        "Z Ztats   Ctrl-S sound   Esc quit",
+        "",
+        "Engine keys (not the original's):",
+        "F1 options   F4 turbo   Alt+Enter",
+        "F2 slots   F5/F9 quicksave/load",
+        "F3 this help   F6 character",
+        "F12 screenshot   PgUp message log",
+        "Tab dungeon/world map (when on)",
+        "Alt-R reload   Alt-M title   Alt-X",
+    ];
+    for (i, l) in lines.iter().enumerate() {
+        at(&mut w, 2, 3 + i as u8, l, if *l == "Engine keys (not the original's):" { HEAD } else { LABEL });
+    }
+    center(&mut w, 23, "Esc or F3: resume", HEAD);
+    w.ops
+}
+
+fn show_enum<T: std::fmt::Debug>(v: Option<T>) -> String {
+    v.map(|x| format!("{x:?}")).unwrap_or_else(|| "-".into())
+}
+
+/// F6 character screen: a one-page sheet of the PLAYER fields.
+pub fn character_screen(p: &PlayerRecord, map: MapId, transport: &str) -> Vec<TextOp> {
+    let mut w = writer();
+    center(&mut w, 1, "Character  (the game is paused)", HEAD);
+    at(&mut w, 2, 3, &format!("Name: {}", p.name()), LABEL);
+    at(&mut w, 2, 4, &format!("Sex: {}   Race: {}   Class: {}", show_enum(p.sex()), show_enum(p.race()), show_enum(p.class())), LABEL);
+    at(&mut w, 2, 6, &format!("STR {:02}  AGI {:02}  STA {:02}", p.strength(), p.agility(), p.stamina()), LABEL);
+    at(&mut w, 2, 7, &format!("CHA {:02}  WIS {:02}  INT {:02}", p.charisma(), p.wisdom(), p.intelligence()), LABEL);
+    at(&mut w, 2, 9, &format!("Hits {}   Food {}   Gold {}", p.hits(), p.food(), p.gold()), LABEL);
+    at(&mut w, 2, 10, &format!("Experience {}", p.experience()), LABEL);
+    at(&mut w, 2, 11, &format!("Torches {}  Keys {}  Tools {}", p.torches(), p.keys(), p.tools()), LABEL);
+    at(&mut w, 2, 13, &format!("Map {}   At {},{}", map, p.x(), p.y()), LABEL);
+    at(&mut w, 2, 14, &format!("Craft {transport}"), LABEL);
+    at(&mut w, 2, 16, &format!("Ready W/A/S  {} / {} / {}", p.ready_weapon(), p.ready_armor(), p.ready_spell()), LABEL);
+    center(&mut w, 23, "Esc or F6: resume", HEAD);
+    w.ops
+}
+
+// ----- seen tiles (session + optional sidecar; never in PLAYER) -----
+
+/// Seen cells of one 64×64 world (or 16×16×16 dungeon).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenSet {
+    cells: HashSet<(u8, u8, u8)>,
+}
+
+impl SeenSet {
+    pub fn mark(&mut self, level: u8, x: u8, y: u8) {
+        self.cells.insert((level, x, y));
+    }
+    pub fn has(&self, level: u8, x: u8, y: u8) -> bool {
+        self.cells.contains(&(level, x, y))
+    }
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+}
+
+/// Seen cells per map, keyed by the map file name (`MAPX30`, `MAPD00`, ...).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenMaps {
+    pub maps: HashMap<String, SeenSet>,
+}
+
+impl SeenMaps {
+    pub fn of(&mut self, id: MapId) -> &mut SeenSet {
+        self.maps.entry(id.to_string()).or_default()
+    }
+    pub fn get(&self, id: MapId) -> Option<&SeenSet> {
+        self.maps.get(&id.to_string())
+    }
+    pub fn mark_world_view(&mut self, id: MapId, left: u8, top: u8, cols: u8, rows: u8) {
+        let set = self.of(id);
+        for dy in 0..rows {
+            for dx in 0..cols {
+                set.mark(0, left.wrapping_add(dx), top.wrapping_add(dy));
+            }
+        }
+    }
+    pub fn mark_dungeon(&mut self, id: MapId, crawl: &Crawl) {
+        self.of(id).mark(crawl.level, crawl.x, crawl.y);
+    }
+}
+
+/// 16×16 cells of the current dungeon level, plus a level list.
+pub fn automap(crawl: &Crawl, seen: &SeenSet) -> Vec<TextOp> {
+    let mut w = writer();
+    center(&mut w, 1, &format!("Dungeon map  level {}  (paused)", crawl.level), HEAD);
+    // 16×16 at columns 12..27, rows 3..18.
+    for y in 0..16u8 {
+        for x in 0..16u8 {
+            let ch = if x == crawl.x && y == crawl.y && crawl.level == crawl.level {
+                b'@'
+            } else if !seen.has(crawl.level, x, y) {
+                b' '
+            } else {
+                let c = crawl.cell(crawl.level, x, y);
+                match c & 0x0F {
+                    0 => b'.',
+                    _ if c & 0x80 != 0 => b'+', // ladder / special high bit
+                    _ => b'#',
+                }
+            };
+            at(&mut w, 12 + x, 3 + y, std::str::from_utf8(&[ch]).unwrap_or("."), if ch == b'@' { 4 } else { LABEL });
+        }
+    }
+    at(&mut w, 2, 21, "@ you   . floor   # wall   + special", NOTE);
+    at(&mut w, 2, 22, "Only tiles you have walked are shown.", NOTE);
+    center(&mut w, 23, "Esc or Tab: resume", HEAD);
+    w.ops
+}
+
+/// Colour for a world/town tile id (EGA RGB), used by the mini-map.
+pub fn tile_color(tile: u8) -> [u8; 3] {
+    // EGA palette indices chosen to read at 1 pixel per cell.
+    const EGA: [[u8; 3]; 16] = [
+        [0, 0, 0],
+        [0, 0, 170],
+        [0, 170, 0],
+        [0, 170, 170],
+        [170, 0, 0],
+        [170, 0, 170],
+        [170, 85, 0],
+        [170, 170, 170],
+        [85, 85, 85],
+        [85, 85, 255],
+        [85, 255, 85],
+        [85, 255, 255],
+        [255, 85, 85],
+        [255, 85, 255],
+        [255, 255, 85],
+        [255, 255, 255],
+    ];
+    let i = match tile {
+        0 => 1,     // water: blue
+        1 => 2,     // swamp: green
+        2 => 10,    // grass: light green
+        3 => 2,     // forest: green
+        4 => 6,     // mountain: brown
+        5..=9 => 7, // settlements / terrain
+        10 => 14,   // signpost: yellow
+        11..=19 => 7,
+        20..=31 => 4,  // craft / special
+        32..=59 => 12, // NPCs / monsters (approx)
+        60..=63 => 15, // party
+        _ => 8,
+    };
+    EGA[i]
+}
+
+/// A 320×200 mini-map: 2×2 pixels per 64×64 cell, letterboxed in the
+/// play window, with unseen cells black and the party as a white blink.
+pub fn minimap_rgb(map: &WorldMap, seen: &SeenSet, px: u8, py: u8) -> Vec<u8> {
+    let mut rgb = vec![0u8; 320 * 200 * 3];
+    // 64×64 cells at 2×2, centred in the 320×160 map band (rows 0..160).
+    let left = (320 - 128) / 2;
+    let top = (160 - 128) / 2;
+    let w = map.width.min(64) as u8;
+    let h = map.height.min(64) as u8;
+    for y in 0..h {
+        for x in 0..w {
+            let colour = if !seen.has(0, x, y) {
+                [0, 0, 0]
+            } else if x == px && y == py {
+                [255, 255, 255]
+            } else {
+                tile_color(map.cell(x as usize, y as usize))
+            };
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let sx = left + x as usize * 2 + dx;
+                    let sy = top + y as usize * 2 + dy;
+                    let i = (sy * 320 + sx) * 3;
+                    rgb[i..i + 3].copy_from_slice(&colour);
+                }
+            }
+        }
+    }
+    // Caption in the message band is left to the host (text ops on top).
+    rgb
+}
+
+pub fn minimap_caption() -> Vec<TextOp> {
+    let mut w = writer();
+    at(&mut w, 2, 21, "World map  (seen tiles only)", NOTE);
+    at(&mut w, 2, 22, "White square: you.", NOTE);
+    center(&mut w, 23, "Esc or Tab: resume", HEAD);
+    w.ops
+}
+
+/// F2 slot picker.
+pub fn slot_screen(g: &GameDir, chosen: usize) -> Vec<TextOp> {
+    let mut w = writer();
+    center(&mut w, 1, "Save slots  (the game is paused)", HEAD);
+    at(&mut w, 2, 3, "Slot 1 is the live Q save (PLAYER.U2).", NOTE);
+    let entries: Vec<(Slot, String)> =
+        Slot::NUMBERS.into_iter().map(|s| (s, slots::summary(&slots::slot_dir(g, s)))).chain(std::iter::once((Slot::Quick, slots::summary(&slots::slot_dir(g, Slot::Quick))))).collect();
+    for (i, (slot, sum)) in entries.iter().enumerate() {
+        let sel = i == chosen;
+        let mark = if sel { ">" } else { " " };
+        let label = match slot {
+            Slot::Number(n) => format!("{n}"),
+            Slot::Quick => "Q".into(),
+        };
+        at(&mut w, 2, 5 + i as u8, &format!("{mark} {label}  {sum}"), if sel { 4 } else { LABEL });
+    }
+    at(&mut w, 2, 13, "S save   L load   D delete", HEAD);
+    at(&mut w, 2, 14, "Enter loads   Esc resumes", HEAD);
+    at(&mut w, 2, 16, "Saving a slot first writes the live", LABEL);
+    at(&mut w, 2, 17, "PLAYER.U2 (outdoors only, as Q).", LABEL);
+    w.ops
+}
+
+pub fn slot_at(chosen: usize) -> Slot {
+    match chosen {
+        0..=4 => Slot::Number((chosen as u8) + 1),
+        _ => Slot::Quick,
+    }
+}
+
+pub const SLOT_COUNT: usize = 6;
+
+/// The rebinding list (Enter on F1 → Keys). `cursor` is the selected action;
+/// `listening` is Some when the next key will be captured.
+pub fn rebind_screen(b: &Bindings, cursor: usize, listening: bool) -> Vec<TextOp> {
+    let mut w = writer();
+    center(&mut w, 1, "Keys  (the game is paused)", HEAD);
+    let start = if cursor >= 16 { cursor - 15 } else { 0 };
+    for (i, a) in Action::ALL.iter().enumerate().skip(start).take(16) {
+        let y = 3 + (i - start) as u8;
+        let sel = i == cursor;
+        let key = b.get(*a);
+        let mark = if sel { ">" } else { " " };
+        at(&mut w, 2, y, &format!("{mark} {:<14} {}", a.label(), key), if sel { 4 } else { LABEL });
+    }
+    if listening {
+        at(&mut w, 2, 21, "Press the new key (Esc cancels).", HEAD);
+    } else {
+        at(&mut w, 2, 21, "Enter: rebind   R: reset all   Esc: back", HEAD);
+    }
+    at(&mut w, 2, 22, "F-keys, Esc, Tab and PgUp/PgDn are reserved.", NOTE);
+    w.ops
+}
+
+pub fn rebind_apply(b: &mut Bindings, action: Action, name: &str) -> Result<(), &'static str> {
+    let k = KeyName::parse(name).ok_or("that key is reserved or unknown")?;
+    b.set(action, k);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_and_sheet_fit() {
+        let ops = help_screen();
+        assert!(ops.iter().all(|o| matches!(o, TextOp::Put { col, row, .. } if *col < 40 && *row < 25)));
+        let mut p = PlayerRecord::empty();
+        p.set_name("Avatar");
+        let ops = character_screen(&p, MapId::parse("MAPX30").unwrap(), "Foot");
+        assert!(ops.iter().any(|o| matches!(o, TextOp::Put { ch: b'A', .. })));
+    }
+
+    #[test]
+    fn seen_and_minimap_size() {
+        let mut seen = SeenSet::default();
+        seen.mark(0, 3, 4);
+        assert!(seen.has(0, 3, 4) && !seen.has(0, 0, 0));
+        let map = WorldMap { id: MapId::parse("MAPX30"), width: 64, height: 64, cells: vec![2u8; 64 * 64] };
+        let rgb = minimap_rgb(&map, &seen, 3, 4);
+        assert_eq!(rgb.len(), 320 * 200 * 3);
+        // The party cell is white; an unseen neighbour stays black.
+    }
+
+    #[test]
+    fn rebind_rejects_reserved_keys() {
+        let mut b = Bindings::default();
+        assert!(rebind_apply(&mut b, Action::Attack, "f1").is_err());
+        assert!(rebind_apply(&mut b, Action::Attack, "j").is_ok());
+        assert_eq!(b.get(Action::Attack), "j");
+    }
+}
