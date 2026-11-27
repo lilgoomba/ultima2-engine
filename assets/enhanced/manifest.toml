@@ -1,0 +1,125 @@
+# Enhanced video tiles for ultima2-engine. 32x32 PNGs, one for each
+# original 16x16 tile we replace. Tiles not listed here (letters, empty
+# cells) stay the original art scaled up nearest-neighbour.
+name = "u2-enhanced 16-bit"
+tile_size = 32
+license = "CC-BY-SA-4.0"
+
+[palette]
+ega = "Pack art uses its own colours, not the EGA 16."
+cga = "Same art as EGA; the pack does not imitate CGA colours."
+
+[tile.0]    # water
+frames = ["world/water0.png", "world/water1.png", "world/water2.png", "world/water3.png"]
+scroll = true
+
+[tile.1]    # swamp
+file = "world/swamp.png"
+
+[tile.2]    # grass
+variants = ["world/grass0.png", "world/grass1.png", "world/grass2.png", "world/grass3.png"]
+
+[tile.3]    # forest
+file = "world/forest.png"
+
+[tile.4]    # mountain
+variants = ["world/mountain0.png", "world/mountain1.png", "world/mountain2.png"]
+
+[tile.5]    # village
+file = "world/village.png"
+
+[tile.6]    # town, two smoke frames
+frames = ["world/town0.png", "world/town1.png"]
+
+[tile.7]    # tower
+file = "world/tower.png"
+
+[tile.8]    # castle, two pennant frames
+frames = ["world/castle0.png", "world/castle1.png"]
+
+[tile.9]    # dungeon entrance
+file = "world/dungeon.png"
+
+[tile.10]   # signpost
+file = "world/signpost.png"
+
+[tile.11]   # sea monster
+frames = ["world/sea_monster0.png", "world/sea_monster1.png"]
+
+[tile.12]   # orc
+frames = ["world/mon_orc0.png", "world/mon_orc1.png"]
+
+[tile.13]   # daemon
+file = "world/daemon.png"
+
+[tile.14]   # devil
+file = "world/devil.png"
+
+[tile.15]   # balron
+file = "world/balron.png"
+
+[tile.16]   # Minax
+file = "world/minax.png"
+
+[tile.17]   # horse
+file = "world/veh_horse.png"
+
+[tile.18]   # ship
+frames = ["world/veh_frigate0.png", "world/veh_frigate1.png"]
+
+[tile.19]   # airplane
+file = "world/veh_plane.png"
+
+[tile.20]   # rocket
+file = "world/veh_rocket.png"
+
+[tile.21]   # shield
+file = "world/shield.png"
+
+[tile.22]   # sword
+file = "world/sword.png"
+
+[tile.23]   # force field
+frames = ["world/force0.png", "world/force1.png"]
+
+[tile.24]   # guard
+file = "world/guard.png"
+
+[tile.25]   # jester
+file = "world/jester.png"
+
+[tile.26]   # shopkeep
+file = "world/shopkeep.png"
+
+[tile.27]   # king
+file = "world/king.png"
+
+[tile.28]   # road (brick)
+file = "world/road.png"
+
+[tile.30]   # wall
+file = "world/wall.png"
+
+[tile.31]   # counter, across
+file = "world/counter.png"
+
+[tile.48]   # time door / moongate
+file = "world/moongate.png"
+
+[tile.58]   # counter end, right
+file = "world/counter_right.png"
+
+[tile.59]   # counter end, left
+file = "world/counter_left.png"
+
+[tile.60]   # fighter
+file = "world/player.png"
+
+[tile.61]   # cleric
+file = "world/cleric.png"
+
+[tile.62]   # mage
+file = "world/mage.png"
+
+[tile.63]   # thief
+file = "world/thief.png"
