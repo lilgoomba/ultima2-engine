@@ -326,9 +326,7 @@ impl PlayState {
         }
         self.water_scroll = self.water_scroll.wrapping_add(4) & 15;
         self.water_shown = self.water_scroll;
-        for p in &mut self.water_cell_phase {
-            *p = self.water_scroll;
-        }
+        self.water_cell_phase.fill(self.water_scroll);
     }
 
     /// A new map keeps the running phase (the original does not reset

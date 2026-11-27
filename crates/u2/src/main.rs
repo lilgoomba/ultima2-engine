@@ -1196,9 +1196,8 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
         pictures = load_intro_pictures(g, settings.video);
         if show_startup_intro {
             show_startup_intro = false;
-            match show_intro(&mut ui, &mut u2_assets::intro::Intro::startup(), &intro_texts, g, &mut pictures, &colours, &font, &mut settings)? {
-                Outcome::Exit => return Ok(()),
-                _ => {}
+            if show_intro(&mut ui, &mut u2_assets::intro::Intro::startup(), &intro_texts, g, &mut pictures, &colours, &font, &mut settings)? == Outcome::Exit {
+                return Ok(());
             }
         }
         let mut fe = if play {
@@ -1268,7 +1267,7 @@ fn ending_frame(g: &GameDir, st: &mut PlayState) {
         }
     }
     if e.text.len() > before {
-        st.text.text(e.text[before..].as_bytes());
+        st.text.text(&e.text.as_bytes()[before..]);
     }
     // Title still carries the lines for automation; the text window is on screen.
     st.message = e.last_lines(5).join(" | ");
@@ -2765,36 +2764,36 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
     match some {
         enh::Aid::FocusPause => {
             *aid = None;
-            return AidResult::Closed;
+            AidResult::Closed
         }
         enh::Aid::ConfirmQuit => match k {
-            Keycode::Y => return AidResult::Quit,
+            Keycode::Y => AidResult::Quit,
             Keycode::N | Keycode::Escape => {
                 *aid = None;
-                return AidResult::Closed;
+                AidResult::Closed
             }
-            _ => return AidResult::Open,
+            _ => AidResult::Open,
         },
         enh::Aid::Help => {
             if matches!(k, Keycode::Escape | Keycode::F3 | Keycode::Return) {
                 *aid = None;
                 return AidResult::Closed;
             }
-            return AidResult::Open;
+            AidResult::Open
         }
         enh::Aid::Sheet => {
             if matches!(k, Keycode::Escape | Keycode::F6 | Keycode::Return) {
                 *aid = None;
                 return AidResult::Closed;
             }
-            return AidResult::Open;
+            AidResult::Open
         }
         enh::Aid::AutoMap | enh::Aid::MiniMap => {
             if matches!(k, Keycode::Escape | Keycode::Tab | Keycode::Return) {
                 *aid = None;
                 return AidResult::Closed;
             }
-            return AidResult::Open;
+            AidResult::Open
         }
         enh::Aid::Log => {
             match k {
@@ -2808,7 +2807,7 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
                 }
                 _ => {}
             }
-            return AidResult::Open;
+            AidResult::Open
         }
         enh::Aid::Slots { chosen } => {
             match k {
@@ -2864,7 +2863,7 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
                 Keycode::Q => *chosen = 5,
                 _ => {}
             }
-            return AidResult::Open;
+            AidResult::Open
         }
         enh::Aid::Rebind { cursor, listening } => {
             if *listening {
@@ -2897,7 +2896,7 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
                 }
                 _ => {}
             }
-            return AidResult::Open;
+            AidResult::Open
         }
     }
 }

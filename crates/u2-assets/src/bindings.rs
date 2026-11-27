@@ -200,12 +200,7 @@ impl Bindings {
     /// physical key as-is).
     pub fn remap(&self, name: &str) -> Option<Action> {
         let name = name.to_ascii_lowercase();
-        for a in Action::ALL {
-            if self.get(a) == name {
-                return Some(a);
-            }
-        }
-        None
+        Action::ALL.into_iter().find(|&a| self.get(a) == name)
     }
 }
 

@@ -551,6 +551,7 @@ mod tests {
         assert_eq!(xcol, vec![(23, 0)]);
     }
 
+    #[test]
     fn status_ops_puts_labels_and_four_bcd_digits() {
         let ops = status_ops([0x04, 0x00], [0x00, 0x14], [0x00, 0x00], [0x12, 0x34], true);
         let line = |row: u8| -> String {
@@ -602,7 +603,7 @@ mod tests {
         assert_eq!(line(23), "  Zabo=03");
         // Visible label starts at column 32; columns 30-31 are the two spaces.
         let first = ops.iter().find_map(|o| match *o {
-            TextOp::Put { row: 20, col, ch, .. } if ch == b'F' => Some(col),
+            TextOp::Put { row: 20, col, ch: b'F', .. } => Some(col),
             _ => None,
         });
         assert_eq!(first, Some(STATUS_COL + 2));

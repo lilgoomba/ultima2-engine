@@ -411,8 +411,10 @@ mod tests {
         c.save(&p).unwrap();
         assert_eq!(Config::load(&p), c);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(path_from(Some("/x".into()), Some("/h".into())), Some(PathBuf::from("/x/ultima2-engine/config.toml")));
-        assert_eq!(path_from(Some("rel".into()), Some("/h".into())), Some(PathBuf::from("/h/.config/ultima2-engine/config.toml")));
+        // An absolute XDG dir wins; build it from temp_dir so it is absolute on Windows too.
+        let xdg = std::env::temp_dir();
+        assert_eq!(path_from(Some(xdg.clone()), Some("/h".into())), Some(xdg.join("ultima2-engine").join("config.toml")));
+        assert_eq!(path_from(Some("rel".into()), Some("/h".into())), Some(PathBuf::from("/h").join(".config").join("ultima2-engine").join("config.toml")));
         assert_eq!(path_from(None, None), None);
     }
 

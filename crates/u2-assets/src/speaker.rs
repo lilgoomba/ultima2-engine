@@ -352,7 +352,7 @@ mod tests {
     fn render_writes_a_non_silent_square_wave() {
         let s = render(&Effect::Beep.tones(), 22_050, 1000);
         assert!(s.len() > 1000);
-        assert!(s.iter().any(|&x| x == 1000));
-        assert!(s.iter().any(|&x| x == -1000));
+        assert!(s.contains(&1000));
+        assert!(s.contains(&-1000));
     }
 }

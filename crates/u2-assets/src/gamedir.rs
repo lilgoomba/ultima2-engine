@@ -407,7 +407,7 @@ impl GameDir {
             VideoMode::Ega => try_ega().or_else(try_cga),
             VideoMode::Cga => try_cga().or_else(try_ega),
         }
-        .ok_or_else(|| AssetError::NotFound(ega))
+        .ok_or(AssetError::NotFound(ega))
     }
 
     /// Whether this folder has the tile file for `mode`.

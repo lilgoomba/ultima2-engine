@@ -255,7 +255,7 @@ fn unquote(s: &str) -> String {
 fn parse_list(v: &str) -> Vec<String> {
     let v = v.trim();
     let inner = v.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(v);
-    inner.split(',').map(|s| unquote(s)).filter(|s| !s.is_empty()).collect()
+    inner.split(',').map(unquote).filter(|s| !s.is_empty()).collect()
 }
 
 /// Nearest-neighbour enlarge of an RGB24 picture by `k`.

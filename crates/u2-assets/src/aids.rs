@@ -139,7 +139,7 @@ pub fn automap(crawl: &Crawl, seen: &SeenSet) -> Vec<TextOp> {
     // 16×16 at columns 12..27, rows 3..18.
     for y in 0..16u8 {
         for x in 0..16u8 {
-            let ch = if x == crawl.x && y == crawl.y && crawl.level == crawl.level {
+            let ch = if x == crawl.x && y == crawl.y {
                 b'@'
             } else if !seen.has(crawl.level, x, y) {
                 b' '
