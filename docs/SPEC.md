@@ -79,8 +79,9 @@ indices and monster hit bytes use their separately documented encodings.
   sheet, hints and confirm quit) are also documented there; they are not
   part of the original and, at their defaults, do not change screens,
   timing, random numbers or `PLAYER` bytes. Save slots add only F2 / F5 / F9
-  (Q and P stay as specified below). Enhanced tilesets and music are not
-  offered yet (see the scoping note in docs/ENHANCEMENTS.md).
+  (Q and P stay as specified below). Enhanced tiles (off by default; see
+  docs/ENHANCEMENTS.md) never change this specification or a `--screenshot`
+  frame. Music is not offered yet.
 
 The game is started, after the Upgrade, via `ultima2.com`; the main
 program is `ULTIMAII.EXE`.

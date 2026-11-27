@@ -327,6 +327,12 @@ None is saved in `PLAYER`: they are kept in
 * **Smoothing** (also `--smoothing off|linear|pixel-art`): Off (default,
   hard square pixels), Linear (bilinear), or Pixel art (Scale2x / EPX to
   1280 wide, then bilinear).
+* **Tiles** (also `--tiles original|enhanced` / `--enhanced`): **Original**
+  (default) is the 16×16 EGA or CGA sheet. **Enhanced** paints the bundled
+  32×32 art pack over a 2× frame (same pictures for EGA and CGA). Shop-sign
+  letters stay original. `--screenshot` always uses Original. The pack is
+  original engine art (CC BY-SA 4.0; see `assets/enhanced/LICENSE` and
+  `CREDITS`); `--pack <dir>` can point at another folder.
 * **CRT** (also `--crt`): optional scanlines after smoothing; off by default.
   `--screenshot` never applies it.
 * **Sound** (also `--sound original|mute`, `--mute`): the original beeps, or
@@ -351,7 +357,7 @@ None is saved in `PLAYER`: they are kept in
   quit**: off until enabled under F1 → Interface (PgUp, Tab, F6, F3).
 
 Details, including which Ultima I options were left out and the deferred
-tileset and music work: [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
+music work: [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md).
 
 ## 5. What is not here yet
 
