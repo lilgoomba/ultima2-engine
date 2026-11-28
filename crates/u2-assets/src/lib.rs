@@ -63,6 +63,7 @@ pub mod doors;
 pub mod ending;
 pub mod font8x8;
 pub mod rocket;
+pub mod sfx;
 pub mod speaker;
 pub mod text;
 

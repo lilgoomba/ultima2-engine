@@ -1,0 +1,76 @@
+Enhanced sounds - sources and licence
+=====================================
+
+Every file in this folder was synthesized from scratch by a script
+(oscillators - square, pulse, triangle, saw and sine waves - plus seeded
+white noise, with filters, envelopes and echo), written in the style of a
+16-bit console sound chip. No recordings, samples, sound libraries or
+original game audio were used.
+
+Sources: the sounds marked "Ultima I" are reused from the ultima1-engine
+enhanced pack (assets/enhanced/sounds there; the same licence), some under a
+new name. The sounds marked "new" were made for ultima2-engine by
+tools/gen_enhanced_sounds.py, which regenerates them exactly.
+
+Author: the ultima1-engine and ultima2-engine contributors, 2026.
+Licence: CC-BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/),
+like the rest of the enhanced pack. Format: 22050 Hz mono 16-bit PCM WAV.
+
+Played in the enhanced sound mode (F1 -> Sound -> Enhanced, --sound
+enhanced), in place of an original PC-speaker effect (its name in
+parentheses):
+
+File                  Length  Source                     Played for
+--------------------- ------  -------------------------  ----------
+bump.wav               0.12s  Ultima I bump.wav          Invalid move!: walking into a wall, water or a blocked door (Beep)
+error.wav              0.20s  Ultima I error.wav         It's dark!, a burnt-out torch, a gremlin, strong magic, a pass (Beep)
+thud.wav               0.13s  new                        paralysis, the missing Brass Button, the plane's idle tick (Phrase0)
+trap.wav               0.65s  new                        ARGH! A trap! (Trap)
+spell_fail.wav         0.77s  Ultima I spell_fail.wav    a spell fails: No spell!, Need wand or staff!, Failed! (CastFail)
+monster_attack.wav     0.30s  Ultima I monster_attack.wav  a monster swings at you, overworld or below ground (Sweep60ac)
+cannon.wav             0.55s  new                        a ship fires its cannons (Sweep60ac after Fire Direct-)
+hit.wav                0.14s  Ultima I hit.wav           your blow lands (Hit)
+kill.wav               0.58s  Ultima I kill.wav          Minax is dead!! (Hit)
+hurt.wav               0.22s  Ultima I hurt.wav          you take damage; each knock after a trap (Protect)
+ward.wav               1.13s  new                        the Idol, the Ring or a force field saves you (Protect)
+minax_cry.wav          1.67s  new                        Minax cries out (Protect)
+force.wav              0.40s  new                        the thud after a heavy blow; a strange force (Force)
+magic.wav              1.23s  Ultima I magic.wav         magic that works: boots, cloak, missile, sleep, paralysis (Magic)
+attack.wav             0.16s  Ultima I attack.wav        you swing a weapon (Swing)
+miss.wav               0.09s  Ultima I miss.wav          your attack misses: the second swing (Swing)
+starfield.wav          0.03s  Ultima I starfield.wav     each star-field frame in space (SpaceClick)
+
+Silent in the original, played only in the enhanced sound mode (the
+footsteps and the door also obey F1 -> Sound -> Footsteps):
+
+File                  Length  Source                     Played for
+--------------------- ------  -------------------------  ----------
+step.wav               0.05s  Ultima I step.wav          a step in a town, castle, tower or dungeon
+door.wav               0.24s  new                        a step through a door
+foot_grass.wav         0.09s  Ultima I foot_grass.wav    a step on foot over grass, roads and open ground
+foot_forest.wav        0.11s  Ultima I foot_forest.wav   a step on foot through forest or swamp
+hooves.wav             0.15s  Ultima I hooves.wav        a step on a horse
+waves.wav              0.32s  Ultima I waves.wav         a move aboard a ship
+engine.wav             0.16s  Ultima I engine.wav        a step in a plane on the ground
+board.wav              0.26s  Ultima I dock.wav          boarding or leaving a horse, ship, plane or rocket
+coin.wav               0.45s  new                        gold changes hands
+time_door.wav          2.43s  new                        a time door carries you to another era
+rocket_launch.wav      2.60s  new                        the rocket lifts off
+hyperwarp.wav          0.40s  Ultima I hyperjump.wav     Hyperwarp engaged!
+landing.wav            0.95s  new                        landing on a planet
+crash.wav              0.66s  Ultima I crash.wav         a crash landing
+explosion.wav          1.10s  Ultima I explosion.wav     the rocket explodes
+plane_takeoff.wav      1.70s  new                        the plane takes off
+plane_land.wav         1.35s  new                        the plane lands
+death.wav              1.98s  Ultima I death.wav         you die
+victory.wav            2.21s  Ultima I victory.wav       Minax is slain
+
+Levels: a sound that replaces a beep is set to 0.8 of the beep's loudness
+(the RMS of the loudest 50 ms; peaks at most twice the beep amplitude); the
+footsteps and the star field are well below; the events the original leaves
+silent are quiet (0.3 to 0.45 of a beep). The files are levelled for the
+Ultima I beeps (amplitude 6000); the engine scales them to its own.
+
+Any event without a file here plays the original effect instead.
+Music is not in these WAV files. Optional original compositions are
+rendered by the engine at run time; see the root CREDITS file.

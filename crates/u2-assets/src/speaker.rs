@@ -62,6 +62,10 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Every effect the original plays (the enhanced pack maps each one).
+    pub const ALL: [Effect; 11] =
+        [Effect::Beep, Effect::Phrase0, Effect::Trap, Effect::CastFail, Effect::Sweep60ac, Effect::Hit, Effect::Protect, Effect::Force, Effect::Magic, Effect::Swing, Effect::SpaceClick];
+
     pub fn tones(self) -> Vec<Tone> {
         match self {
             Effect::Beep => vec![Tone { divisor: 0x500, ticks: 0x4000 }],
