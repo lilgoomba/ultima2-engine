@@ -2,6 +2,26 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Enhanced sound effects (2026-11-28)
+
+### Added (engine options, not original behaviour; every default is the original)
+- One F1 → Sound row cycling Original, Enhanced and Mute (config `sfx`, the
+  old `sound` key still reads; `--sound original|enhanced|mute`, `--sfx`,
+  `--mute`). Original is the default and is unchanged. Mute silences the
+  sound effects only; the music stays its own setting.
+- Enhanced sounds: a 36-file synthesized WAV pack (`assets/enhanced/sounds`,
+  CC BY-SA 4.0; 23 reused from ultima1-engine, 13 new from
+  `tools/gen_enhanced_sounds.py`). Every one of the original's eleven beeps
+  has a matching sound; footsteps, doors, boarding, gold, time doors, rocket
+  launch, hyperwarp, landing, crash, explosion, plane take-off and landing,
+  death and victory are added. Footsteps option; `--sound-demo <dir>`.
+- Tests for the mapping (exhaustive, every effect and file), the config round
+  trip and default, the options row, the mixer and the modes.
+
+### Fixed
+- The music mixer let beeps overlap; they queue one after another again,
+  as the original's (and the pre-music engine's) did.
+
 ## Engine options: F1 menu, food use, God mode, turbo, message delay (2026-11-20)
 
 ### Added (engine options, not original behaviour; every default is the original)

@@ -33,6 +33,7 @@ pub enum Row {
     Sound,
     MasterVol,
     SfxVol,
+    Footsteps,
     Music,
     MusicVol,
     Turbo,
@@ -84,7 +85,7 @@ impl Page {
     pub fn rows(self) -> &'static [Row] {
         match self {
             Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
-            Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Music, Row::MusicVol],
+            Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Footsteps, Row::Music, Row::MusicVol],
             Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
             Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit],
@@ -93,7 +94,7 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 29] = [
+pub const ROWS: [Row; 30] = [
     Row::Video,
     Row::Fullscreen,
     Row::Scaling,
@@ -103,6 +104,7 @@ pub const ROWS: [Row; 29] = [
     Row::Sound,
     Row::MasterVol,
     Row::SfxVol,
+    Row::Footsteps,
     Row::Music,
     Row::MusicVol,
     Row::Turbo,
@@ -148,6 +150,7 @@ impl Row {
             Row::Sound => "Sound",
             Row::MasterVol => "Master vol",
             Row::SfxVol => "Effects vol",
+            Row::Footsteps => "Footsteps",
             Row::Music => "Music",
             Row::MusicVol => "Music volume",
             Row::Turbo => "Turbo",
@@ -180,9 +183,10 @@ impl Row {
             Row::Aspect => "Square pixels are the original 8:5; 4:3 is CRT aspect correction.",
             Row::Smoothing => "How the enlarged picture is smoothed.",
             Row::Crt => "Scanlines and a slight glow after smoothing (never in --screenshot).",
-            Row::Sound => "The original's beeps, or silence (Ctrl-S still toggles for this run).",
+            Row::Sound => "Effects: beeps, enhanced sounds or silence. Not music.",
             Row::MasterVol => "Loudness of everything, in per cent.",
-            Row::SfxVol => "Loudness of the beeps, in per cent.",
+            Row::SfxVol => "Loudness of the beeps and enhanced sounds, in per cent.",
+            Row::Footsteps => "Steps, doors and boarding in the enhanced sounds.",
             Row::Music => "Our own music for each area, separate from the beeps.",
             Row::MusicVol => "How loud the music is (off is the Music row).",
             Row::Turbo => "Every timed wait runs four times as fast (also F4).",
@@ -288,6 +292,7 @@ impl OptionsMenu {
                 Row::Sound => q.sound = d.sound,
                 Row::MasterVol => q.master_volume = d.master_volume,
                 Row::SfxVol => q.sfx_volume = d.sfx_volume,
+                Row::Footsteps => q.footsteps = d.footsteps,
                 Row::Music => q.music = d.music,
                 Row::MusicVol => q.music_volume = d.music_volume,
                 Row::Turbo => q.turbo = d.turbo,
@@ -332,6 +337,8 @@ impl OptionsMenu {
             Row::Sound => q.sound.label().into(),
             Row::MasterVol => pct(q.master_volume),
             Row::SfxVol => pct(q.sfx_volume),
+            Row::Footsteps if q.sound != SoundMode::Enhanced => on_off(q.footsteps, "On (enh. sound)", "Off"),
+            Row::Footsteps => on_off(q.footsteps, "On", "Off"),
             Row::Music => on_off(q.music, "On", "Off"),
             Row::MusicVol => format!("{}%", q.music_volume),
             Row::Turbo => on_off(q.turbo, "On (F4)", "Off (F4)"),
@@ -427,6 +434,7 @@ impl OptionsMenu {
                     Row::Sound => self.qol.sound = qol::cycle(&SoundMode::ALL, self.qol.sound, back),
                     Row::MasterVol => Qol::cycle_volume(&mut self.qol.master_volume, back),
                     Row::SfxVol => Qol::cycle_volume(&mut self.qol.sfx_volume, back),
+                    Row::Footsteps => self.qol.footsteps ^= true,
                     Row::Music => self.qol.music ^= true,
                     Row::MusicVol => Qol::cycle_music_volume(&mut self.qol.music_volume, back),
                     Row::Turbo => self.qol.turbo ^= true,
@@ -606,8 +614,19 @@ mod tests {
         m.key(b'2');
         assert_eq!((m.page(), m.current()), (Page::Sound, Row::Sound));
         assert_eq!(m.value(Row::Sound), "Original");
+        assert_eq!(m.qol.sound, SoundMode::Original, "the default is the original");
         m.key(keys::RIGHT);
+        assert_eq!((m.qol.sound, m.value(Row::Sound).as_str()), (SoundMode::Enhanced, "Enhanced"));
+        m.key(keys::RIGHT);
+        assert_eq!((m.qol.sound, m.value(Row::Sound).as_str()), (SoundMode::Mute, "Mute"));
+        m.key(keys::RIGHT);
+        assert_eq!(m.qol.sound, SoundMode::Original, "one row cycles Original / Enhanced / Mute");
+        m.key(keys::LEFT);
         assert_eq!(m.qol.sound, SoundMode::Mute);
+        assert_eq!(m.value(Row::Footsteps), "On (enh. sound)");
+        at(&mut m, Row::Footsteps).key(b' ');
+        assert!(!m.qol.footsteps && m.value(Row::Footsteps) == "Off");
+        m.key(b' ');
         at(&mut m, Row::MasterVol).key(keys::LEFT);
         assert_eq!(m.qol.master_volume, 75);
         assert_eq!(m.value(Row::Music), "Off");

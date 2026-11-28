@@ -41,7 +41,9 @@ with SDL2, from a written specification. Linux first.
 * **Engine options (F1), not original behaviour.** As in the Ultima I
   engine, F1 opens an options menu (the game pauses): *Gameplay*: Food use
   (Full, Half, Off) and God mode (a testing cheat, also `--god`); *Speed*:
-  Turbo (also F4) and Msg delay. Every default is the original game, none
+  Turbo (also F4) and Msg delay; *Sound*: Original, Enhanced or Mute for
+  the sound effects (Mute silences the effects only, not the music, which
+  has its own row), Footsteps and Music. Every default is the original game, none
   is stored in `PLAYER`, and they are kept in
   `~/.config/ultima2-engine/config.toml`. See
   [`docs/ENHANCEMENTS.md`](docs/ENHANCEMENTS.md).

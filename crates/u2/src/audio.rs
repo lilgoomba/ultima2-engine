@@ -3,20 +3,28 @@
 //! output (Xvfb, headless smokes) stays silent and does not fail the host.
 //!
 //! Music is mixed on the audio callback (wall-clock), so turbo and other
-//! speed settings never change its tempo. Effects stay a separate layer.
+//! speed settings never change its tempo. Effects stay a separate layer:
+//! the original's beeps follow one another in a queue (as they always
+//! did); in the enhanced sound mode the pack's sounds take their places, and
+//! the silent-original events (footsteps, doors, ...) sound alongside.
 
 use sdl2::audio::{AudioCallback, AudioSpecDesired};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use u2_assets::music::{self, Player, Track};
-use u2_assets::qol::Qol;
+use u2_assets::qol::{Qol, SoundMode};
+use u2_assets::sfx::{self, Sfx, SoundPack};
 use u2_assets::speaker::{self, Effect};
 
 struct Mixer {
     music: Player,
     music_gain: f32,
-    voices: Vec<(Arc<Vec<i16>>, usize)>,
+    /// Sounds that sound alongside the rest.
+    voices: Vec<(Sfx, Arc<Vec<i16>>, usize)>,
+    /// The beeps (or their enhanced stand-ins), one after another.
+    seq: VecDeque<Arc<Vec<i16>>>,
+    seq_pos: usize,
     sfx_gain: f32,
 }
 
@@ -26,7 +34,16 @@ impl AudioCallback for Mixer {
     fn callback(&mut self, out: &mut [i16]) {
         for dst in out.iter_mut() {
             let mut acc = (self.music.sample() as f32 * self.music_gain) as i32;
-            for (s, p) in &mut self.voices {
+            while let Some(front) = self.seq.front() {
+                if let Some(&x) = front.get(self.seq_pos) {
+                    acc += (f32::from(x) * self.sfx_gain) as i32;
+                    self.seq_pos += 1;
+                    break;
+                }
+                self.seq.pop_front();
+                self.seq_pos = 0;
+            }
+            for (_, s, p) in &mut self.voices {
                 if let Some(&x) = s.get(*p) {
                     acc += (f32::from(x) * self.sfx_gain) as i32;
                     *p += 1;
@@ -34,7 +51,7 @@ impl AudioCallback for Mixer {
             }
             *dst = acc.clamp(-32767, 32767) as i16;
         }
-        self.voices.retain(|(s, p)| *p < s.len());
+        self.voices.retain(|(_, s, p)| *p < s.len());
     }
 }
 
@@ -55,6 +72,13 @@ pub struct Speaker {
     after_sting: Option<Track>,
     /// False for `--screenshot` and other non-interactive runs.
     interactive: bool,
+    /// Sound: Original, Enhanced or Mute (Mute also reaches `gain`).
+    mode: SoundMode,
+    /// The Footsteps option.
+    footsteps: bool,
+    /// Where the enhanced sounds are, loaded when first wanted.
+    sounds_dir: Option<std::path::PathBuf>,
+    pack: Option<Arc<SoundPack>>,
 }
 
 impl Speaker {
@@ -72,6 +96,10 @@ impl Speaker {
                 sting: None,
                 after_sting: None,
                 interactive: true,
+                mode: SoundMode::Original,
+                footsteps: true,
+                sounds_dir: None,
+                pack: None,
             },
             None => Self {
                 device: None,
@@ -85,7 +113,36 @@ impl Speaker {
                 sting: None,
                 after_sting: None,
                 interactive: true,
+                mode: SoundMode::Original,
+                footsteps: true,
+                sounds_dir: None,
+                pack: None,
             },
+        }
+    }
+
+    /// Where `<event>.wav` files for the enhanced mode are.
+    pub fn set_sounds_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.sounds_dir = dir;
+        self.pack = None;
+    }
+
+    /// Apply the Sound, Footsteps and volume settings.
+    pub fn set_sound(&mut self, qol: &Qol) {
+        self.gain = qol.sfx_gain();
+        self.footsteps = qol.footsteps;
+        self.mode = qol.sound;
+        if self.mode == SoundMode::Enhanced && self.pack.is_none() && self.device.is_some() {
+            if let Some(dir) = &self.sounds_dir {
+                let p = SoundPack::load(dir, self.sample_rate);
+                for w in &p.warnings {
+                    eprintln!("enhanced sounds: {w}");
+                }
+                if p.clips.is_empty() {
+                    eprintln!("enhanced sounds: none found in {}; using the original beeps", dir.display());
+                }
+                self.pack = Some(Arc::new(p));
+            }
         }
     }
 
@@ -104,25 +161,73 @@ impl Speaker {
         if !self.enabled {
             return;
         }
-        for e in speaker::effects_for(message, combat_hit) {
-            self.play(e);
+        let effects = speaker::effects_for(message, combat_hit);
+        if self.mode == SoundMode::Enhanced {
+            for (e, s) in effects.iter().zip(sfx::sequence(message, &effects)) {
+                self.play_enhanced(s, Some(*e));
+            }
+        } else {
+            for e in effects {
+                self.play(e);
+            }
         }
     }
 
+    /// One of the original's effects: the beep, or in the enhanced sound mode
+    /// the pack's sound for it (the beep if the pack has none).
     pub fn play(&mut self, effect: Effect) {
+        if self.mode == SoundMode::Enhanced {
+            self.play_enhanced(Sfx::for_effect(effect), Some(effect));
+        } else {
+            self.play_beep(effect);
+        }
+    }
+
+    /// An event the original leaves silent: heard in the enhanced sound mode only.
+    pub fn play_sfx(&mut self, s: Sfx) {
+        if self.mode != SoundMode::Enhanced || (s.is_footstep() && !self.footsteps) {
+            return;
+        }
+        self.play_enhanced(s, None);
+    }
+
+    fn play_enhanced(&mut self, s: Sfx, beep: Option<Effect>) {
+        if !self.enabled || self.gain <= 0.0 {
+            return;
+        }
+        let Some(clip) = self.pack.as_ref().and_then(|p| p.get(s)).cloned() else {
+            if let Some(e) = beep {
+                self.play_beep(e);
+            }
+            return;
+        };
+        let g = self.gain;
+        let samples: Vec<i16> = if (g - 1.0).abs() > 0.001 { clip.iter().map(|&x| (f32::from(x) * g) as i16).collect() } else { clip.to_vec() };
+        let buf = Arc::new(samples);
+        let Some(dev) = self.device.as_mut() else { return };
+        let mut m = dev.lock();
+        if s.queued() {
+            m.seq.push_back(buf);
+        } else {
+            // A step or the star field restarts rather than stacking.
+            m.voices.retain(|(v, _, _)| *v != s);
+            m.voices.push((s, buf, 0));
+        }
+    }
+
+    fn play_beep(&mut self, effect: Effect) {
         if !self.enabled || self.gain <= 0.0 {
             return;
         }
         let Some(dev) = self.device.as_mut() else { return };
-        let mut samples = speaker::render(&effect.tones(), self.sample_rate, 8_000);
+        let mut samples = speaker::render(&effect.tones(), self.sample_rate, sfx::BEEP_AMP);
         if (self.gain - 1.0).abs() > 0.001 {
             let g = self.gain;
             for s in &mut samples {
                 *s = (*s as f32 * g) as i16;
             }
         }
-        let buf = Arc::new(samples);
-        dev.lock().voices.push((buf, 0));
+        dev.lock().seq.push_back(Arc::new(samples));
     }
 
     /// Play `t` once, then switch to `then` (or silence).
@@ -245,11 +350,13 @@ impl Speaker {
 fn try_open(sdl: &sdl2::Sdl) -> Option<(sdl2::AudioSubsystem, sdl2::audio::AudioDevice<Mixer>, u32)> {
     let open = |audio: &sdl2::AudioSubsystem| {
         let desired = AudioSpecDesired { freq: Some(44_100), channels: Some(1), samples: Some(512) };
-        audio.open_playback(None, &desired, |spec| Mixer { music: Player::new(spec.freq as u32), music_gain: 0.0, voices: Vec::new(), sfx_gain: 1.0 }).ok().map(|dev| {
-            let rate = dev.spec().freq as u32;
-            dev.resume();
-            (rate, dev)
-        })
+        audio.open_playback(None, &desired, |spec| Mixer { music: Player::new(spec.freq as u32), music_gain: 0.0, voices: Vec::new(), seq: VecDeque::new(), seq_pos: 0, sfx_gain: 1.0 }).ok().map(
+            |dev| {
+                let rate = dev.spec().freq as u32;
+                dev.resume();
+                (rate, dev)
+            },
+        )
     };
     if let Ok(audio) = sdl.audio() {
         if let Some((rate, q)) = open(&audio) {
@@ -282,7 +389,73 @@ mod tests {
         let mut on = q;
         on.music = true;
         assert!(on.music_gain() > 0.0);
+        // Mute is the sound effects only: the music is its own setting.
         on.sound = SoundMode::Mute;
-        assert_eq!(on.music_gain(), 0.0);
+        assert!(on.music_gain() > 0.0);
+        assert_eq!(on.sfx_gain(), 0.0);
+    }
+
+    #[test]
+    fn the_mixer_queues_beeps_and_overlaps_the_rest() {
+        let mut m = Mixer { music: Player::new(44_100), music_gain: 0.0, voices: Vec::new(), seq: VecDeque::new(), seq_pos: 0, sfx_gain: 1.0 };
+        m.seq.push_back(Arc::new(vec![100; 4]));
+        m.seq.push_back(Arc::new(vec![200; 4]));
+        m.voices.push((Sfx::Step, Arc::new(vec![1; 3]), 0));
+        let mut out = [0i16; 10];
+        m.callback(&mut out);
+        // The two beeps play one after the other; the step is added alongside.
+        assert_eq!(out, [101, 101, 101, 100, 200, 200, 200, 200, 0, 0]);
+        assert!(m.seq.is_empty() && m.voices.is_empty());
+    }
+
+    /// Lengths of what is queued and sounding, from a real (dummy-driver) device.
+    fn queued(s: &mut Speaker) -> (Vec<usize>, usize) {
+        let m = s.device.as_mut().expect("the dummy driver opens").lock();
+        (m.seq.iter().map(|c| c.len()).collect(), m.voices.len())
+    }
+
+    #[test]
+    fn modes_choose_original_enhanced_or_silent() {
+        let Ok(sdl) = sdl2::init() else { return };
+        let mut s = Speaker::open(&sdl);
+        let Some(dev) = &s.device else { return };
+        dev.pause(); // nothing is consumed while the test counts
+        s.set_sounds_dir(Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/enhanced/sounds")));
+        let q = |m| Qol { sound: m, ..Qol::default() };
+        let trap = |s: &mut Speaker| s.play_turn("ARGH! A trap!", None);
+
+        // Original (the default): the beeps, in order, nothing for the silent events.
+        s.set_sound(&q(SoundMode::Original));
+        trap(&mut s);
+        s.play_sfx(Sfx::Step);
+        let (original, voices) = queued(&mut s);
+        assert_eq!(original.len(), speaker::effects_for("ARGH! A trap!", None).len());
+        assert_eq!(voices, 0);
+
+        // Enhanced: the same count in the same order, plus a step beside them.
+        s.device.as_mut().unwrap().lock().seq.clear();
+        s.set_sound(&q(SoundMode::Enhanced));
+        trap(&mut s);
+        s.play_sfx(Sfx::Step);
+        s.play_sfx(Sfx::Step);
+        let (enhanced, voices) = queued(&mut s);
+        assert_eq!(enhanced.len(), original.len());
+        assert_ne!(enhanced, original, "other sounds");
+        assert_eq!(voices, 1, "a repeated step restarts instead of stacking");
+        // Footsteps off: no step, but the rest stays.
+        s.device.as_mut().unwrap().lock().voices.clear();
+        s.set_sound(&Qol { sound: SoundMode::Enhanced, footsteps: false, ..Qol::default() });
+        s.play_sfx(Sfx::Step);
+        s.play_sfx(Sfx::Coin);
+        assert_eq!(queued(&mut s).1, 1);
+
+        // Mute: nothing more is queued.
+        s.device.as_mut().unwrap().lock().seq.clear();
+        s.device.as_mut().unwrap().lock().voices.clear();
+        s.set_sound(&q(SoundMode::Mute));
+        trap(&mut s);
+        s.play_sfx(Sfx::Coin);
+        assert_eq!(queued(&mut s), (vec![], 0));
+        assert_eq!(s.gain, 0.0);
     }
 }

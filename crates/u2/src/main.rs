@@ -64,6 +64,8 @@ struct Args {
     music: bool,
     /// `--music-demo <path>`: write each track (and a short medley) as WAV and exit.
     music_demo: Option<PathBuf>,
+    /// `--sound-demo <dir>`: write every enhanced sound and a review reel, then exit.
+    sound_demo: Option<PathBuf>,
 }
 
 const USAGE: &str = "\
@@ -112,8 +114,11 @@ OPTIONS:
     --tiles <set>         Alias for --video original|enhanced
     --enhanced            Same as --video enhanced
     --pack <dir>          Enhanced-tile pack (directory with manifest.toml)
-    --sound <mode>        original or mute (also F1 → Sound)
+    --sound <mode>        Sound effects: original (default), enhanced or mute (also F1 → Sound).
+                          Mute silences the effects only; the music is its own setting (--music)
+    --sfx <mode>          Same as --sound
     --mute                Same as --sound mute
+    --sound-demo <dir>    Write every enhanced sound and a review reel (WAV) and exit
     --music               Enable the engine's area music for this run (also F1 → Sound)
     --music-demo <path>   Write each track and a short medley as WAV and exit
     --portable            Keep config next to the AppImage or binary
@@ -152,6 +157,7 @@ fn parse_args() -> Result<Args, String> {
         pack: None,
         music: false,
         music_demo: None,
+        sound_demo: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -183,10 +189,11 @@ fn parse_args() -> Result<Args, String> {
             "--god" => a.god = true,
             "--crt" => a.crt = true,
             "--mute" => a.sound = Some(SoundMode::Mute),
-            "--sound" => {
-                let v = val("--sound")?;
-                a.sound = Some(SoundMode::parse(&v).ok_or("--sound wants original or mute")?);
+            "--sound" | "--sfx" => {
+                let v = val(arg.as_str())?;
+                a.sound = Some(SoundMode::parse(&v).ok_or("--sound wants original, enhanced or mute")?);
             }
+            "--sound-demo" => a.sound_demo = Some(val("--sound-demo")?.into()),
             "--portable" => a.portable = true,
             "--enhanced" => a.tiles = Some(Tileset::Enhanced),
             "--tiles" => {
@@ -879,7 +886,16 @@ fn pad_keycode(button: sdl2::controller::Button) -> Option<Keycode> {
 fn apply_sound(speaker: &mut audio::Speaker, qol: &Qol) {
     // Mute and volume go through gain only, so Ctrl-S (`enabled`) still
     // works when Sound is Original and is not stuck off after leaving Mute.
-    speaker.gain = qol.sfx_gain();
+    // Mute is the effects only: the music has its own setting.
+    speaker.set_sound(qol);
+}
+
+/// The enhanced sounds folder: `<pack>/sounds` of `--pack`, else the bundled one.
+fn find_sounds_dir(explicit: Option<&Path>) -> Option<PathBuf> {
+    let exe = exe_dir();
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    let has = |d: &Path| d.join("sounds").is_dir().then(|| u2_assets::sfx::sounds_dir(d));
+    explicit.and_then(&has).or_else(|| enhanced::find_pack_dir(None, exe.as_deref(), appdir.as_deref()).and_then(|d| has(&d)))
 }
 
 fn play_track(st: &PlayState) -> Option<Track> {
@@ -919,6 +935,43 @@ fn write_music_demo(path: &Path) -> Result<(), String> {
     std::fs::write(&mpath, music::encode_wav(RATE, &medley)).map_err(|e| format!("{}: {e}", mpath.display()))?;
     let secs = medley.len() as f32 / RATE as f32;
     println!("wrote medley ({secs:.1}s) {}", mpath.display());
+    Ok(())
+}
+
+/// `--sound-demo <dir>`: each enhanced sound as `<event>.wav`, the original's
+/// beeps as `original-<effect>.wav`, a review reel `sfx-demo.wav` (every event:
+/// original, then enhanced) and `sfx-demo.txt` listing it.
+fn write_sound_demo(dir: &Path, pack: Option<&Path>) -> Result<(), String> {
+    use u2_assets::sfx::{self, Sfx, SoundPack};
+    const RATE: u32 = 44_100;
+    let src = find_sounds_dir(pack).ok_or("no enhanced sounds folder found (assets/enhanced/sounds)")?;
+    let p = SoundPack::load(&src, RATE);
+    for w in &p.warnings {
+        eprintln!("enhanced sounds: {w}");
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let put = |name: String, s: &[i16]| -> Result<(), String> {
+        let f = dir.join(name);
+        std::fs::write(&f, sfx::encode_wav(RATE, s)).map_err(|e| format!("{}: {e}", f.display()))
+    };
+    for s in Sfx::ALL {
+        match p.get(s) {
+            Some(c) => {
+                put(format!("{}.wav", s.name()), c)?;
+                println!("wrote {}.wav — {}", s.name(), s.describe());
+            }
+            None => println!("missing {}.wav — {}", s.name(), s.describe()),
+        }
+    }
+    for e in u2_assets::speaker::Effect::ALL {
+        put(format!("original-{e:?}.wav").to_lowercase(), &u2_assets::speaker::render(&e.tones(), RATE, sfx::BEEP_AMP))?;
+    }
+    let (reel, lines) = sfx::demo_reel(&p);
+    put("sfx-demo.wav".into(), &reel)?;
+    let list = lines.join("\n") + "\n";
+    std::fs::write(dir.join("sfx-demo.txt"), &list).map_err(|e| format!("sfx-demo.txt: {e}"))?;
+    print!("{list}");
+    println!("wrote sfx-demo.wav ({:.1}s) in {}", reel.len() as f32 / RATE as f32, dir.display());
     Ok(())
 }
 
@@ -1245,6 +1298,8 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     // 40-pixel (rows 20..=24) text window, making a 320×200 screen.
     let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale, &settings)?;
     ui.speaker.set_interactive(a.screenshot.is_none());
+    // --screenshot never plays anything, and ignores the sound setting.
+    ui.speaker.set_sounds_dir(if a.screenshot.is_none() { find_sounds_dir(a.pack.as_deref()) } else { None });
     apply_sound(&mut ui.speaker, &settings.qol);
     // Testing overrides (--map, --start, --screenshot) go straight to play.
     let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
@@ -1485,6 +1540,7 @@ fn apply_play(spk: &mut audio::Speaker, g: &GameDir, st: &mut PlayState, r: Turn
     }
     if won {
         spk.play_sting(Track::Victory, Some(Track::Ending));
+        spk.play_sfx(u2_assets::sfx::Sfx::Victory);
     }
     for e in st.pending_effects.drain(..) {
         spk.play(e);
@@ -2003,6 +2059,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut held_dir: Option<enh::RepeatState> = None;
     apply_sound(speaker, &settings.qol);
     speaker.set_interactive(a.screenshot.is_none());
+    let mut sfx_snap: Option<u2_assets::sfx::Snap> = None;
     loop {
         let paused = menu.is_some() || aid.is_some();
         pulse_music(speaker, &settings.qol, play_track(&st), paused);
@@ -2022,6 +2079,24 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         }
         st.god_mode = q.god_mode;
         st.food.mode = q.food_use;
+        // The enhanced sounds for what the game did since the last look (the
+        // original is silent for them; nothing here runs unless Sound is Enhanced).
+        if q.sound == SoundMode::Enhanced {
+            for m in &st.exe_messages {
+                if let Some(s) = u2_assets::sfx::for_exe_message(*m) {
+                    speaker.play_sfx(s);
+                }
+            }
+            let now = u2_assets::sfx::Snap::of(&st);
+            if let Some(prev) = &sfx_snap {
+                for s in u2_assets::sfx::events(prev, &now, q.footsteps) {
+                    speaker.play_sfx(s);
+                }
+            }
+            sfx_snap = Some(now);
+        } else {
+            sfx_snap = None;
+        }
         drain_exe_messages(&mut st, &exe, &mut log, &mut line_open);
         if st.play_line_done && st.pending.is_none() && st.ending.is_none() {
             if st.text.col != st.text.left {
@@ -2979,6 +3054,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(dir) = &args.sound_demo {
+        return match write_sound_demo(dir, args.pack.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(path) = &args.music_demo {
         return match write_music_demo(path) {
             Ok(()) => ExitCode::SUCCESS,

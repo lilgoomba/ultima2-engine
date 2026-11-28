@@ -64,9 +64,10 @@ the original's.
 | Video | Aspect | **Square**, 4:3 | `aspect = "square" \| "4:3"` |
 | Video | Smoothing | **Off**, Linear, Pixel art | `smoothing = "off" \| "linear" \| "pixel-art"` |
 | Video | CRT | **Off**, On | `crt = false \| true` |
-| Sound | Sound | **Original**, Mute | `sound = "original" \| "mute"` |
+| Sound | Sound | **Original**, Enhanced, Mute | `sfx = "original" \| "enhanced" \| "mute"` (alias `sound`) |
 | Sound | Master vol | **100%**, 75, 50, 25, Mute | `master_volume = 100 \| 75 \| 50 \| 25 \| 0` |
 | Sound | Effects vol | **100%**, 75, 50, 25, Mute | `sfx_volume = 100 \| 75 \| 50 \| 25 \| 0` |
+| Sound | Footsteps | **On** (heard in Enhanced sound only), Off | `footsteps = true \| false` |
 | Sound | Music | **Off**, On | `music = false \| true` |
 | Sound | Music volume | 10% … **50%** … 100% (steps of 10) | `music_volume = 10 \| 20 \| … \| 100` |
 | Gameplay | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
@@ -96,7 +97,7 @@ display for one run (Enhanced is the pack drawn over EGA), `--scale N` is the st
 3, a 960×600 window), `--fullscreen` turns fullscreen on for one run,
 `--smoothing off|linear|pixel-art` chooses smoothing for one run (as Ultima I;
 `--smoothing off` leaves the file's choice), `--crt` turns the CRT filter
-on for one run, and `--sound original|mute` / `--mute` set the speaker.
+on for one run, and `--sound original|enhanced|mute` (alias `--sfx`) / `--mute` set the sound effects (`--sound-demo <dir>` writes the sounds and a review reel).
 `--tiles original|enhanced` and `--enhanced` are aliases for `--video`,
 `--pack <dir>` points at a pack with `manifest.toml`, and
 `--screenshot` ignores the config file and `--smoothing` / `--crt` /
@@ -177,12 +178,21 @@ puts the display back to EGA when those tiles are present.
 The original's PC-speaker beeps, already played asynchronously so they
 never freeze the game.
 
-* **Sound**: **Original** (default) plays the measured tones. **Mute**
-  (also `--mute` / `--sound mute`) silences them for the run, separately
-  from the original's Ctrl-S toggle (which still works when Sound is
-  Original). The values `enhanced` and `wav` are accepted as aliases of
-  Original until an optional sound pack exists; they do not change
-  playback.
+* **Sound** — one row cycling **Original** (default), **Enhanced**,
+  **Mute** (the config key is `sfx`; the older `sound` still reads).
+  **Original** plays the measured PC-speaker tones, byte for byte as
+  before. **Enhanced** plays the sound pack (`assets/enhanced/sounds`, found
+  next to the tile pack or via `--pack`; the beeps return for any
+  sound the pack lacks, or when no pack is found). **Mute** silences the
+  sound *effects* only, separately from the original's Ctrl-S toggle (which
+  still works when Sound is Original or Enhanced); the **music is its own
+  setting** (Music below) and is not affected by Mute. The values `on`, `beeps` and
+  `speaker` read as Original and `off`, `silent` and `none` as Mute.
+  `--screenshot` ignores the setting and stays Original.
+* **Footsteps**: **On** (default). In Enhanced sound only, plays steps
+  (grass, forest, town and dungeon floors, hooves on a horse, waves on a
+  ship, an engine on a plane on the ground) and doors. It has no effect in
+  Original or Mute, where those moves stay silent as in the game.
 * **Master vol** and **Effects vol**: 100% (default), 75, 50, 25 or Mute
   (0). The two percentages multiply. A coarser ladder than Ultima I's
   10% steps, covering the same 0–100 range.
@@ -343,13 +353,13 @@ Example:
 turbo = true   # every timed wait 4x shorter (also F4)
 food_use = "half"   # original | half | off
 crt = true   # scanlines after smoothing (also --crt)
-sound = "mute"
+sfx = "mute"   # original | enhanced | mute (alias sound)
 ```
 
 `--screenshot` runs never read or write the file, so a rendered frame is
 always the original's. `--god` turns God mode on for the run.
 `--mode` / `--video`, `--fullscreen`, `--smoothing`, `--crt`, `--tiles`,
-`--enhanced`, `--pack`, `--sound`, `--mute` and `--music` apply for the run; a later F1 or Alt+Enter change is saved
+`--enhanced`, `--pack`, `--sound` / `--sfx`, `--mute` and `--music` apply for the run; a later F1 or Alt+Enter change is saved
 as usual. `--smoothing off` does not override a file that already has
 Linear or Pixel art (as Ultima I). `--screenshot` ignores the config,
 including music, CRT and Enhanced tiles.
@@ -420,6 +430,47 @@ Earth era's overworld (Pangea, 1423 B.C., 1990 A.D., Aftermath, Time
 of Legends); galactic wilderness; towns; castles; towers and dungeons;
 space; a time-door sting when an era is crossed; Minax's lair (MAPX03);
 a victory sting and an ending processional; and a death sting. See
-CREDITS for titles. Footsteps and an enhanced sound pack are still
-not offered; `sound = "enhanced"` / `"wav"` remain aliases of
-Original and do not change the beeps.
+CREDITS for titles. Music is independent of the Sound setting: Mute
+silences the effects only, and Music has its own row.
+
+## Enhanced sound effects
+
+F1 → Sound → **Enhanced** (or `--sound enhanced`) replaces each of the
+original's eleven PC-speaker effects with a matching sound, in the same
+order and count so the timing is the game's, and adds quiet sounds for
+events the original leaves silent. Like Ultima I's pack it is
+asset-based: one 22050 Hz mono WAV per event in `assets/enhanced/sounds`
+(CC BY-SA 4.0; see `assets/enhanced/sounds/CREDITS`), 23 reused from the
+ultima1-engine pack and 13 new ones made by `tools/gen_enhanced_sounds.py`
+(numpy, deterministic). The sounds that replace a beep are levelled to 0.8
+of its loudness; the ones for silent events are quiet. Master and effects
+volume apply to Original and Enhanced alike. Nothing is played in
+`--screenshot` runs, which stay Original.
+
+| Event (original effect) | Enhanced sound |
+|---|---|
+| Invalid move! (Beep) | `bump` |
+| It's dark!, burnt-out torch, gremlin, pass (Beep) | `error` |
+| Paralysed, missing Brass Button, plane idle tick (Phrase0) | `thud` |
+| ARGH! A trap! (Trap) | `trap` |
+| A spell fails (CastFail) | `spell_fail` |
+| A monster swings at you (Sweep60ac) | `monster_attack` |
+| A ship fires (Sweep60ac after Fire) | `cannon` |
+| Your blow lands (Hit) | `hit` (`kill` for Minax is dead!!) |
+| You take damage (Protect) | `hurt` |
+| The Idol, Ring or force field saves you (Protect) | `ward` (`minax_cry` for Minax cries out) |
+| Heavy blow, strange force (Force) | `force` |
+| Magic that works (Magic) | `magic` |
+| You swing (Swing) | `attack` (`miss` for the second swing) |
+| Each star-field frame (SpaceClick) | `starfield` (restarts, never queues) |
+| Steps (silent) | `step` (towns, dungeons), `foot_grass`, `foot_forest`, `hooves`, `waves`, `engine` |
+| A door (silent) | `door` |
+| Boarding a horse, ship, plane or rocket (silent) | `board` |
+| Gold changes hands (silent) | `coin` |
+| A time door (silent) | `time_door` |
+| Rocket launch / Hyperwarp engaged! / landing / crash / explosion (silent) | `rocket_launch` / `hyperwarp` / `landing` / `crash` / `explosion` |
+| Plane take-off / landing (silent) | `plane_takeoff` / `plane_land` |
+| You die / Minax is slain (silent) | `death` / `victory` |
+
+`--sound-demo <dir>` writes every sound, each original effect, and an
+Original-then-Enhanced review reel.

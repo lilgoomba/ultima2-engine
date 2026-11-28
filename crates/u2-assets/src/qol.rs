@@ -284,34 +284,38 @@ pub const MESSAGE_DELAYS: [u8; 4] = [100, 50, 25, 0];
 /// How much turbo divides every wait by (as Ultima I).
 pub const TURBO: f64 = 4.0;
 
-/// PC-speaker effects: the original's beeps, or silence. An enhanced
-/// sound pack is not offered yet (see docs/ENHANCEMENTS.md).
+/// How sound effects are played: the original's PC-speaker beeps, the
+/// engine's enhanced sound pack (`sfx.rs`; the beeps where the pack has no
+/// sound), or silence. It never touches music, which is its own setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SoundMode {
     #[default]
     Original,
+    Enhanced,
     Mute,
 }
 
 impl SoundMode {
-    pub const ALL: [SoundMode; 2] = [SoundMode::Original, SoundMode::Mute];
+    /// The order the F1 row cycles in (as the Ultima I engine).
+    pub const ALL: [SoundMode; 3] = [SoundMode::Original, SoundMode::Enhanced, SoundMode::Mute];
     pub fn as_str(self) -> &'static str {
         match self {
             SoundMode::Original => "original",
+            SoundMode::Enhanced => "enhanced",
             SoundMode::Mute => "mute",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             SoundMode::Original => "Original",
+            SoundMode::Enhanced => "Enhanced",
             SoundMode::Mute => "Mute",
         }
     }
     pub fn parse(s: &str) -> Option<SoundMode> {
         match s.trim().to_ascii_lowercase().as_str() {
             "original" | "on" | "beeps" | "speaker" => Some(SoundMode::Original),
-            // Reserved for a later pack; behaves as Original until then.
-            "enhanced" | "wav" => Some(SoundMode::Original),
+            "enhanced" | "wav" | "pack" => Some(SoundMode::Enhanced),
             "mute" | "off" | "silent" | "none" => Some(SoundMode::Mute),
             _ => None,
         }
@@ -392,6 +396,9 @@ pub struct Qol {
     pub master_volume: u8,
     /// Effects' loudness (the original's beeps), in per cent.
     pub sfx_volume: u8,
+    /// Footsteps, doors and other movement sounds in the enhanced sound mode
+    /// (the original is silent there; nothing is heard in Original or Mute).
+    pub footsteps: bool,
     /// The engine's own area music (off by default; never in the save).
     pub music: bool,
     /// Music loudness, in per cent (10..=100 in steps of 10; default 50).
@@ -431,6 +438,7 @@ impl Default for Qol {
             sound: SoundMode::Original,
             master_volume: 100,
             sfx_volume: 100,
+            footsteps: true,
             music: false,
             music_volume: 50,
             confirm_quit: false,
@@ -511,9 +519,10 @@ impl Qol {
         *field = cycle(&MUSIC_VOLUMES, *field, back);
     }
 
-    /// Combined music gain in 0..=1 (mute, music off, or a zero master is silence).
+    /// Combined music gain in 0..=1 (music off or a zero master is silence).
+    /// Sound: Mute silences the effects only; music is its own setting.
     pub fn music_gain(&self) -> f32 {
-        if self.sound == SoundMode::Mute || !self.music || self.master_volume == 0 || self.music_volume == 0 {
+        if !self.music || self.master_volume == 0 || self.music_volume == 0 {
             0.0
         } else {
             (f32::from(self.master_volume) / 100.0) * (f32::from(self.music_volume) / 100.0)
@@ -637,7 +646,7 @@ mod tests {
         assert!(!q.repeat && q.repeat_delay == 250 && q.repeat_rate == 0 && !q.gamepad);
         assert_eq!(q.sound, SoundMode::Original);
         assert_eq!((q.master_volume, q.sfx_volume), (100, 100));
-        assert!(!q.music && q.music_volume == 50);
+        assert!(!q.music && q.music_volume == 50 && q.footsteps);
         assert!(!q.confirm_quit, "Esc still quits immediately");
         assert_eq!(q.sfx_gain(), 1.0);
         assert_eq!(q.music_gain(), 0.0);
@@ -806,7 +815,8 @@ mod tests {
         assert_eq!(q.scaled_at(d, Wait::Poll, true), Duration::from_millis(50));
         assert_eq!(q.scaled(d, Wait::Poll), d, "non-space waits stay the same");
         assert!(q.faster());
-        assert_eq!(SoundMode::parse("enhanced"), Some(SoundMode::Original));
+        assert_eq!(SoundMode::parse("enhanced"), Some(SoundMode::Enhanced));
+        assert_eq!(SoundMode::parse("wav"), Some(SoundMode::Enhanced));
         assert_eq!(SoundMode::parse("mute"), Some(SoundMode::Mute));
         q.cycle_repeat_delay(false);
         assert_eq!(q.repeat_delay, 400);
@@ -828,7 +838,10 @@ mod tests {
         q.master_volume = 50;
         assert!((q.music_gain() - 0.4).abs() < 1e-6);
         q.sound = SoundMode::Mute;
-        assert_eq!(q.music_gain(), 0.0);
+        assert!((q.music_gain() - 0.4).abs() < 1e-6, "Mute silences the effects, not the music");
+        assert_eq!(q.sfx_gain(), 0.0);
+        q.sound = SoundMode::Enhanced;
+        assert!(q.sfx_gain() > 0.0 && (q.sfx_gain() - 0.5 * 1.0).abs() < 1e-6);
         q.sound = SoundMode::Original;
         Qol::cycle_music_volume(&mut q.music_volume, false);
         assert_eq!(q.music_volume, 90);

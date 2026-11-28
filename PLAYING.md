@@ -336,9 +336,21 @@ None is saved in `PLAYER`: they are kept in
   another folder.
 * **CRT** (also `--crt`): optional scanlines after smoothing; off by default.
   `--screenshot` never applies it.
-* **Sound** (also `--sound original|mute`, `--mute`): the original beeps, or
-  silence. Master and effects volume are 100% by default (steps of 25%).
-  Mute also silences the music.
+* **Sound** (also `--sound original|enhanced|mute`, `--sfx`, `--mute`; one
+  F1 → Sound row cycling Original, Enhanced, Mute): the sound effects.
+  **Original** (default) is the game's PC-speaker beeps, exactly as before.
+  **Enhanced** plays a small pack of synthesized sounds in their place for
+  every beep the game makes (blocked moves, swings and hits, damage,
+  spells, traps, cannons, Minax) and adds quiet sounds for what the original
+  leaves silent: footsteps, doors, boarding, gold, time doors, rocket
+  launch, hyperwarp, landing, crash, explosion, plane take-off and landing,
+  death and victory. **Mute** silences the sound effects only; the music is
+  its own setting (see Music) and keeps playing. Master and effects volume
+  (100% by default, steps of 25%) apply to Original and Enhanced alike.
+  **Footsteps** (default on) is a Sound-page option for the movement
+  sounds in Enhanced. `--sound-demo <dir>` writes every enhanced sound and
+  an Original-then-Enhanced review reel as WAV and exits. `--screenshot`
+  always stays Original. The old config key `sound` still works.
 * **Music** (also `--music`): the engine's own area music, off by default,
   as a layer over the beeps. Music volume defaults to 50% (steps of 10%).
   F1 → Sound turns it on. `--screenshot` never plays it, and it is not

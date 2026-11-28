@@ -134,7 +134,10 @@ impl Config {
             s += &format!("crt = {}   # scanlines after smoothing (also --crt)\n", q.crt);
         }
         if q.sound != d.sound {
-            s += &format!("sound = \"{}\"   # original | mute (also --sound / --mute)\n", q.sound.as_str());
+            s += &format!("sfx = \"{}\"   # sound effects: original | mute | enhanced (alias sound; also --sound / --mute)\n", q.sound.as_str());
+        }
+        if q.footsteps != d.footsteps {
+            s += &format!("footsteps = {}   # movement sounds in enhanced sound\n", q.footsteps);
         }
         if q.master_volume != d.master_volume {
             s += &format!("master_volume = {}   # per cent: 0 | 25 | 50 | 75 | 100\n", q.master_volume);
@@ -258,7 +261,8 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "smoothing" => Smoothing::parse(v).map(|x| q.smoothing = x).ok_or("off, linear or pixel-art"),
         "tiles" | "tileset" => Tileset::parse(v).map(|x| q.tileset = x).ok_or("original or enhanced"),
         "crt" => flag(v).map(|b| q.crt = b),
-        "sound" => SoundMode::parse(v).map(|x| q.sound = x).ok_or("original or mute"),
+        "sfx" | "sound" => SoundMode::parse(v).map(|x| q.sound = x).ok_or("original, mute or enhanced"),
+        "footsteps" => flag(v).map(|b| q.footsteps = b),
         "master_volume" => parse_step(v, &VOLUMES).map(|n| q.master_volume = n).ok_or("0, 25, 50, 75 or 100"),
         "sfx_volume" | "effects_volume" => parse_step(v, &VOLUMES).map(|n| q.sfx_volume = n).ok_or("0, 25, 50, 75 or 100"),
         "music" => flag(v).map(|b| q.music = b),
@@ -359,6 +363,8 @@ mod tests {
             "tileset",
             "crt",
             "sound",
+            "sfx",
+            "footsteps",
             "master_volume",
             "sfx_volume",
             "music",
@@ -536,7 +542,7 @@ mod tests {
         for needle in [
             "crt = true",
             "video = \"enhanced\"",
-            "sound = \"mute\"",
+            "sfx = \"mute\"",
             "master_volume = 50",
             "sfx_volume = 25",
             "music = true",
@@ -565,9 +571,31 @@ mod tests {
         let a = Config::parse("slots = off\nlog = on\ncharsheet = yes\nhelp = 1\nrepeat = true\neffects_volume = 75\nsound = enhanced\n");
         assert!(!a.qol.slots && a.qol.log && a.qol.charsheet && a.qol.help && a.qol.repeat);
         assert_eq!(a.qol.sfx_volume, 75);
-        assert_eq!(a.qol.sound, SoundMode::Original, "enhanced falls back until a pack exists");
+        assert_eq!(a.qol.sound, SoundMode::Enhanced, "the old sound key still works, and enhanced is real now");
         assert!(Config::parse("repeat_delay = 123\n").warnings.len() == 1);
         assert!(portable_path(Path::new("/opt")).ends_with("ultima2-engine/config.toml"));
+    }
+
+    #[test]
+    fn sfx_modes_round_trip_default_and_old_key() {
+        assert_eq!(Config::default().qol.sound, SoundMode::Original);
+        assert!(!Config::default().to_toml().contains("sfx"), "the default writes nothing");
+        for m in SoundMode::ALL {
+            let c = Config { qol: Qol { sound: m, ..Qol::default() }, ..Default::default() };
+            assert_eq!(Config::parse(&c.to_toml()).qol.sound, m, "{m:?}");
+            // The old key reads the same, and a save rewrites it as sfx.
+            let old = Config::parse(&format!("sound = \"{}\"\n", m.as_str()));
+            assert_eq!(old.qol.sound, m);
+            assert!(!old.to_toml().contains("sound ="), "{}", old.to_toml());
+            assert_eq!(Config::parse(&format!("sfx = {}\n", m.as_str())).qol.sound, m);
+        }
+        assert_eq!(Config::parse("sfx = loud\n").warnings.len(), 1);
+        let c = Config { qol: Qol { footsteps: false, ..Qol::default() }, ..Default::default() };
+        assert!(c.to_toml().contains("footsteps = false"));
+        assert!(!Config::parse(&c.to_toml()).qol.footsteps);
+        // Music is its own setting: nothing about sfx changes it.
+        let c = Config::parse("sfx = mute\nmusic = true\n");
+        assert!(c.qol.music && c.qol.music_gain() > 0.0 && c.qol.sfx_gain() == 0.0);
     }
 
     #[test]

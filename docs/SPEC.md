@@ -2189,3 +2189,29 @@ outside the repository. Mid-word Ztats wraps follow 0x5203. No
 contemporaneous DOSBox pixel-diff. An IBM 8×8 dump may be selected at
 run time via `U2_FONT` or a game-folder file; the default AppImage still
 uses the public-domain fallback.
+
+**Enhanced sound effects (engine addition, not original behaviour).** The
+original plays exactly eleven effects, the `speaker::Effect` list above:
+Beep, Phrase0, Trap, CastFail, Sweep60ac, Hit, Protect, Force, Magic,
+Swing and SpaceClick. The engine's Sound setting (F1 → Sound; config
+`sfx = "original" | "enhanced" | "mute"`, alias `sound`; `--sound`,
+`--sfx`, `--mute`) is Original by default, which is the behaviour
+described above, unchanged. Mute silences these effects only; music is a
+separate setting. In Enhanced the host keeps the original's call sites,
+count and order and swaps each beep for a WAV (`assets/enhanced/sounds`,
+one file per event). Mapping, by effect: Beep → `bump` (an "It's dark!"
+style message → `error`); Phrase0 → `thud`; Trap → `trap`; CastFail →
+`spell_fail`; Sweep60ac → `monster_attack` (`cannon` after the Fire
+prompt); Hit → `hit` (`kill` for "Minax is dead!!"); Protect → `hurt`
+(`ward` for the Idol, Ring and force field, `minax_cry` for Minax's cry);
+Force → `force`; Magic → `magic`; Swing → `attack` (`miss` for the second
+swing); SpaceClick → `starfield` (restarts, never queues). The mapping is an
+exhaustive `match`, so a new `Effect` cannot compile without one. Events the
+original leaves silent get quiet sounds from a pure game-state watcher
+(`sfx::Snap` / `sfx::events`): footsteps by terrain and transport
+(`step`, `foot_grass`, `foot_forest`, `hooves`, `waves`, `engine`; the
+Footsteps option), `door`, `board`, `coin`, `time_door`, `rocket_launch`,
+`landing`, `crash`, `plane_takeoff`, `plane_land`, `death`, `victory`, and
+from inline EXE messages `hyperwarp` ("Hyperwarp engaged!") and `explosion`.
+A beep falls back when its file is missing.
+
