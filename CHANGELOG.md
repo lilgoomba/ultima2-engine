@@ -2,6 +2,21 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Readable unscii-8 text in every video mode (2026-11-28)
+
+### Changed (engine options, not original behaviour; the default look changes)
+- The public-domain unscii-8 readable font is used for all text in all
+  video modes (CGA, EGA, Enhanced): the play message band and status
+  column, F1, F2/F3/F6/PgUp/Tab overlays, prompts, shops, Ztats,
+  character creation, intro and title slides, and ending text. Full-screen
+  text is a 40×25 grid at 16×16 on a 640×400 composite (CGA/EGA graphics
+  are nearest-neighbour scaled underneath and keep their palettes; CGA
+  text is folded onto the 4-colour CGA palette). The message band still
+  has a quiet panel, padding and word-wrap; no gameplay text is dropped.
+  `--screenshot` is the exception and stays on the original 8×8 glyphs
+  for reference comparison.
+
+
 ## Readable messages follow Enhanced video (2026-11-28)
 
 ### Changed (engine options, not original behaviour)

@@ -399,7 +399,11 @@ struct Ui {
     canvas: sdl2::render::Canvas<sdl2::video::Window>,
     events: sdl2::EventPump,
     speaker: audio::Speaker,
+    /// Logical framebuffer the window was opened at (unused after readable
+    /// frames present at 640×400; kept so the window size stays consistent).
+    #[allow(dead_code)]
     fb_w: u32,
+    #[allow(dead_code)]
     fb_h: u32,
 }
 
@@ -636,6 +640,8 @@ struct Settings {
     bindings: Bindings,
     /// The optional enhanced-tile pack; `None` if missing or during --screenshot.
     pack: Option<Pack>,
+    /// `--screenshot` stays on the original 8×8 glyphs for reference comparison.
+    screenshot: bool,
 }
 
 impl Settings {
@@ -711,6 +717,7 @@ impl Settings {
             avail: VideoMode::ALL.map(|m| g.has_video(m)),
             bindings: if a.screenshot.is_some() { Bindings::default() } else { cfg.bindings },
             pack: if a.screenshot.is_some() { None } else { load_pack(a.pack.as_deref()) },
+            screenshot: a.screenshot.is_some(),
         })
     }
 
@@ -994,27 +1001,6 @@ fn engine_screenshot(canvas: &mut sdl2::render::Canvas<sdl2::video::Window>, fal
     Ok(path)
 }
 
-fn composite_screen(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMode)>, ops: &[u2_assets::text::TextOp], colours: &[u8; 8], font: &u2_assets::font8x8::Font) -> Vec<u8> {
-    let mut rgb = vec![0u8; 320 * 200 * 3];
-    if let Some((img, mode)) = picture {
-        let pal: [[u8; 3]; 16] = match *mode {
-            VideoMode::Ega => EGA_PALETTE,
-            VideoMode::Cga => cga_as_16(&CGA_PALETTE_1_LOW),
-        };
-        for (i, &px) in img.pixels.iter().enumerate() {
-            rgb[i * 3..i * 3 + 3].copy_from_slice(&pal[px as usize & 15]);
-        }
-    }
-    let mut idx = vec![0xffu8; 320 * 200];
-    u2_assets::text::render_into_with(ops, colours, &mut idx, font);
-    for (i, &v) in idx.iter().enumerate() {
-        if v != 0xff {
-            rgb[i * 3..i * 3 + 3].copy_from_slice(&EGA_PALETTE[v as usize & 15]);
-        }
-    }
-    rgb
-}
-
 fn load_pack(explicit: Option<&Path>) -> Option<Pack> {
     let exe = exe_dir();
     let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
@@ -1102,16 +1088,70 @@ fn present_enhanced<'a>(
     }
 }
 
-fn present_rgb<'a>(
-    ui: &mut Ui,
+fn picture_rgb(picture: Option<&(u2_assets::pictures::IndexedImage, VideoMode)>) -> Vec<u8> {
+    let mut rgb = vec![0u8; 320 * 200 * 3];
+    if let Some((img, mode)) = picture {
+        let pal = palette_for(*mode);
+        for (i, &px) in img.pixels.iter().enumerate() {
+            if i >= 320 * 200 {
+                break;
+            }
+            rgb[i * 3..i * 3 + 3].copy_from_slice(&pal[px as usize & 15]);
+        }
+    }
+    rgb
+}
+
+/// Present a full 40×25 text screen (and optional 320×200 picture). Readable
+/// unscii-8 at 640×400, unless `--screenshot` which stays on the original 8×8 path.
+fn present_text_ops<'a>(
+    canvas: &mut sdl2::render::Canvas<sdl2::video::Window>,
     tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>,
     slot: &mut PresentSlot<'a>,
-    rgb: &[u8],
-    status: &str,
+    ops: &[u2_assets::text::TextOp],
+    colours: &[u8; 8],
+    palette: &[[u8; 3]; 16],
+    font: &u2_assets::font8x8::Font,
+    picture: Option<&[u8]>,
+    screenshot: bool,
     qol: &Qol,
     pack: Option<&Pack>,
 ) -> Result<(), String> {
-    present_enhanced(&mut ui.canvas, tc, slot, rgb, ui.fb_w, ui.fb_h, qol, pack)?;
+    if u2_assets::readable::active(screenshot) {
+        let black = vec![0u8; 320 * 200 * 3];
+        let bg = picture.unwrap_or(&black);
+        let (w, h, rgb) = u2_assets::readable::apply_full(bg, 320, 200, ops, colours, palette);
+        blit_smoothed(canvas, tc, slot, &rgb, w, h, qol)
+    } else if let Some(pic) = picture {
+        let mut idx = vec![0xffu8; 320 * 200];
+        u2_assets::text::render_into_with(ops, colours, &mut idx, font);
+        let mut rgb = pic.to_vec();
+        for (i, &v) in idx.iter().enumerate() {
+            if v != 0xff {
+                rgb[i * 3..i * 3 + 3].copy_from_slice(&palette[v as usize & 15]);
+            }
+        }
+        present_enhanced(canvas, tc, slot, &rgb, 320, 200, qol, pack)
+    } else {
+        present_enhanced(canvas, tc, slot, &text_frame(ops, colours, font, palette, 320, 200), 320, 200, qol, pack)
+    }
+}
+
+fn present_text_ops_ui<'a>(
+    ui: &mut Ui,
+    tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>,
+    slot: &mut PresentSlot<'a>,
+    ops: &[u2_assets::text::TextOp],
+    colours: &[u8; 8],
+    palette: &[[u8; 3]; 16],
+    font: &u2_assets::font8x8::Font,
+    picture: Option<&[u8]>,
+    status: &str,
+    screenshot: bool,
+    qol: &Qol,
+    pack: Option<&Pack>,
+) -> Result<(), String> {
+    present_text_ops(&mut ui.canvas, tc, slot, ops, colours, palette, font, picture, screenshot, qol, pack)?;
     ui.canvas.present();
     ui.canvas.window_mut().set_title(status).map_err(|e| e.to_string())?;
     Ok(())
@@ -1147,7 +1187,8 @@ fn show_intro(
     loop {
         let ops = intro.text_ops(texts);
         let picture = intro.picture_stem().and_then(|s| pictures.get(s));
-        let rgb = composite_screen(picture, &ops, colours, font);
+        let pic = picture_rgb(picture);
+        let text_pal = if settings.screenshot { EGA_PALETTE } else { u2_assets::readable::palette_for_text(settings.video == VideoMode::Cga) };
         let labels: Vec<String> = intro.lines(texts).into_iter().map(|l| String::from_utf8_lossy(&l.text).trim().to_string()).filter(|s| !s.is_empty()).collect();
         pulse_music(&mut ui.speaker, &settings.qol, Some(Track::Title), menu.is_some());
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { labels.join(" | ") };
@@ -1155,9 +1196,9 @@ fn show_intro(
         let deadline = std::time::Instant::now() + wait;
         loop {
             if let Some(m) = menu.as_ref() {
-                present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), "ultima2-engine  Options (F1)", &settings.qol, settings.pack.as_ref())?;
+                present_text_ops_ui(ui, &tc, &mut slot, &m.draw(), colours, &text_pal, font, None, "ultima2-engine  Options (F1)", settings.screenshot, &settings.qol, settings.pack.as_ref())?;
             } else {
-                present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol, settings.pack.as_ref())?;
+                present_text_ops_ui(ui, &tc, &mut slot, &ops, colours, &text_pal, font, Some(&pic), &format!("ultima2-engine  {shown}"), settings.screenshot, &settings.qol, settings.pack.as_ref())?;
             }
             let mut skip = false;
             let mut to_title = false;
@@ -1237,11 +1278,11 @@ fn front_end(
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         pulse_music(&mut ui.speaker, &settings.qol, Some(Track::Title), menu.is_some());
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
+        let text_pal = if settings.screenshot { EGA_PALETTE } else { u2_assets::readable::palette_for_text(settings.video == VideoMode::Cga) };
         if let Some(m) = menu.as_ref() {
-            present_rgb(ui, &tc, &mut slot, &text_frame(&m.draw(), colours, font, &EGA_PALETTE, 320, 200), &format!("ultima2-engine  {shown}"), &settings.qol, settings.pack.as_ref())?;
+            present_text_ops_ui(ui, &tc, &mut slot, &m.draw(), colours, &text_pal, font, None, &format!("ultima2-engine  {shown}"), settings.screenshot, &settings.qol, settings.pack.as_ref())?;
         } else {
-            let rgb = composite_screen(None, &fe.screen.ops(), colours, font);
-            present_rgb(ui, &tc, &mut slot, &rgb, &format!("ultima2-engine  {shown}"), &settings.qol, settings.pack.as_ref())?;
+            present_text_ops_ui(ui, &tc, &mut slot, &fe.screen.ops(), colours, &text_pal, font, None, &format!("ultima2-engine  {shown}"), settings.screenshot, &settings.qol, settings.pack.as_ref())?;
         }
         for ev in ui.events.poll_iter().collect::<Vec<_>>() {
             if is_window_change(&ev) {
@@ -2239,17 +2280,20 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 ));
             }
         }
-        let text_pal = if mode == VideoMode::Cga { EGA_PALETTE } else { palette };
-        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &text_pal);
+        let original_text_pal = if mode == VideoMode::Cga { EGA_PALETTE } else { palette };
+        let text_pal = if a.screenshot.is_some() { original_text_pal } else { u2_assets::readable::palette_for_text(mode == VideoMode::Cga) };
+        let fb = with_text_band(&fb, map_w as usize, map_h as usize, fb_w as usize, fb_h as usize, &band_ops, &text_colours, &font, &original_text_pal);
         if let Some(m) = menu.as_ref() {
-            present_enhanced(canvas, &tc, &mut slot, &text_frame(&m.draw(), &text_colours, &font, &EGA_PALETTE, 320, 200), 320, 200, &settings.qol, settings.pack.as_ref())?;
+            present_text_ops(canvas, &tc, &mut slot, &m.draw(), &text_colours, &text_pal, &font, None, a.screenshot.is_some(), &settings.qol, settings.pack.as_ref())?;
         } else if let Some(kind) = aid.as_ref() {
-            let frame = aid_frame(kind, &st, g, &msg_log, &seen, &settings.bindings, &text_colours, &font);
-            present_enhanced(canvas, &tc, &mut slot, &frame, 320, 200, &settings.qol, settings.pack.as_ref())?;
+            if u2_assets::readable::active(a.screenshot.is_some()) {
+                present_aid_readable(canvas, &tc, &mut slot, kind, &st, g, &msg_log, &seen, &settings.bindings, &text_colours, &text_pal, &settings.qol)?;
+            } else {
+                let frame = aid_frame(kind, &st, g, &msg_log, &seen, &settings.bindings, &text_colours, &font);
+                present_enhanced(canvas, &tc, &mut slot, &frame, 320, 200, &settings.qol, settings.pack.as_ref())?;
+            }
         } else if let Some(ops) = ztats_screen.as_ref() {
-            // The 320x200 text screen is uploaded on its own so SDL upscales it
-            // without dropping glyph rows (and so Pixel art can filter it).
-            present_enhanced(canvas, &tc, &mut slot, &text_frame(ops, &text_colours, &font, &text_pal, 320, 200), 320, 200, &settings.qol, settings.pack.as_ref())?;
+            present_text_ops(canvas, &tc, &mut slot, ops, &text_colours, &text_pal, &font, None, a.screenshot.is_some(), &settings.qol, settings.pack.as_ref())?;
         } else {
             let (mut pw, mut ph, mut frame) = if settings.qol.tileset == Tileset::Enhanced {
                 if let Some(pack) = settings.pack.as_ref() {
@@ -2261,9 +2305,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             } else {
                 (fb_w, fb_h, fb.clone())
             };
-            // Enhanced video uses the readable message panel; CGA/EGA and
-            // --screenshot keep the original 8×8 band.
-            if u2_assets::readable::active(settings.qol.tileset, a.screenshot.is_some()) {
+            // Readable unscii-8 on the message band in every video mode;
+            // --screenshot keeps the original 8×8 band.
+            if u2_assets::readable::active(a.screenshot.is_some()) {
                 let (w, h, out) = u2_assets::readable::apply(&frame, pw as usize, ph as usize, &band_ops, &text_colours, &text_pal);
                 pw = w;
                 ph = h;
@@ -2853,6 +2897,50 @@ fn tab_map_ok(qol: &Qol, st: &PlayState) -> bool {
     } else {
         qol.minimap && st.space.is_none() && st.flight.is_none() && st.landing.is_none() && st.ending.is_none()
     }
+}
+
+fn present_aid_readable<'a>(
+    canvas: &mut sdl2::render::Canvas<sdl2::video::Window>,
+    tc: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>,
+    slot: &mut PresentSlot<'a>,
+    kind: &enh::Aid,
+    st: &PlayState,
+    g: &GameDir,
+    log: &MsgLog,
+    seen: &u2_assets::aids::SeenMaps,
+    bindings: &Bindings,
+    colours: &[u8; 8],
+    palette: &[[u8; 3]; 16],
+    qol: &Qol,
+) -> Result<(), String> {
+    if let enh::Aid::MiniMap = kind {
+        let seen = seen.get(st.map_id).cloned().unwrap_or_default();
+        let rgb = aids::minimap_rgb(&st.map, &seen, st.player.x(), st.player.y());
+        let cap = aids::minimap_caption();
+        let (w, h, out) = u2_assets::readable::apply(&rgb, 320, 200, &cap, colours, palette);
+        return blit_smoothed(canvas, tc, slot, &out, w, h, qol);
+    }
+    let ops = match kind {
+        enh::Aid::Rebind { cursor, listening } => aids::rebind_screen(bindings, *cursor, *listening),
+        enh::Aid::Slots { chosen } => aids::slot_screen(g, *chosen),
+        enh::Aid::Log => log.draw(),
+        enh::Aid::Help => aids::help_screen(),
+        enh::Aid::Sheet => aids::character_screen(&st.player, st.map_id, &format!("{:?}", st.transport)),
+        enh::Aid::AutoMap => {
+            if let Some(c) = st.crawl.as_ref() {
+                let seen = seen.get(st.map_id).cloned().unwrap_or_default();
+                aids::automap(c, &seen)
+            } else {
+                aids::help_screen()
+            }
+        }
+        enh::Aid::ConfirmQuit => confirm_quit_screen(),
+        enh::Aid::FocusPause => focus_pause_screen(),
+        enh::Aid::MiniMap => unreachable!("handled above"),
+    };
+    let black = vec![0u8; 320 * 200 * 3];
+    let (w, h, out) = u2_assets::readable::apply_full(&black, 320, 200, &ops, colours, palette);
+    blit_smoothed(canvas, tc, slot, &out, w, h, qol)
 }
 
 fn aid_frame(kind: &enh::Aid, st: &PlayState, g: &GameDir, log: &MsgLog, seen: &u2_assets::aids::SeenMaps, bindings: &Bindings, colours: &[u8; 8], font: &u2_assets::font8x8::Font) -> Vec<u8> {
@@ -4442,6 +4530,7 @@ mod tests {
             avail: [true, true],
             bindings: Bindings::default(),
             pack: None,
+            screenshot: false,
         };
         let mut m = s.open_menu();
         assert_eq!(menu_event(&mut m, &mut s, Keycode::Num3), MenuFlow::Stay, "jump to Gameplay");
@@ -4485,6 +4574,7 @@ mod tests {
             avail: [true, true],
             bindings: Bindings::default(),
             pack: None,
+            screenshot: false,
         };
         none.toggle_turbo();
         assert!(none.qol.turbo);

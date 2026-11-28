@@ -58,5 +58,5 @@ Readable message font (crates/u2-assets/fonts/unscii-8-subset.hex)
   Printable ASCII glyphs of unscii-8 by Viznut
   (http://viznut.fi/unscii/, https://github.com/viznut/unscii),
   public domain / CC-0. The GPL'd Unifont-derived unscii variants are
-  not used. Drawn in Enhanced video mode (CGA/EGA and `--screenshot`
-  keep the original 8×8 band). See crates/u2-assets/fonts/README.md.
+  not used. Drawn for all text in every video mode; `--screenshot`
+  keeps the original 8×8 glyphs. See crates/u2-assets/fonts/README.md.

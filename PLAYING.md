@@ -321,6 +321,11 @@ None is saved in `PLAYER`: they are kept in
 * **Video** (`--mode` / `--video cga|ega|enhanced`): cycles EGA (default),
   CGA, and Enhanced (the 32×32 pack drawn over EGA). See
   [ENHANCEMENTS.md](docs/ENHANCEMENTS.md) for modes that are not offered.
+* **Text**: in every video mode the engine uses a readable unscii-8 font
+  at 16×16 on a 640×400 composite (menus, overlays, intro, creation,
+  Ztats, shops, and the play message window). CGA text uses the CGA
+  palette. `--screenshot` is the exception and stays on the original 8×8
+  glyphs for reference comparison.
 * **Fullscreen** (also Alt+Enter, `--fullscreen`): borderless desktop.
 * **Scaling**: Whole pixels (default), Fill window, or Stretch. The window
   is resizable; `--scale N` is the starting size multiplier (default 3).
@@ -330,11 +335,8 @@ None is saved in `PLAYER`: they are kept in
   1280 wide, then bilinear).
 * **Enhanced** (also `--video enhanced`, `--tiles enhanced` / `--enhanced`):
   the bundled 32×32 art pack is painted over a 2× EGA frame. Shop-sign
-  letters stay original. The play-screen message window uses a readable
-  unscii-8 panel (16×16 on the 640×400 composite, more spacing, a quiet
-  panel, word-wrap at spaces; same four rows and status column). CGA and
-  EGA keep the original 8×8 band. `--screenshot` always uses the original
-  tiles and the original 8×8 message text. The pack is original engine art
+  letters stay original. `--screenshot` always uses the original tiles
+  and the original 8×8 glyphs. The pack is original engine art
   (CC BY-SA 4.0; see `assets/enhanced/LICENSE` and `CREDITS`); `--pack
   <dir>` can point at another folder.
 * **CRT** (also `--crt`): optional scanlines after smoothing; off by default.

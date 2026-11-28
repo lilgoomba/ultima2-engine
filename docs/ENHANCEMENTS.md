@@ -132,16 +132,18 @@ The logical framebuffer stays 320×200, as the original's screen.
   selects another folder with `manifest.toml`. If the pack is missing,
   Enhanced is not offered and the display stays EGA. `--screenshot`
   always uses original EGA or CGA tiles (no pack, no CRT, no smoothing)
-  and the original 8×8 message band. Enhanced video also replaces the
-  play-screen message window with a readable panel: the same four message
-  rows and the status column, painted with
-  [unscii-8](http://viznut.fi/unscii/) (public domain, Viznut; not the
-  IBM BIOS / VGA ROM font, which is not in this repository) at 16×16 on
-  the 640×400 composite, with more line spacing, a little padding, a
-  quiet panel, and word-wrap at spaces. No gameplay text is dropped.
-  CGA and EGA always keep the original 8×8 band. A leftover
-  `message_text` / `msg_text` config key (from when this was an F1 row)
-  is accepted and ignored, and is dropped the next time the file is saved.
+  and the original 8×8 glyphs. In normal play, every video mode presents
+  text with [unscii-8](http://viznut.fi/unscii/) (public domain, Viznut;
+  not the IBM BIOS / VGA ROM font, which is not in this repository) at
+  16×16 on a 640×400 composite: menus, overlays, intro and title slides,
+  character creation, Ztats, shops, prompts, and the play-screen message
+  band (which also has a quiet panel, padding and word-wrap). Full-screen
+  text is a 40×25 grid that fills 640×400 exactly, so no line is dropped
+  or overflows. CGA and EGA graphics are nearest-neighbour scaled
+  underneath and keep their palettes; CGA text is folded onto the
+  4-colour CGA palette. A leftover `message_text` / `msg_text` config
+  key is accepted and ignored, and is dropped the next time the file is
+  saved.
   `tiles = "enhanced"` remains an alias when reading a config file; the
   written key is `video = "enhanced"`. R on this row turns Enhanced off
   but keeps CGA or EGA; O restores EGA. Credit and licence:

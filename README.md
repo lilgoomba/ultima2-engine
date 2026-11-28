@@ -44,9 +44,9 @@ with SDL2, from a written specification. Linux first.
   Turbo (also F4) and Msg delay; *Sound*: Original, Enhanced or Mute for
   the sound effects (Mute silences the effects only, not the music, which
   has its own row), Footsteps and Music; *Interface*: save slots, the log,
-  maps, help, and confirm quit. Enhanced video also uses a readable
-  unscii-8 message panel (not the IBM font; CGA/EGA and `--screenshot`
-  keep the original 8×8 band).
+  maps, help, and confirm quit. All text uses a readable unscii-8 font
+  (not the IBM font) at 16×16 on a 640×400 composite, in every video
+  mode; `--screenshot` keeps the original 8×8 glyphs.
   Every default is the original game, none
   is stored in `PLAYER`, and they are kept in
   `~/.config/ultima2-engine/config.toml`. See
