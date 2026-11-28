@@ -11,8 +11,15 @@ or tiled to 32x32 with Scale2x / repetition.
 New for ultima2-engine (same license and style, generated from text
 descriptions and finished with Pillow, no Origin art as input): swamp,
 village, tower, daemon, devil, balron, Minax, airplane, rocket, shield,
-sword, force field, moongate / time door, guard, jester, shopkeep, king,
+sword, force field, moongate / time door, jester, shopkeep, king,
 cleric, mage and thief.
+
+The guard (tile 24, world/guard.png) was redrawn as a 32×32 armored
+soldier — steel nasal helm, chain and plate with a crimson tabard and
+gold cross, gauntlets, greaves, and a halberd — so it reads as a
+guardsman and stays distinct from the fighter (sword and shield, no
+helm). Hand-pixelled in the pack's outline, lighting and palette; same
+license; no Origin art as input. It is not regenerated from gen-raw.
 
 Shop-sign letters (tiles 32-47 and 49-57), the letter-I door (tile 40),
 empty cells (tile 29) and the unused 65th tile stay the original

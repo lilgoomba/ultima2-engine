@@ -220,7 +220,8 @@ def main():
         "forcefield0": PACK / "world/force0.png",
         "forcefield1": PACK / "world/force1.png",
         "moongate": PACK / "world/moongate.png",
-        "guard": PACK / "world/guard.png",
+        # Guard is a hand-pixelled armored soldier (not regenerated from
+        # gen-raw). Keep world/guard.png out of this list.
         "jester": PACK / "world/jester.png",
         "shopkeep": PACK / "world/shopkeep.png",
         "king": PACK / "world/king.png",

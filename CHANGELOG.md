@@ -2,6 +2,19 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Enhanced guard tile (2026-11-28)
+
+### Changed (engine options, not original behaviour)
+- The Enhanced-pack guard (tile 24, `assets/enhanced/world/guard.png`) is
+  redrawn as an armored soldier: a steel nasal helm, chain and plate with
+  a crimson tabard and gold cross, gauntlets, greaves, and a halberd. The
+  previous grey-bearded villager in a blue tunic is replaced. The sprite
+  is 32×32 with a transparent background, CC BY-SA 4.0, in the pack's
+  style, and is distinct from the fighter (brown hair, blue tunic, sword
+  and shield, no helm). Tile 24 is only used for guards and has a single
+  frame, so no other NPC mapping changed. `--screenshot` still uses the
+  original tiles.
+
 ## Readable unscii-8 text in every video mode (2026-11-28)
 
 ### Changed (engine options, not original behaviour; the default look changes)
