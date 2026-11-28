@@ -60,6 +60,7 @@ pub mod items;
 pub mod cadence;
 pub mod crawl;
 pub mod doors;
+pub mod dscene;
 pub mod ending;
 pub mod font8x8;
 pub mod rocket;

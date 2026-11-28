@@ -124,8 +124,17 @@ The logical framebuffer stays 320×200, as the original's screen.
   stored grass under a coastal frigate or the craft has no MON slot.
   Land creatures use the recorded under-tile; town NPCs prefer floor or
   road over a neighbouring wall. Water still advances on the original
-  0x4B02 clock, selecting the pack's four water frames. First-person
-  dungeons, the space starfield, the helm view, and intro / ending
+  0x4B02 clock, selecting the pack's four water frames. The first-person
+  dungeon and tower view is textured over the original wireframe's own
+  geometry, the way Ultima I's Enhanced dungeon is: stone walls, oak
+  doors, floor and ceiling, ladders with their ceiling / floor holes and
+  chests, darkened with distance (0.95 × 0.78 per step), and a sprite for
+  each creature type (orc, ghost, carrion creeper, viper, gremlin, daemon,
+  balron; the original draws one picture for all of them). Towers use a
+  sandstone, plank and beam theme. A creature one step ahead, which the
+  original leaves undrawn, is shown. Traps stay invisible. With the torch
+  out the view stays black, and any piece the pack lacks keeps the
+  original lines. The space starfield, the helm view, and intro / ending
   pictures stay the original art, 2× so they share the 640×400 frame.
   The bundled pack lives in `assets/enhanced` (and
   `usr/share/ultima2-engine/enhanced` in the AppImage); `--pack <dir>`
@@ -386,8 +395,9 @@ including music, CRT and Enhanced tiles.
   (`video = "cga" | "ega" | "enhanced"`), as in Ultima I; there is no
   Tandy tile file and no vehicle-facing frames. `tiles = "enhanced"`,
   `--tiles` and `--enhanced` remain aliases. This engine also offers Stretch
-  and a 4:3 aspect row, which Ultima I does not. The first-person dungeon,
-  space starfield and pictures stay original in Enhanced.
+  and a 4:3 aspect row, which Ultima I does not. Enhanced textures the
+  first-person dungeon and towers as Ultima I does; the space starfield
+  and pictures stay original.
 * Sound, volumes, music, space speed, arrow repeat, gamepad, key rebinding,
   save slots, the message log, both maps, the character sheet, help,
   hints and confirm quit follow the same F1 pages and hot keys as

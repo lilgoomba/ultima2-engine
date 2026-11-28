@@ -54,6 +54,15 @@ Enhanced sound effects (assets/enhanced/sounds, tools/gen_enhanced_sounds.py)
   contributors"; see assets/enhanced/sounds/CREDITS. The code that plays
   them remains GPL-3.0-or-later.
 
+Enhanced dungeon and tower art (assets/enhanced/dungeon, tools/gen_enhanced_dungeon.py)
+  Stone wall, door, floor, ceiling, ladder, ceiling and floor holes,
+  chest and the orc, viper, carrion creeper, gremlin, daemon and balron
+  sprites are reused unchanged from the ultima1-engine enhanced pack.
+  The ghost (made from the ultima1-engine wraith) and the tower wall,
+  floor, ceiling and door are new, made by tools/gen_enhanced_dungeon.py.
+  CC-BY-SA 4.0, "ultima1-engine and ultima2-engine enhanced pack
+  contributors"; see assets/enhanced/LICENSE.
+
 Readable message font (crates/u2-assets/fonts/unscii-8-subset.hex)
   Printable ASCII glyphs of unscii-8 by Viznut
   (http://viznut.fi/unscii/, https://github.com/viznut/unscii),

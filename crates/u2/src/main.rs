@@ -1029,9 +1029,19 @@ fn enhance_rgb(qol: &Qol, pack: Option<&Pack>, rgb: &[u8], w: u32, h: u32) -> (u
 }
 
 fn enhance_play_frame(pack: &Pack, fb: &[u8], fb_w: usize, fb_h: usize, st: &PlayState, cols: usize, rows: usize, left: isize, top: isize) -> Vec<u8> {
-    // Helm, space and the first-person dungeon stay the original picture, 2×.
-    if st.helm_view.is_some() || st.space.is_some() || st.in_dungeon() {
+    // Helm and space stay the original picture, 2×.
+    if st.helm_view.is_some() || st.space.is_some() {
         return enhanced::scale_nn(fb, fb_w, fb_h, pack.scale());
+    }
+    // The first-person dungeon / tower view: the pack's textures and
+    // sprites over the original geometry (SPEC §25); the text band and
+    // anything the pack lacks stay the original, 2×.
+    if st.in_dungeon() {
+        let mut out = enhanced::scale_nn(fb, fb_w, fb_h, pack.scale());
+        if let Some(view) = st.crawl_view.as_ref() {
+            enhanced::dungeon_view(&mut out, fb_w * pack.scale(), pack.scale(), &view.scene, pack);
+        }
+        return out;
     }
     let wrap = st.map_id.number % 10 == 0 || matches!(st.ending.as_ref().map(|e| &e.stage), Some(u2_assets::ending::Stage::Flyover { .. }));
     let fill = if wrap { None } else { Some(u2_assets::render::TOWN_FILL_TILE) };

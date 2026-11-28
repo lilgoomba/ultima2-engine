@@ -2,6 +2,24 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Enhanced dungeons and towers (2026-11-28)
+
+### Added (engine options, not original behaviour)
+- Enhanced video now textures the first-person dungeon and tower view
+  like Ultima I's Enhanced dungeon, over the original wireframe's own
+  geometry (SPEC §25): stone walls, oak doors, floor and ceiling, ladders
+  up and down with their ceiling / floor holes, chests, distance shading,
+  and a sprite per creature type (orc, ghost, carrion creeper, viper,
+  gremlin, daemon, balron). Towers get a sandstone / plank / beam theme
+  and a brass-fitted door. Art in `assets/enhanced/dungeon` (manifest
+  `[dungeon.*]`, `[tower.*]`, `[dmon.1]`..`[dmon.7]`): U1 pack art reused
+  for walls, door, floor, ceiling, ladder, holes, chest and six
+  creatures; the ghost and the tower theme are new
+  (`tools/gen_enhanced_dungeon.py`), CC BY-SA 4.0. Enhanced also shows a
+  creature one step ahead, which the original leaves undrawn. CGA / EGA
+  and `--screenshot` keep the original wireframe unchanged. There is no
+  new option; it follows the Video setting.
+
 ## Ship cannon sound timing (2026-11-28)
 
 ### Fixed (original behaviour)

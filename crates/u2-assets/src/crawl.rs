@@ -221,6 +221,9 @@ pub struct TurnOut {
     pub plots: Vec<(u8, u8)>,
     /// CS:1354 / CS:136B: 0x60AC on a same-level attack, 0x60F2 when it hits.
     pub sounds: Vec<crate::speaker::Effect>,
+    /// The same picture as surfaces and objects, for the Enhanced view only
+    /// (not original state; the lines and plots above are the original).
+    pub scene: crate::dscene::Scene,
 }
 
 impl TurnOut {
@@ -894,6 +897,7 @@ impl Crawl {
         if self.light != 0 {
             let rows = self.gather();
             draw(&rows, o, t);
+            o.scene = scene(&rows, t, self.map_type == 4);
         }
         self.view_bytes();
     }
@@ -1102,6 +1106,126 @@ fn draw(r: &Rows, o: &mut TurnOut, t: &Tables) {
     }
 }
 
+/// The pieces [`draw`] outlines, in the same order and from the same table
+/// bytes (SPEC §25), for the Enhanced renderer (`crate::dscene`).
+pub fn scene(r: &Rows, t: &Tables, tower: bool) -> crate::dscene::Scene {
+    use crate::dscene::{Part, Piece, Scene};
+    let a = |cs: u16, d: u8| i32::from(t.at(cs, d));
+    let mut s = Scene { drawn: true, tower, ..Scene::default() };
+    for i in 0..8u8 {
+        s.x[i as usize] = a(0x620D, i);
+        s.r[i as usize] = a(0x6217, i);
+        s.yt[i as usize] = a(0x6221, i);
+        s.yb[i as usize] = a(0x6229, i);
+    }
+    let (x, rx, yt, yb) = (|d| a(0x620D, d), |d| a(0x6217, d), |d| a(0x6221, d), |d| a(0x6229, d));
+    // Depth of a point on a side wall of cell d from its x.
+    let side_plane = |d: u8, px: i32, left: bool| {
+        let (n, f) = if left { (x(d), x(d + 1)) } else { (rx(d), rx(d + 1)) };
+        let t = if f == n { 0.0 } else { ((px - n) as f32 / (f - n) as f32).clamp(0.0, 1.0) };
+        f32::from(d) + t
+    };
+    let front_wall = |s: &mut Scene, d: u8| {
+        let p = f32::from(d);
+        s.push(p, Piece::Face { part: Part::Wall, x0: x(d), x1: rx(d), top: (yt(d), yt(d)), bot: (yb(d), yb(d)), plane: (p, p) });
+    };
+    let mut d: u8 = 0;
+    loop {
+        let c = r.centre[d as usize];
+        if c & 0x80 != 0 {
+            let door = c & 0x40 != 0 && c & 0x20 == 0;
+            let p = f32::from(d);
+            if door && d == 0 {
+                // Standing in a doorway: the wall around the opening is the
+                // nearest thing in the view.
+                let (l, rr, top, bot) = (x(1), rx(1), yt(1), yb(0));
+                for (x0, x1, t0, b0) in [(x(0), l - 1, yt(0), yb(0)), (rr + 1, rx(0), yt(0), yb(0)), (l, rr, yt(0), top - 1)] {
+                    if x1 >= x0 && b0 >= t0 {
+                        s.push(-0.5, Piece::Face { part: Part::Wall, x0, x1, top: (t0, t0), bot: (b0, b0), plane: (0.0, 0.0) });
+                    }
+                }
+                let _ = bot;
+                d += 1;
+                if d >= 8 {
+                    break;
+                }
+                continue;
+            }
+            front_wall(&mut s, d);
+            if door {
+                s.push(p - 0.01, Piece::Face { part: Part::Door, x0: x(d + 1), x1: rx(d + 1), top: (yt(d + 1), yt(d + 1)), bot: (yb(d), yb(d)), plane: (p, p) });
+            }
+            break;
+        }
+        let p = f32::from(d);
+        let lx = |cs: u16| a(cs, d + 1);
+        if c & 0x20 != 0 {
+            let (t0, t1) = (a(0x6279, d), a(0x6281, d));
+            s.push(p + 0.45, Piece::Quad { part: Part::HoleDown, quad: [(lx(0x6239), t1), (lx(0x6249), t1), (lx(0x6241), t0), (lx(0x6231), t0)], plane: p + 0.5 });
+            let floor = (t0 + t1) / 2;
+            let ceil = (a(0x6269, d) + a(0x6271, d)) / 2;
+            s.push(p + 0.4, Piece::Box { part: Part::Ladder, x0: 127, y0: floor - (floor - ceil) * 2 / 5, x1: 128, y1: floor, plane: p + 0.5 });
+        }
+        if c & 0x10 != 0 {
+            let (t0, t1) = (a(0x6269, d), a(0x6271, d));
+            s.push(p + 0.45, Piece::Quad { part: Part::HoleUp, quad: [(lx(0x6231), t0), (lx(0x6241), t0), (lx(0x6249), t1), (lx(0x6239), t1)], plane: p + 0.5 });
+            let floor = (a(0x6279, d) + a(0x6281, d)) / 2;
+            s.push(p + 0.4, Piece::Box { part: Part::Ladder, x0: 127, y0: (t0 + t1) / 2, x1: 128, y1: floor, plane: p + 0.5 });
+        } else if c & 0x40 != 0 {
+            // 0x68CB's outline: x 0x620F..0x621A, y 0x6259..0x6289.
+            let xs = [a(0x620F, d), a(0x621A, d), a(0x6210, d), a(0x6219, d)];
+            let ys = [a(0x6289, d), a(0x6251, d), a(0x6259, d)];
+            let (x0, x1) = (*xs.iter().min().unwrap_or(&0), *xs.iter().max().unwrap_or(&0));
+            let (y0, y1) = (*ys.iter().min().unwrap_or(&0), *ys.iter().max().unwrap_or(&0));
+            s.push(p + 0.35, Piece::Box { part: Part::Chest, x0, y0, x1, y1, plane: p + 0.5 });
+        }
+        let l = r.left[d as usize];
+        if l & 0x80 == 0 {
+            let q = p + 1.0;
+            s.push(q, Piece::Face { part: Part::Wall, x0: x(d), x1: x(d + 1), top: (yt(d + 1), yt(d + 1)), bot: (yb(d + 1), yb(d + 1)), plane: (q, q) });
+        } else {
+            s.push(p + 0.5, Piece::Face { part: Part::Wall, x0: x(d), x1: x(d + 1), top: (yt(d), yt(d + 1)), bot: (yb(d), yb(d + 1)), plane: (p, p + 1.0) });
+            if l & 0x40 != 0 && l & 0x20 == 0 {
+                let (x0, x1) = (a(0x6231, d), a(0x6239, d));
+                s.push(
+                    p + 0.49,
+                    Piece::Face { part: Part::Door, x0, x1, top: (yt(d + 1), a(0x6261, d)), bot: (a(0x6251, d), a(0x6259, d)), plane: (side_plane(d, x0, true), side_plane(d, x1, true)) },
+                );
+            }
+        }
+        let rr = r.right[d as usize];
+        if rr & 0x80 == 0 {
+            let q = p + 1.0;
+            s.push(q, Piece::Face { part: Part::Wall, x0: rx(d + 1), x1: rx(d), top: (yt(d + 1), yt(d + 1)), bot: (yb(d + 1), yb(d + 1)), plane: (q, q) });
+        } else {
+            s.push(p + 0.5, Piece::Face { part: Part::Wall, x0: rx(d + 1), x1: rx(d), top: (yt(d + 1), yt(d)), bot: (yb(d + 1), yb(d)), plane: (p + 1.0, p) });
+            if rr & 0x40 != 0 && rr & 0x20 == 0 {
+                let (x0, x1) = (a(0x6249, d), a(0x6241, d));
+                s.push(
+                    p + 0.49,
+                    Piece::Face { part: Part::Door, x0, x1, top: (a(0x6261, d), yt(d + 1)), bot: (a(0x6259, d), a(0x6251, d)), plane: (side_plane(d, x0, false), side_plane(d, x1, false)) },
+                );
+            }
+        }
+        d += 1;
+        if d >= 7 {
+            break;
+        }
+    }
+    // 0x6AED: the nearest creature ahead, distance 1 up to the last row drawn.
+    // The original's distance-1 picture is empty; Enhanced draws it too.
+    for di in 1..d.wrapping_add(1).min(8) {
+        let kind = r.monster.get(di as usize).copied().unwrap_or(0);
+        if kind != 0 {
+            let (top, bot) = (yt(di), yb(di));
+            let h = (bot - top) * 17 / 20;
+            s.push(f32::from(di) + 0.3, Piece::Box { part: Part::Monster(kind), x0: 128 - h / 2, y0: bot - h, x1: 128 + h / 2, y1: bot, plane: f32::from(di) });
+            break;
+        }
+    }
+    s
+}
+
 macro_rules! seq {
     ($pen:ident, $t:ident, $d:ident; $($f:ident = $cs:expr),* ) => {{
         $( $pen.$f = $t.at($cs, $d); )*
@@ -1247,6 +1371,37 @@ mod tests {
         let mut player = vec![0u8; 0x100];
         player[p::FOOD] = 0x99;
         (Crawl::enter(vec![0; 4096], vec![0; 256], 5), player, CombatRng { state: [0; 6] }, t)
+    }
+
+    fn scene_with(cell_ahead: u8, at: u8, tower: bool) -> crate::dscene::Scene {
+        let (_, _, _, t) = quiet();
+        let mut c = Crawl::enter(vec![0; 4096], vec![0; 256], if tower { 4 } else { 5 });
+        c.cells[index(0, 5 + at, 5)] = cell_ahead;
+        c.light = 0x96;
+        let mut o = TurnOut::default();
+        c.render(&mut o, &t);
+        o.scene
+    }
+
+    #[test]
+    fn scene_names_what_the_wireframe_draws() {
+        use crate::dscene::Part;
+        let s = scene_with(0x80, 1, false);
+        assert!(s.drawn && !s.tower && s.parts().contains(&Part::Wall));
+        assert!(scene_with(0x80, 1, true).tower);
+        assert!(scene_with(0xC0, 2, false).parts().contains(&Part::Door));
+        assert!(scene_with(0x40, 1, false).parts().contains(&Part::Chest));
+        let up = scene_with(0x10, 1, false).parts();
+        assert!(up.contains(&Part::HoleUp) && up.contains(&Part::Ladder));
+        let down = scene_with(0x20, 1, false).parts();
+        assert!(down.contains(&Part::HoleDown) && down.contains(&Part::Ladder));
+        assert!(scene_with(0x03, 2, false).parts().contains(&Part::Monster(3)));
+        // Dark: nothing drawn, no scene.
+        let (mut c, ..) = quiet();
+        c.light = 0;
+        let mut o = TurnOut::default();
+        c.render(&mut o, &quiet().3);
+        assert!(!o.scene.drawn && o.scene.pieces.is_empty());
     }
 
     #[test]

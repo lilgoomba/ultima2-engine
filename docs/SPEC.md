@@ -1953,6 +1953,20 @@ delay. Wall-clock vs DOSBox is not measured. Whether E's own command
 turn draws the first picture is unverified (the engine shows the dark
 view).
 
+**Enhanced view (engine addition, not original behaviour).** Beside the
+line list, `crawl::scene` walks the same rows with the same table bytes
+and records what each outline is (`dscene`: wall face, door, ladder,
+ceiling / floor hole, chest, creature by cell type) with its depth.
+CGA / EGA and `--screenshot` draw only the lines, unchanged. Enhanced
+draws the 2× frame, then textures the 256×128 view from the scene
+(`enhanced::dungeon_view`, pack sections `[dungeon.*]`, `[tower.*]`,
+`[dmon.N]`): planes 0..7 per row for floor and ceiling, wall faces with
+perspective-correct texture columns, light 0.95 × 0.78^depth, sprites
+fitted to the outline's box. A creature at distance 1 (empty in the
+original picture) is drawn there. Creature names per type follow the
+public guides (1 orc, 2 ghost, 3 carrion creeper, 4 viper, 5 gremlin,
+6 daemon, 7 balron); the original shows no name.
+
 ## 26. C)ast (owned Upgrade study, 2026-11-09)
 
 **Prefix (0x330B).** Prints "Cast-" and the ready spell's name (PLAYER 0x2D,

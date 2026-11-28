@@ -123,13 +123,16 @@ pub struct Pack {
     pub license: String,
     pub tile_size: usize,
     pub entries: BTreeMap<u8, Entry>,
+    /// First-person dungeon and tower art (`[dungeon.wall]`, `[tower.wall]`,
+    /// `[dmon.3]` ...), keyed by section name; pictures of any size.
+    pub dungeon: BTreeMap<String, Rgba>,
     pub warnings: Vec<String>,
     pub dir: PathBuf,
 }
 
 impl Pack {
     pub fn empty(tile_size: usize) -> Pack {
-        Pack { name: "none".into(), license: String::new(), tile_size, entries: BTreeMap::new(), warnings: Vec::new(), dir: PathBuf::new() }
+        Pack { name: "none".into(), license: String::new(), tile_size, entries: BTreeMap::new(), dungeon: BTreeMap::new(), warnings: Vec::new(), dir: PathBuf::new() }
     }
 
     pub fn scale(&self) -> usize {
@@ -154,6 +157,19 @@ impl Pack {
 
         let flush = |pack: &mut Pack, section: &Option<String>, file: &Option<String>, frames: &[String], variants: &[String], scroll: bool| {
             let Some(sec) = section.as_ref() else { return };
+            if sec.starts_with("dungeon.") || sec.starts_with("tower.") || sec.starts_with("dmon.") {
+                let Some(f) = file.as_ref().or(frames.first()) else {
+                    pack.warnings.push(format!("[{sec}] has no file"));
+                    return;
+                };
+                match Rgba::load(&dir.join(f)) {
+                    Ok(pic) => {
+                        pack.dungeon.insert(sec.clone(), pic);
+                    }
+                    Err(e) => pack.warnings.push(e),
+                }
+                return;
+            }
             let Some(rest) = sec.strip_prefix("tile.") else { return };
             let id = if let Some(h) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) { u8::from_str_radix(h, 16).ok() } else { rest.parse().ok() };
             let Some(id) = id else {
@@ -241,6 +257,223 @@ impl Pack {
     pub fn get(&self, id: u8) -> Option<&Entry> {
         self.entries.get(&id)
     }
+
+    /// Dungeon art for a view piece: `[tower.NAME]` in a tower when the pack
+    /// has one, else `[dungeon.NAME]`; creatures are `[dmon.N]`.
+    pub fn dungeon_art(&self, part: crate::dscene::Part, tower: bool) -> Option<&Rgba> {
+        if let crate::dscene::Part::Monster(k) = part {
+            return self.dungeon.get(&format!("dmon.{k}"));
+        }
+        let n = part.name();
+        if tower {
+            if let Some(p) = self.dungeon.get(&format!("tower.{n}")) {
+                return Some(p);
+            }
+        }
+        self.dungeon.get(&format!("dungeon.{n}"))
+    }
+
+    /// True when the pack can redraw the first-person view (it has walls).
+    pub fn has_dungeon(&self) -> bool {
+        self.dungeon.contains_key("dungeon.wall")
+    }
+}
+
+/// Light at depth `p` (0 = the screen plane) below ground.
+fn light(p: f32) -> f32 {
+    0.95 * 0.78f32.powf(p.max(0.0))
+}
+
+/// The pixel of `img` at texture coordinates `u`, `v` (wrapping).
+fn texel(img: &Rgba, u: f32, v: f32) -> [u8; 4] {
+    let x = ((u.rem_euclid(1.0) * img.w as f32) as usize).min(img.w - 1);
+    let y = ((v.rem_euclid(1.0) * img.h as f32) as usize).min(img.h - 1);
+    let i = (y * img.w + x) * 4;
+    [img.px[i], img.px[i + 1], img.px[i + 2], img.px[i + 3]]
+}
+
+/// Blend `c` (alpha in `c[3]`) darkened by `k` into pixel `(x, y)`.
+fn blend(out: &mut [u8], ow: usize, x: usize, y: usize, c: [u8; 4], k: f32) {
+    let a = f32::from(c[3]) / 255.0;
+    if a <= 0.0 {
+        return;
+    }
+    let d = (y * ow + x) * 3;
+    for i in 0..3 {
+        let v = f32::from(c[i]) * k;
+        out[d + i] = (v * a + f32::from(out[d + i]) * (1.0 - a)).clamp(0.0, 255.0) as u8;
+    }
+}
+
+/// Redraw the first-person dungeon or tower view (SPEC §25) in `out` (an
+/// RGB24 frame `ow` wide at `s`× the 320×160 band, already holding the
+/// original scaled up) from the recorded scene, with the pack's textures
+/// and sprites over the original geometry, darkened with depth (the
+/// ultima1-engine method). A piece the pack has no picture for keeps the
+/// original's lit pixels. Nothing changes unless the scene was drawn and
+/// the pack has dungeon walls.
+pub fn dungeon_view(out: &mut [u8], ow: usize, s: usize, scene: &crate::dscene::Scene, pack: &Pack) {
+    use crate::dscene::{Part, Piece, VIEW_H, VIEW_W, VIEW_X, VIEW_Y};
+    if !scene.drawn || !pack.has_dungeon() || s == 0 {
+        return;
+    }
+    let oh = out.len() / 3 / ow.max(1);
+    let orig = out.to_vec();
+    let sf = s as f32;
+    let (cx0, cy0) = ((VIEW_X as usize) * s, (VIEW_Y as usize) * s);
+    let (cx1, cy1) = (((VIEW_X + VIEW_W) as usize * s).min(ow), ((VIEW_Y + VIEW_H) as usize * s).min(oh));
+    let tower = scene.tower;
+    let art = |p: Part| pack.dungeon_art(p, tower);
+    // Screen pixel centre -> view coordinates.
+    let vx = |ox: usize| (ox as f32 + 0.5) / sf - VIEW_X as f32;
+    let vy = |oy: usize| (oy as f32 + 0.5) / sf - VIEW_Y as f32;
+    let (xs, rs, ts, bs) = (scene.x.map(|v| v as f32), scene.r.map(|v| v as f32 + 1.0), scene.yt.map(|v| v as f32), scene.yb.map(|v| v as f32 + 1.0));
+    let mid = (ts[7] + bs[7]) / 2.0;
+    // Floor and ceiling: one picture per cell, placed by the corridor tables
+    // and fading toward the far end.
+    let (fl, ce) = (art_named(pack, "floor", tower), art_named(pack, "ceiling", tower));
+    for oy in cy0..cy1 {
+        let fy = vy(oy);
+        let floor = fy > mid;
+        let img = if floor { fl } else { ce };
+        let row = &mut out[(oy * ow + cx0) * 3..(oy * ow + cx1) * 3];
+        row.fill(0);
+        let Some(img) = img else { continue };
+        let edge = |i: usize| if floor { bs[i] } else { ts[i] };
+        let dist = |e: f32| (e - mid).abs();
+        let dy = (fy - mid).abs();
+        let mut p = 8.0;
+        for i in 0..7 {
+            let (a, b) = (dist(edge(i)), dist(edge(i + 1)));
+            if dy >= b || (i == 0 && dy > a) {
+                p = i as f32 + (a - dy) / (a - b).max(0.01);
+                break;
+            }
+        }
+        if p >= 8.0 {
+            let b = dist(edge(7));
+            p = 7.0 + (b - dy) / b.max(0.01) * 3.0;
+        }
+        let pi = (p.floor() as usize).min(6);
+        let f = (p - pi as f32).clamp(0.0, 1.0);
+        let l = xs[pi] + (xs[pi + 1] - xs[pi]) * f;
+        let r = rs[pi] + (rs[pi + 1] - rs[pi]) * f;
+        let k = light(p) * if p > 7.0 { (1.0 - (p - 7.0) / 3.0).max(0.0) } else { 1.0 };
+        for ox in cx0..cx1 {
+            let u = (vx(ox) - l) / (r - l).max(0.5);
+            blend(out, ow, ox, oy, texel(img, u, if floor { -p } else { p }), k);
+        }
+    }
+    let copy = |out: &mut [u8], x0: f32, y0: f32, x1: f32, y1: f32| {
+        let to = |v: f32, o: i32| ((v + o as f32) * sf).max(0.0) as usize;
+        let (a, b) = (to(x0, VIEW_X).max(cx0), to(x1, VIEW_X).min(cx1));
+        let (c, d) = (to(y0, VIEW_Y).max(cy0), to(y1, VIEW_Y).min(cy1));
+        for y in c..d {
+            for x in a..b {
+                let i = (y * ow + x) * 3;
+                if orig[i..i + 3] != [0, 0, 0] {
+                    out[i..i + 3].copy_from_slice(&orig[i..i + 3]);
+                }
+            }
+        }
+    };
+    let span = |v0: f32, v1: f32, o: i32, lo: usize, hi: usize| ((((v0 + o as f32) * sf).max(0.0) as usize).max(lo), (((v1 + o as f32) * sf).max(0.0) as usize).min(hi));
+    for piece in scene.ordered() {
+        match piece {
+            Piece::Face { part, x0, x1, top, bot, plane } => {
+                let (fx0, fx1) = (*x0 as f32, *x1 as f32 + 1.0);
+                let Some(img) = art(*part) else {
+                    copy(out, fx0, top.0.min(top.1) as f32, fx1, bot.0.max(bot.1) as f32 + 1.0);
+                    continue;
+                };
+                let h0 = (bot.0 - top.0 + 1).max(1) as f32;
+                let h1 = (bot.1 - top.1 + 1).max(1) as f32;
+                let (a, b) = span(fx0, fx1, VIEW_X, cx0, cx1);
+                let rim = s.max(2) / 2;
+                for ox in a..b {
+                    let t = ((vx(ox) - fx0) / (fx1 - fx0)).clamp(0.0, 1.0);
+                    // Perspective-correct across a slanted side wall.
+                    let u = (t * h1 / ((1.0 - t) * h0 + t * h1)).clamp(0.0, 1.0);
+                    let yt = top.0 as f32 + t * (top.1 - top.0) as f32;
+                    let yb = bot.0 as f32 + t * (bot.1 - bot.0) as f32 + 1.0;
+                    let k = light(plane.0 + u * (plane.1 - plane.0));
+                    let edge_x = ox < a + rim || ox + rim >= b;
+                    let (c, d) = span(yt, yb, VIEW_Y, cy0, cy1);
+                    for oy in c..d {
+                        let v = (vy(oy) - yt) / (yb - yt).max(0.5);
+                        let edge = edge_x || oy < c + rim || oy + rim >= d;
+                        blend(out, ow, ox, oy, texel(img, u, v), if edge { k * 0.55 } else { k });
+                    }
+                }
+            }
+            Piece::Quad { part, quad, plane } => {
+                let [tl, tr, br, bl] = *quad;
+                let Some(img) = art(*part) else {
+                    copy(out, tl.0.min(bl.0) as f32 - 1.0, tl.1 as f32 - 1.0, tr.0.max(br.0) as f32 + 2.0, br.1 as f32 + 2.0);
+                    continue;
+                };
+                let k = light(*plane * 0.7);
+                let (ty, by) = (tl.1 as f32, br.1 as f32 + 1.0);
+                let (c, d) = span(ty, by, VIEW_Y, cy0, cy1);
+                for oy in c..d {
+                    let v = ((vy(oy) - ty) / (by - ty).max(0.5)).clamp(0.0, 0.999);
+                    let xl = tl.0 as f32 + v * (bl.0 - tl.0) as f32;
+                    let xr = tr.0 as f32 + 1.0 + v * (br.0 - tr.0) as f32;
+                    let (a, b) = span(xl, xr, VIEW_X, cx0, cx1);
+                    for ox in a..b {
+                        let u = ((vx(ox) - xl) / (xr - xl).max(0.5)).clamp(0.0, 0.999);
+                        blend(out, ow, ox, oy, texel(img, u, v), k);
+                    }
+                }
+            }
+            Piece::Box { part, x0, y0, x1, y1, plane } => {
+                let (bx0, by0, bx1, by1) = (*x0 as f32, *y0 as f32, *x1 as f32 + 1.0, *y1 as f32 + 1.0);
+                let Some(img) = art(*part) else {
+                    copy(out, bx0 - 1.0, by0 - 1.0, bx1 + 1.0, by1 + 1.0);
+                    continue;
+                };
+                let (bw, bh) = (bx1 - bx0, by1 - by0);
+                // Ladders keep their width to height; creatures stand on the
+                // box's bottom, fitted inside it; chests fill the original's
+                // low wide outline and may rise to twice its height.
+                let (w, h, l, t) = match part {
+                    Part::Ladder => {
+                        let w = (bh * img.w as f32 / img.h as f32).max(2.0);
+                        (w, bh, (bx0 + bx1) / 2.0 - w / 2.0, by0)
+                    }
+                    Part::Chest => {
+                        let z = (bw / img.w as f32).min(2.0 * bh / img.h as f32);
+                        let (w, h) = (img.w as f32 * z, img.h as f32 * z);
+                        (w, h, bx0 + (bw - w) / 2.0, by1 - h)
+                    }
+                    _ => {
+                        let z = (bh / img.h as f32).min(bh * 1.3 / img.w as f32);
+                        let (w, h) = (img.w as f32 * z, img.h as f32 * z);
+                        (w, h, (bx0 + bx1) / 2.0 - w / 2.0, by1 - h)
+                    }
+                };
+                let k = light(*plane * 0.7);
+                let (a, b) = span(l, l + w, VIEW_X, cx0, cx1);
+                let (c, d) = span(t, t + h, VIEW_Y, cy0, cy1);
+                for oy in c..d {
+                    let v = ((vy(oy) - t) / h).clamp(0.0, 0.999);
+                    for ox in a..b {
+                        let u = ((vx(ox) - l) / w).clamp(0.0, 0.999);
+                        blend(out, ow, ox, oy, texel(img, u, v), k);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn art_named<'a>(pack: &'a Pack, name: &str, tower: bool) -> Option<&'a Rgba> {
+    if tower {
+        if let Some(p) = pack.dungeon.get(&format!("tower.{name}")) {
+            return Some(p);
+        }
+    }
+    pack.dungeon.get(&format!("dungeon.{name}"))
 }
 
 fn unquote(s: &str) -> String {
@@ -532,6 +765,7 @@ pub fn find_pack_dir(explicit: Option<&Path>, exe_dir: Option<&Path>, appdir: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dscene::Part;
 
     #[test]
     fn variant_index_is_stable_and_varies() {
@@ -566,6 +800,85 @@ mod tests {
         // Letters stay original: no pack entry.
         assert!(p.get(32).is_none() && p.get(40).is_none() && p.get(29).is_none());
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    }
+
+    #[test]
+    fn bundled_pack_has_dungeon_and_tower_art_for_every_creature() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/enhanced");
+        if !dir.join("manifest.toml").is_file() {
+            return;
+        }
+        let p = Pack::load(&dir).expect("pack loads");
+        assert!(p.has_dungeon());
+        for part in [Part::Wall, Part::Door, Part::Ladder, Part::HoleUp, Part::HoleDown, Part::Chest] {
+            assert!(p.dungeon_art(part, false).is_some() && p.dungeon_art(part, true).is_some(), "{part:?}");
+        }
+        for m in 1..8u8 {
+            assert!(p.dungeon_art(Part::Monster(m), false).is_some(), "creature {m}");
+        }
+        // Towers have their own walls, floor, ceiling and door; the rest falls back.
+        for name in ["wall", "door", "floor", "ceiling"] {
+            assert!(!std::ptr::eq(art_named(&p, name, true).unwrap(), art_named(&p, name, false).unwrap()), "{name}");
+        }
+        assert!(std::ptr::eq(p.dungeon_art(Part::Chest, true).unwrap(), p.dungeon_art(Part::Chest, false).unwrap()));
+    }
+
+    #[test]
+    fn dungeon_sections_parse_and_tower_falls_back() {
+        let dir = std::env::temp_dir().join(format!("u2-enh-dun-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = std::fs::File::create(dir.join("w.png")).unwrap();
+        let mut e = png::Encoder::new(f, 2, 2);
+        e.set_color(png::ColorType::Rgba);
+        e.write_header().unwrap().write_image_data(&[200u8; 16]).unwrap();
+        std::fs::write(dir.join("manifest.toml"), "tile_size = 32\n[dungeon.wall]\nfile = \"w.png\"\n[dmon.3]\nfile = \"w.png\"\n").unwrap();
+        let p = Pack::load(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(p.has_dungeon() && p.warnings.is_empty(), "{:?}", p.warnings);
+        assert!(p.dungeon_art(Part::Wall, true).is_some());
+        assert!(p.dungeon_art(Part::Monster(3), false).is_some() && p.dungeon_art(Part::Monster(4), false).is_none());
+        assert!(p.dungeon_art(Part::Door, false).is_none());
+    }
+
+    fn corridor_scene() -> crate::dscene::Scene {
+        // The front-wall rows of the perspective table (SPEC §25); the rest zero.
+        let mut exe = vec![0; crate::crawl::TABLE_CS as usize + 0x200 + crate::crawl::TABLE_LEN];
+        let at = crate::crawl::TABLE_CS as usize + 0x200;
+        let rows: [&[u8]; 4] =
+            [&[0, 64, 96, 112, 120, 124, 126, 127, 127, 127], &[255, 191, 159, 143, 135, 131, 129, 128, 128, 128], &[0, 32, 48, 56, 60, 62, 63, 63], &[127, 95, 79, 71, 67, 65, 64, 64]];
+        for (off, r) in [0usize, 10, 20, 28].into_iter().zip(rows) {
+            exe[at + off..at + off + r.len()].copy_from_slice(r);
+        }
+        let t = crate::crawl::Tables::from_exe(&exe).unwrap();
+        let mut c = crate::crawl::Crawl::enter(vec![0; 4096], vec![0; 256], 5);
+        c.light = 0x96;
+        let mut o = crate::crawl::TurnOut::default();
+        c.render(&mut o, &t);
+        o.scene
+    }
+
+    #[test]
+    fn dungeon_view_leaves_the_frame_when_dark_or_without_walls() {
+        let orig: Vec<u8> = (0..640 * 320 * 3).map(|i| (i % 251) as u8).collect();
+        let scene = corridor_scene();
+        assert!(scene.drawn && !scene.pieces.is_empty());
+        // A pack without dungeon walls: the original stays.
+        let mut out = orig.clone();
+        dungeon_view(&mut out, 640, 2, &scene, &Pack::empty(32));
+        assert_eq!(out, orig);
+        // Torch out: nothing drawn, the original (black) view stays.
+        let mut dark = scene.clone();
+        dark.drawn = false;
+        let mut pack = Pack::empty(32);
+        pack.dungeon.insert("dungeon.wall".into(), solid([90, 90, 90], 255));
+        let mut out = orig.clone();
+        dungeon_view(&mut out, 640, 2, &dark, &pack);
+        assert_eq!(out, orig);
+        // With walls: the view changes, the text band below does not.
+        let mut out = orig.clone();
+        dungeon_view(&mut out, 640, 2, &scene, &pack);
+        assert_ne!(out[..288 * 640 * 3], orig[..288 * 640 * 3]);
+        assert_eq!(out[288 * 640 * 3..], orig[288 * 640 * 3..]);
     }
 
     #[test]

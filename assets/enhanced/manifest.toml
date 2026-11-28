@@ -123,3 +123,69 @@ file = "world/mage.png"
 
 [tile.63]   # thief
 file = "world/thief.png"
+
+# --- The first-person dungeon and tower view (SPEC §25). Textures are
+# stretched over the original's wall, door and floor geometry and
+# darkened with depth; sprites are fitted to the boxes the original's
+# outlines cover. Any size is allowed. [tower.*] overrides [dungeon.*]
+# in towers (map type 4); anything a tower lacks uses the dungeon art.
+# Traps are invisible in the original and have no art.
+
+[dungeon.wall]
+file = "dungeon/wall.png"
+
+[dungeon.door]
+file = "dungeon/door.png"
+
+[dungeon.floor]
+file = "dungeon/floor.png"
+
+[dungeon.ceiling]
+file = "dungeon/ceiling.png"
+
+[dungeon.ladder]
+file = "dungeon/ladder.png"
+
+[dungeon.hole_up]
+file = "dungeon/hole_up.png"
+
+[dungeon.hole_down]
+file = "dungeon/hole_down.png"
+
+[dungeon.chest]
+file = "dungeon/chest.png"
+
+[tower.wall]
+file = "dungeon/tower_wall.png"
+
+[tower.door]
+file = "dungeon/tower_door.png"
+
+[tower.floor]
+file = "dungeon/tower_floor.png"
+
+[tower.ceiling]
+file = "dungeon/tower_ceiling.png"
+
+# Creatures by cell type (low three bits). The original draws one picture
+# for all of them; the pack gives each its own.
+[dmon.1]   # orc
+file = "dungeon/orc.png"
+
+[dmon.2]   # ghost (blows out the torch)
+file = "dungeon/ghost.png"
+
+[dmon.3]   # carrion creeper
+file = "dungeon/carrion_creeper.png"
+
+[dmon.4]   # viper
+file = "dungeon/viper.png"
+
+[dmon.5]   # gremlin (steals food)
+file = "dungeon/gremlin.png"
+
+[dmon.6]   # daemon
+file = "dungeon/daemon.png"
+
+[dmon.7]   # balron (strong magic: sleep)
+file = "dungeon/balron.png"

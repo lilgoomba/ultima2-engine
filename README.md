@@ -46,7 +46,10 @@ with SDL2, from a written specification. Linux first.
   has its own row), Footsteps and Music; *Interface*: save slots, the log,
   maps, help, and confirm quit. All text uses a readable unscii-8 font
   (not the IBM font) at 16×16 on a 640×400 composite, in every video
-  mode; `--screenshot` keeps the original 8×8 glyphs.
+  mode; `--screenshot` keeps the original 8×8 glyphs. Enhanced video
+  paints a CC BY-SA art pack over the map and textures the first-person
+  dungeons and towers (walls, doors, ladders, chests, a sprite per
+  creature) over the original wireframe, as the Ultima I engine does.
   Every default is the original game, none
   is stored in `PLAYER`, and they are kept in
   `~/.config/ultima2-engine/config.toml`. See
