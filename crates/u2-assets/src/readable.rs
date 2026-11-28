@@ -658,7 +658,7 @@ mod tests {
         let cols = 4usize;
         let gap = 8usize;
         let n = frames.len();
-        let rows_n = (n + cols - 1) / cols;
+        let rows_n = n.div_ceil(cols);
         let sheet_w = cols * thumb_w + (cols + 1) * gap;
         let sheet_h = rows_n * (thumb_h + bar) + (rows_n + 1) * gap;
         let mut sheet = vec![12u8; sheet_w * sheet_h * 3];
