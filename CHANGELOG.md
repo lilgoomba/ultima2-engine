@@ -2,6 +2,18 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Ship cannon sound timing (2026-11-28)
+
+### Fixed (original behaviour)
+- F)ire played the cannon sound twice: once when F was pressed and again
+  after the direction. The original (0x37C1) calls 0x60AC only after
+  0x2562 has read the direction, so the F key and the "Fire Direct-"
+  prompt are now silent and the cannon plays once with the shot, in
+  Original and Enhanced sound. A hit now also plays 0x60D7 (and 0x61A6
+  when Minax flees), as the original does; a "Pass" timeout plays no
+  cannon. No direction prompt (Attack, Transact, Unlock, Steal, Offer)
+  plays a sound while it waits. SPEC §27.
+
 ## Enhanced guard tile (2026-11-28)
 
 ### Changed (engine options, not original behaviour)

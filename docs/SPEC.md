@@ -1988,6 +1988,15 @@ direction (the 0x2562 word: "Fire Direct-East"). The target is the creature
 on the adjacent square (slots 31..1); none prints "--Miss" on the same line. Damage is rnd | 0x20 with no hit roll, no paralysis
 check and no guard anger, then the A)ttack damage path (0x2E19).
 
+**Fire sounds.** 0x37DE prints " Direct-", 0x37EA calls 0x2562 (the
+direction key), and only then 0x37ED calls 0x60AC (the cannon). The F
+key and the waiting prompt are silent; a 0x2562 "Pass" leaves through
+0x0C30 without the cannon. A miss is 0x3009 "--Miss" (no further
+sound); a hit adds 0x60D7 at 0x380E before 0x2E19, and a surviving
+Minax adds 0x61A6 there ("She's gone!!!"). Every other direction prompt
+(A)ttack 0x2D8F, T)ransact 0x4250, U)nlock 0x44F1, S)teal 0x4125,
+O)ffer 0x3E2E) likewise plays nothing before 0x2562 returns.
+
 **Damage path.** If hits < damage the creature dies (terrain restored, loot,
 gold and experience as §15); otherwise hits are reduced. A surviving Minax
 (cell 0x40) restores her square, moves to the transposed square (new x = old
@@ -2225,8 +2234,8 @@ separate setting. In Enhanced the host keeps the original's call sites,
 count and order and swaps each beep for a WAV (`assets/enhanced/sounds`,
 one file per event). Mapping, by effect: Beep → `bump` (an "It's dark!"
 style message → `error`); Phrase0 → `thud`; Trap → `trap`; CastFail →
-`spell_fail`; Sweep60ac → `monster_attack` (`cannon` after the Fire
-prompt); Hit → `hit` (`kill` for "Minax is dead!!"); Protect → `hurt`
+`spell_fail`; Sweep60ac → `monster_attack` (`cannon` for F)ire, played
+once after the direction is read); Hit → `hit` (`kill` for "Minax is dead!!"); Protect → `hurt`
 (`ward` for the Idol, Ring and force field, `minax_cry` for Minax's cry);
 Force → `force`; Magic → `magic`; Swing → `attack` (`miss` for the second
 swing); SpaceClick → `starfield` (restarts, never queues). The mapping is an

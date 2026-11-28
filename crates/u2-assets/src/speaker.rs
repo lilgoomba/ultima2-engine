@@ -203,9 +203,22 @@ pub fn effects_for(message: &str, combat_hit: Option<bool>) -> Vec<Effect> {
     if m.contains("ARGH! A trap!") {
         return vec![Effect::Trap, Effect::Protect, Effect::Protect, Effect::Protect, Effect::Protect];
     }
-    // 0x60AC, immediately after "Fire Direct-" and before the direction key.
-    if m.contains("Fire Direct-") {
-        return vec![Effect::Sweep60ac];
+    // F)ire (0x37C1): " Direct-", then 0x2562 reads the direction, and only
+    // then 0x60AC (the cannon). The bare prompt and a 0x2562 "Pass" play no
+    // cannon. A hit adds 0x60D7 before the 0x2E19 damage path; a surviving
+    // Minax ("She's gone!!!") adds 0x61A6 there. A miss is 0x3009 "--Miss",
+    // silent.
+    if let Some(rest) = m.split("Fire Direct-").nth(1) {
+        if !["North", "South", "East", "West"].iter().any(|w| rest.starts_with(w)) {
+            return if rest.starts_with("Pass") { vec![Effect::Beep] } else { Vec::new() };
+        }
+        if rest.contains("--Miss") {
+            return vec![Effect::Sweep60ac];
+        }
+        if rest.contains("She's gone") {
+            return vec![Effect::Sweep60ac, Effect::Hit, Effect::Force];
+        }
+        return vec![Effect::Sweep60ac, Effect::Hit];
     }
     if m.contains("Need wand or staff!") || m.contains("No spell!") || m.contains("Failed!") {
         return vec![Effect::CastFail];
@@ -338,8 +351,24 @@ mod tests {
         assert_eq!(effects_for("Need wand or staff!", None), vec![Effect::CastFail]);
         assert_eq!(effects_for("Attack--Pass", None), vec![Effect::Beep]);
         assert_eq!(effects_for("Pass", None), vec![]);
-        assert_eq!(effects_for("Fire Direct-", None), vec![Effect::Sweep60ac]);
+        // The F prompt itself is silent; the cannon fires once the direction is read.
+        assert_eq!(effects_for("Fire Direct-", None), vec![]);
+        assert_eq!(effects_for("Fire Direct-East--Miss", Some(true)), vec![Effect::Sweep60ac]);
+        assert_eq!(effects_for("Fire Direct-North", Some(true)), vec![Effect::Sweep60ac, Effect::Hit]);
+        assert_eq!(effects_for("Fire Direct-West\rKilled--Gold+05--Exp.+10", Some(true)), vec![Effect::Sweep60ac, Effect::Hit]);
+        assert_eq!(effects_for("Fire Direct-South\rShe's gone!!!", Some(true)), vec![Effect::Sweep60ac, Effect::Hit, Effect::Force]);
+        assert_eq!(effects_for("Fire Direct-Pass", None), vec![Effect::Beep]);
         assert_eq!(effects_for("", Some(true)), vec![Effect::Swing, Effect::Hit, Effect::Force]);
+    }
+
+    #[test]
+    fn direction_prompts_play_nothing_until_the_direction_is_read() {
+        // Every prompt that calls 0x2562 plays its sound after the key, never
+        // while it waits (0x37C1 Fire, 0x2D8F Attack, 0x4250 Transact,
+        // 0x44F1 Unlock, 0x4125 Steal, 0x3E2E Offer).
+        for prompt in ["Fire Direct-", "Attack--", "Transact-", "Unlock direction-", "Steal direct-", "Offer gold direct-"] {
+            assert_eq!(effects_for(prompt, None), vec![], "{prompt}");
+        }
     }
 
     #[test]

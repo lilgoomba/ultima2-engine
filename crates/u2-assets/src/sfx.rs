@@ -37,7 +37,7 @@ pub enum Sfx {
     SpellFail,
     /// A monster swings at you (Sweep60ac, overworld and dungeon).
     MonsterAttack,
-    /// A ship's cannons, "Fire Direct-" (Sweep60ac).
+    /// A ship's cannons, once F's direction is chosen (Sweep60ac).
     Cannon,
     /// Your blow lands (Hit).
     Hit,
@@ -597,7 +597,7 @@ mod tests {
         for (msg, fx) in [
             ("Invalid move!", vec![Effect::Beep]),
             ("It's dark!", vec![Effect::Beep]),
-            ("Fire Direct-", vec![Effect::Sweep60ac]),
+            ("Fire Direct-East--Miss", vec![Effect::Sweep60ac]),
             ("Minax is dead!!", vec![Effect::Hit]),
             ("Saved by Idol", vec![Effect::Protect]),
             ("Ring protects", vec![Effect::Protect]),
@@ -625,12 +625,13 @@ mod tests {
         assert_eq!(sequence("Invalid move!", &[Effect::Beep]), vec![Sfx::Bump]);
         assert_eq!(sequence("Gremlin stole", &[Effect::Beep]), vec![Sfx::Error]);
         assert_eq!(sequence("ARGH! A trap!", &[Effect::Trap, Effect::Protect, Effect::Protect, Effect::Protect, Effect::Protect]), vec![Sfx::Trap, Sfx::Hurt, Sfx::Hurt, Sfx::Hurt, Sfx::Hurt]);
-        assert_eq!(sequence("Fire Direct-", &[Effect::Sweep60ac]), vec![Sfx::Cannon]);
+        assert_eq!(sequence("Fire Direct-East--Miss", &[Effect::Sweep60ac]), vec![Sfx::Cannon]);
+        assert_eq!(sequence("Fire Direct-North", &[Effect::Sweep60ac, Effect::Hit]), vec![Sfx::Cannon, Sfx::Hit]);
         assert_eq!(sequence("", &[Effect::Sweep60ac, Effect::Protect]), vec![Sfx::MonsterAttack, Sfx::Hurt]);
         // The messages the original plays effects for all map to the same count.
         for msg in [
             "ARGH! A trap!",
-            "Fire Direct-",
+            "Fire Direct-East--Miss",
             "Failed!",
             "HIT!!!",
             "Hit!",

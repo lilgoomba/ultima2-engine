@@ -1573,7 +1573,11 @@ fn apply_play(spk: &mut audio::Speaker, g: &GameDir, st: &mut PlayState, r: Turn
     let era = matches!(r, TurnResult::NeedEra { .. });
     let won = r == TurnResult::Won;
     let before = st.map_id;
-    spk.play_turn(&st.message, hit);
+    // A direction prompt (F, A, T, U, S, O) waits in 0x2562 silently; its
+    // sound plays with the result once the direction is read.
+    if r != TurnResult::NeedDirection {
+        spk.play_turn(&st.message, hit);
+    }
     apply_result(g, st, r);
     if era && st.map_id != before {
         let dest = Track::for_play(st.map_id, st.space.is_some() || st.helm_view.is_some(), st.in_dungeon());

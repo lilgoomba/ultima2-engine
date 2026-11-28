@@ -1593,8 +1593,14 @@ mod tests {
         st.transport = crate::rules::TransportKind::Ship;
         assert_eq!(st.fire(), TurnResult::NeedDirection);
         assert_eq!(st.message, "Fire Direct-");
-        let _ = st.direction(0, -1);
+        // F alone plays nothing; the cannon (0x60AC) sounds once, after the direction.
+        assert_eq!(crate::speaker::effects_for(&st.message, None), vec![]);
+        let r = st.direction(0, -1);
         assert!(st.message.starts_with("Fire Direct-North"), "{}", st.message);
+        let hit = matches!(r, TurnResult::Combat { .. }).then_some(true);
+        let fx = crate::speaker::effects_for(&st.message, hit);
+        assert_eq!(fx.iter().filter(|&&e| e == crate::speaker::Effect::Sweep60ac).count(), 1, "{fx:?}");
+        assert_eq!(crate::sfx::sequence(&st.message, &fx)[0], crate::sfx::Sfx::Cannon);
 
         let (p, map) = grass_world();
         let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
