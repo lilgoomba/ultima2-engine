@@ -77,4 +77,5 @@ pub mod msglog;
 pub mod music;
 pub mod options;
 pub mod qol;
+pub mod readable;
 pub mod slots;

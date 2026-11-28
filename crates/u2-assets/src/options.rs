@@ -5,7 +5,7 @@
 //! paused: no turn passes and timed waits resume where they were.
 
 use crate::gamedir::VideoMode;
-use crate::qol::{self, FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice};
+use crate::qol::{self, FoodUse, MessageText, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice};
 use crate::text::{TextOp, TextWriter};
 
 /// Keys the menu reads (translated by the front end).
@@ -54,6 +54,7 @@ pub enum Row {
     Help,
     Hints,
     ConfirmQuit,
+    MessageText,
 }
 
 /// The menu's pages (tabs), in order. Categories follow Ultima I. The
@@ -88,13 +89,13 @@ impl Page {
             Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Footsteps, Row::Music, Row::MusicVol],
             Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
-            Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit],
+            Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::MessageText, Row::ConfirmQuit],
         }
     }
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 30] = [
+pub const ROWS: [Row; 31] = [
     Row::Video,
     Row::Fullscreen,
     Row::Scaling,
@@ -124,6 +125,7 @@ pub const ROWS: [Row; 30] = [
     Row::CharSheet,
     Row::Help,
     Row::Hints,
+    Row::MessageText,
     Row::ConfirmQuit,
 ];
 
@@ -169,6 +171,7 @@ impl Row {
             Row::Minimap => "World map",
             Row::CharSheet => "Character",
             Row::Help => "Help screen",
+            Row::MessageText => "Message text",
             Row::Hints => "Hints",
             Row::ConfirmQuit => "Confirm quit",
         }
@@ -205,6 +208,7 @@ impl Row {
             Row::Minimap => "Tab outdoors or in a town shows a map of seen tiles.",
             Row::CharSheet => "F6 shows a one-page character sheet. Z)tats is unchanged.",
             Row::Help => "F3 shows a command reference, including the engine keys.",
+            Row::MessageText => "Cleaner font and spacing at the bottom. Not the original.",
             Row::Hints => "A short hint is added when a command is waiting for a key.",
             Row::ConfirmQuit => "Ask before Esc or closing the window. Off is the original.",
         }
@@ -311,6 +315,7 @@ impl OptionsMenu {
                 Row::Minimap => q.minimap = d.minimap,
                 Row::CharSheet => q.charsheet = d.charsheet,
                 Row::Help => q.help = d.help,
+                Row::MessageText => q.message_text = d.message_text,
                 Row::Hints => q.hints = d.hints,
                 Row::ConfirmQuit => q.confirm_quit = d.confirm_quit,
             }
@@ -360,6 +365,7 @@ impl OptionsMenu {
             Row::Minimap => on_off(q.minimap, "On (Tab)", "Off"),
             Row::CharSheet => on_off(q.charsheet, "On (F6)", "Off"),
             Row::Help => on_off(q.help, "On (F3)", "Off"),
+            Row::MessageText => q.message_text.label().into(),
             Row::Hints => on_off(q.hints, "On", "Off"),
             Row::ConfirmQuit => on_off(q.confirm_quit, "On", "Off"),
         }
@@ -453,6 +459,7 @@ impl OptionsMenu {
                     Row::Minimap => self.qol.minimap ^= true,
                     Row::CharSheet => self.qol.charsheet ^= true,
                     Row::Help => self.qol.help ^= true,
+                    Row::MessageText => self.qol.message_text = crate::qol::cycle(&MessageText::ALL, self.qol.message_text, back),
                     Row::Hints => self.qol.hints ^= true,
                     Row::ConfirmQuit => self.qol.confirm_quit ^= true,
                 }
@@ -715,7 +722,8 @@ mod tests {
         m.key(b'5');
         let s = screen(&m.draw());
         assert!(s[6].contains("Save slots:") && s[6].contains("<On (F2/F5/F9)>"));
-        assert!(s[13].contains("Confirm quit:") && s[13].contains("<Off>"));
+        assert!(s[13].contains("Message text:") && s[13].contains("<Original>"));
+        assert!(s[14].contains("Confirm quit:") && s[14].contains("<Off>"));
     }
 
     /// When `U2_ENH_PORT_DIR` is set, write a PNG of each F1 page (and a CRT

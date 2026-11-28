@@ -58,6 +58,7 @@ pub fn help_screen() -> Vec<TextOp> {
         "Alt-R reload   Alt-M title   Alt-X",
         "F1 Sound: Original/Enhanced/Mute",
         "Mute: effects only, not the music",
+        "F1 Message text: Original/Readable",
     ];
     for (i, l) in lines.iter().enumerate() {
         at(&mut w, 2, 3 + i as u8, l, if *l == "Engine keys (not the original's):" { HEAD } else { LABEL });

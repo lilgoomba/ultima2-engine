@@ -194,12 +194,14 @@ impl Intro {
         }
     }
 
-    /// Key-polled 0x4B96 ticks to wait on this scene. The dragon's post-load
-    /// 0x0911 delay is zero on this Upgrade build (SPEC §22).
+    /// Key-polled 0x4B96 ticks to wait on this scene. After `PICDRA` the
+    /// program calls the same 96-tick wait as the text slides (measured
+    /// 5.25–5.28 s on DOSBox-X, cycles=8000 and auto, 2026-11-28), then the
+    /// 5 × 0x2C00 busy loop and 0x0911 index 8, which are zero/negligible
+    /// on this Upgrade build (SPEC §22).
     pub fn wait_ticks(&self) -> u32 {
         match self.scene {
-            Scene::Origin | Scene::Part => INTRO_TICKS,
-            Scene::Dragon => 0,
+            Scene::Origin | Scene::Part | Scene::Dragon => INTRO_TICKS,
             Scene::Demo(_) => DEMO_TICKS,
         }
     }
@@ -322,7 +324,7 @@ mod tests {
         assert_eq!(intro.advance(), Step::Show);
         assert_eq!(intro.scene, Scene::Dragon);
         assert_eq!(intro.picture_stem(), Some("PICDRA"));
-        assert_eq!(intro.wait_ticks(), 0);
+        assert_eq!(intro.wait_ticks(), INTRO_TICKS, "the dragon stays for the same 96 ticks as the text slides");
         assert!(intro.text_ops(&t).is_empty());
         assert_eq!(intro.advance(), Step::Title);
         assert!(!intro.looping);

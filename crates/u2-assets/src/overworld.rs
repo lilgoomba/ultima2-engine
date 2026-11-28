@@ -453,6 +453,18 @@ impl PlayState {
         Some(selection)
     }
 
+    /// 0x0C33: one command turn, no food, and no "Pass" printed. Used
+    /// after a finished shop or NPC transaction (the P command and the
+    /// direction-prompt timeout are the only paths that print "Pass").
+    pub fn end_command(&mut self) -> TurnResult {
+        if !self.alive() {
+            return TurnResult::Dead;
+        }
+        self.pending = None;
+        self.movement_phase = false;
+        self.consume_food(0)
+    }
+
     /// P is a command that passes without food cost on an overhead map.
     pub fn pass(&mut self) -> TurnResult {
         if !self.alive() {
@@ -1110,8 +1122,38 @@ impl PlayState {
         TurnResult::NeedDirection
     }
 
+    /// 0x2562's direction word, appended to the prompt ("Attack--",
+    /// "Transact-", "Fire Direct-", "Offer gold direct-").
+    pub fn direction_word(dx: i32, dy: i32) -> &'static str {
+        match (dx.signum(), dy.signum()) {
+            (0, -1) => "North",
+            (0, 1) => "South",
+            (1, 0) => "East",
+            _ => "West",
+        }
+    }
+
+    fn echo_direction(&mut self, dx: i32, dy: i32) {
+        let w = Self::direction_word(dx, dy);
+        if self.message.is_empty() {
+            self.show(w);
+        } else {
+            self.show(format!("{}{w}", self.message));
+        }
+    }
+
     pub fn direction(&mut self, dx: i32, dy: i32) -> TurnResult {
-        match self.pending.take() {
+        let pending = self.pending.take();
+        // 0x2562 prints the word after every one of these prompts. Steal and
+        // Unlock go through item_command, which already calls say_direction.
+        if matches!(pending, Some(PendingCmd::Fire | PendingCmd::Attack | PendingCmd::Transact | PendingCmd::Offer)) {
+            self.echo_direction(dx, dy);
+        }
+        // Transact and Offer then CR before the reply (0x8D after 0x2562).
+        if matches!(pending, Some(PendingCmd::Transact | PendingCmd::Offer)) {
+            self.text.text(&[0x0D]);
+        }
+        match pending {
             Some(PendingCmd::Fire) => self.fire_at(dx, dy),
             Some(PendingCmd::Attack) => self.attack_at(self.player.x() as i32 + dx, self.player.y() as i32 + dy),
             Some(PendingCmd::Unlock) => self.unlock_direction(dx, dy),
@@ -1132,17 +1174,21 @@ impl PlayState {
 
     fn attack_at(&mut self, x: i32, y: i32) -> TurnResult {
         match battle::attack_as(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng, self.god_mode) {
+            // 0x2562 has already appended the direction; "--Miss" / "--HIT!!!" follow it.
             AttackOutcome::Miss => {
-                self.show("Attack--Miss");
+                self.show(format!("{}--Miss", self.message));
                 TurnResult::Combat { dealt: 0, killed: false }
             }
-            o => self.struck("Attack--HIT!!!", o),
+            o => self.struck(&format!("{}--HIT!!!", self.message), o),
         }
     }
 
     /// Shared report for A)ttack and F)ire hits, including Minax (SPEC §27).
+    /// `head` is the line so far ("Attack--East--HIT!!!" or "Fire Direct-East");
+    /// the outcome's CR (kill line, "She's gone!!!") starts a new message-window
+    /// line, as in the original (0x8D).
     fn struck(&mut self, head: &str, o: AttackOutcome) -> TurnResult {
-        self.show(format!("{head}{}", o.text().replace('\r', " ")));
+        self.show(format!("{head}{}", o.text()));
         match o {
             AttackOutcome::Miss => TurnResult::Combat { dealt: 0, killed: false },
             AttackOutcome::Hit { damage, killed, .. } => TurnResult::Combat { dealt: damage, killed },
@@ -1173,7 +1219,7 @@ impl PlayState {
     fn fire_at(&mut self, dx: i32, dy: i32) -> TurnResult {
         let (x, y) = (self.player.x() as i32 + dx, self.player.y() as i32 + dy);
         let o = battle::fire_as(&mut battle::Battlefield { player: &mut self.player, map: &mut self.map, monsters: &mut self.monsters, id: self.map_id }, x, y, &mut self.combat_rng, self.god_mode);
-        self.struck("Fire", o)
+        self.struck(&self.message.clone(), o)
     }
 
     /// Original T asks for a direction; no automatic adjacent target search.
@@ -1183,7 +1229,7 @@ impl PlayState {
         }
         self.pending = Some(PendingCmd::Transact);
         self.movement_phase = false;
-        self.show("Transact-direction?");
+        self.show("Transact-");
         TurnResult::NeedDirection
     }
     fn transact_direction(&mut self, dx: i32, dy: i32) -> TurnResult {
@@ -1516,6 +1562,49 @@ mod tests {
         assert_eq!(st.player.food_hundredths(), food);
         assert_eq!(st.turns, turns);
         assert_eq!(st.direction_timeout(), TurnResult::Unsupported);
+    }
+
+    #[test]
+    fn direction_prompts_echo_the_word_and_do_not_print_pass() {
+        use crate::monsters::MonsterSlot;
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 22 });
+        // A jester one step east, so T then East is a real transaction.
+        st.map.set_cell(6, 5, 0x60);
+        st.monsters.set_slot(1, MonsterSlot { x: 6, y: 5, hits: 10, cell: 0x60, terrain: 8 });
+        st.monsters.set_behavior(1, 0);
+        assert_eq!(st.transact(), TurnResult::NeedDirection);
+        assert_eq!(st.message, "Transact-");
+        let r = st.direction(1, 0);
+        assert!(matches!(r, TurnResult::Service { .. }), "{r:?}");
+        assert_eq!(st.message, "Transact-East");
+        assert!(!st.message.contains("Pass"));
+        assert!(!st.message.contains("direction?"));
+
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        assert_eq!(st.start_attack(), TurnResult::NeedDirection);
+        let _ = st.direction(1, 0);
+        assert!(st.message.starts_with("Attack--East"), "{}", st.message);
+        assert!(!st.message.contains("Pass"));
+
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.transport = crate::rules::TransportKind::Ship;
+        assert_eq!(st.fire(), TurnResult::NeedDirection);
+        assert_eq!(st.message, "Fire Direct-");
+        let _ = st.direction(0, -1);
+        assert!(st.message.starts_with("Fire Direct-North"), "{}", st.message);
+
+        let (p, map) = grass_world();
+        let mut st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
+        st.offer();
+        assert_eq!(st.message, "Offer gold direct-");
+        let r = st.direction(-1, 0);
+        assert_eq!(r, TurnResult::Blocked);
+        assert_eq!(st.message, "Offer to whom?");
+        // The direction was echoed, then CR, then the failure line — "Pass" is not used.
+        assert!(!format!("{:?}", st.text.ops).contains("Pass") && !st.message.contains("Pass"));
     }
 
     #[test]

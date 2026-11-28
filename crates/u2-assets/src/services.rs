@@ -44,20 +44,31 @@ pub enum ServiceOutcome {
 }
 impl ServiceOutcome {
     pub fn message(&self, exe: &Exe) -> String {
+        self.message_with(exe, false)
+    }
+
+    /// Play-window text: CR bytes in the EXE string stay line breaks
+    /// ("A jester sings:" then "HO HO HO!"), not spaces.
+    pub fn message_for_window(&self, exe: &Exe) -> String {
+        self.message_with(exe, true)
+    }
+
+    fn message_with(&self, exe: &Exe, keep_cr: bool) -> String {
+        let s = |off: usize| if keep_cr { exe.s_lines(off) } else { exe.s(off) };
         match self {
             Self::Invalid => "No transaction.".into(),
-            Self::Unaffordable => exe.s(0x228B),
+            Self::Unaffordable => s(0x228B),
             Self::PubHint(i) => format!("Barkeep: {}", exe.nth(0x18BC, *i as usize + 1)),
             Self::OracleClue(i) => exe.nth(0x1D6A, *i as usize + 1),
-            Self::Tribute(gain) => format!("{} {}: +{gain} hits.", exe.s(0x444D), exe.s(0x4491)),
-            Self::ThankYou => exe.s(0x3EBA),
-            Self::Sword => exe.s(0x3EF7),
-            Self::EarnRing => exe.s(0x3F21),
-            Self::Ring => exe.s(0x3F37),
-            Self::WeaponGift => exe.s(0x3F6B),
-            Self::Training => exe.s(0x3FAF),
+            Self::Tribute(gain) => format!("{} {}: +{gain} hits.", s(0x444D), s(0x4491)),
+            Self::ThankYou => s(0x3EBA),
+            Self::Sword => s(0x3EF7),
+            Self::EarnRing => s(0x3F21),
+            Self::Ring => s(0x3F37),
+            Self::WeaponGift => s(0x3F6B),
+            Self::Training => s(0x3FAF),
             Self::Dialogue(text) => text.clone(),
-            Self::Fixed(offset) => exe.s(*offset),
+            Self::Fixed(offset) => s(*offset),
         }
     }
 }

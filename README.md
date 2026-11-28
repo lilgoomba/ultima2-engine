@@ -43,7 +43,10 @@ with SDL2, from a written specification. Linux first.
   (Full, Half, Off) and God mode (a testing cheat, also `--god`); *Speed*:
   Turbo (also F4) and Msg delay; *Sound*: Original, Enhanced or Mute for
   the sound effects (Mute silences the effects only, not the music, which
-  has its own row), Footsteps and Music. Every default is the original game, none
+  has its own row), Footsteps and Music; *Interface*: save slots, the log,
+  maps, help, and Message text (Original, the default, or Readable: a
+  public-domain unscii-8 font at the 640×400 composite, not the IBM font).
+  Every default is the original game, none
   is stored in `PLAYER`, and they are kept in
   `~/.config/ultima2-engine/config.toml`. See
   [`docs/ENHANCEMENTS.md`](docs/ENHANCEMENTS.md).

@@ -2,6 +2,34 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Playtest fixes and readable messages (2026-11-28)
+
+### Fixed (original behaviour)
+- The title-picture (`PICDRA`, the Ultima II / dragon screen) now waits
+  the same 96 BIOS ticks (~5.27 s) as the Origin and Part ][ slides.
+  The earlier engine treated only a negligible busy loop as its delay,
+  so the picture flashed in one host frame. SPEC §10.
+- Direction prompts (Transact, Attack, Fire, Offer, Steal, Unlock)
+  echo North/South/East/West from the shared 0x2562 helper. (Board has no
+  direction prompt; walk onto the craft and press B.) Finishing a
+  talk or shop no longer prints "Pass", and Transact/Offer start the
+  reply on a new line (the original prompt is "Transact-", not
+  "Transact-direction?"). Attack is "Attack--{dir}--HIT!!!" / "--Miss";
+  Fire is "Fire Direct-{dir}" plus the outcome. A silent end-of-command
+  (0x0C33) is used when the original does not print Pass.
+- Enhanced tiles: a ship cell always sits on water, including when the
+  party is standing on an unboarded ship (the player sprite had been
+  using a neighbour-grass backdrop). Time doors still use their saved
+  ground tile.
+
+### Added (engine options, not original behaviour; every default is the original)
+- F1 → Interface → Message text: Original (default, pixel-identical;
+  `--screenshot` stays Original) or Readable (public-domain unscii-8 at
+  16×16 on the 640×400 composite, more spacing, a quiet panel, word-wrap
+  at spaces; same four message rows and status column). Config
+  `message_text` (alias `msg_text`).
+
+
 ## Enhanced sound effects (2026-11-28)
 
 ### Added (engine options, not original behaviour; every default is the original)

@@ -152,13 +152,35 @@ impl Exe {
         self.data.get(off..).map(|d| d.iter().take_while(|&&b| b != 0).copied().collect()).unwrap_or_default()
     }
 
-    /// NUL-terminated string at a file offset.
+    /// NUL-terminated string at a file offset. CR and other non-printables
+    /// become spaces (window titles, one-line summaries).
     pub fn s(&self, off: usize) -> String {
+        self.s_mapped(off, false)
+    }
+
+    /// The same string, keeping CR (0x0D / 0x8D) as `\r` so the play
+    /// window can start a new line, as the original's 0x51DF does.
+    pub fn s_lines(&self, off: usize) -> String {
+        self.s_mapped(off, true)
+    }
+
+    fn s_mapped(&self, off: usize, keep_cr: bool) -> String {
         if off >= self.data.len() {
             return String::new();
         }
         let end = self.data[off..].iter().position(|&b| b == 0).map_or(self.data.len(), |p| off + p);
-        self.data[off..end].iter().map(|&b| if (32..127).contains(&b) { b as char } else { ' ' }).collect()
+        self.data[off..end]
+            .iter()
+            .map(|&b| {
+                if keep_cr && b & 0x7F == 0x0D {
+                    '\r'
+                } else if (32..127).contains(&b) {
+                    b as char
+                } else {
+                    ' '
+                }
+            })
+            .collect()
     }
 
     /// `index`th NUL-terminated string in a sequential list starting at `off`.

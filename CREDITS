@@ -53,3 +53,10 @@ Enhanced sound effects (assets/enhanced/sounds, tools/gen_enhanced_sounds.py)
   or samples). CC-BY-SA 4.0, "ultima1-engine and ultima2-engine
   contributors"; see assets/enhanced/sounds/CREDITS. The code that plays
   them remains GPL-3.0-or-later.
+
+Readable message font (crates/u2-assets/fonts/unscii-8-subset.hex)
+  Printable ASCII glyphs of unscii-8 by Viznut
+  (http://viznut.fi/unscii/, https://github.com/viznut/unscii),
+  public domain / CC-0. The GPL'd Unifont-derived unscii variants are
+  not used. Drawn only when F1 → Interface → Message text is Readable.
+  See crates/u2-assets/fonts/README.md.

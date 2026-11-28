@@ -572,10 +572,17 @@ then the dragon picture:
 Each text slide waits through 0x888 (96 iterations of 0x4B96 plus a key
 poll): with U2.CFG byte 2 = 1 that is 96 BIOS ticks (≈5.273 s). Escape
 (AX = 0xFF1B) goes to the title menu; any other key ends the wait early.
-After `PICDRA` the Upgrade's calibrated 0x0911 delay (index 8,
-five times) is zero (SPEC §22); the 5 × 0x2C00 busy loop is also
-negligible on a modern host, so the dragon is visible only briefly before
-the title, unless the demonstration loop flag (DS 0x239) is set.
+After `PICDRA` is drawn, the program calls the same 0x888 wait as the
+text slides (96 iterations of 0x4B96, ≈5.273 s with U2.CFG byte 2 = 1;
+Escape goes to the title, any other key ends the wait early). Then the
+Upgrade's calibrated 0x0911 delay (index 8, five times) is zero (SPEC
+§22) and the 5 × 0x2C00 busy loop is negligible. Wall-clock vs DOSBox-X
+2025.02.01, cycles=8000, 2026-11-28 (America/Los_Angeles): Origin 5.275 s,
+Part ][ 5.282 s, `PICDRA` (the Ultima II / dragon title picture) 5.258 s,
+then the title menu. An earlier reading that treated only the 0x0911 and
+busy-loop work as the dragon's wait was wrong: that would flash the
+picture in a single host frame. The engine uses `BIOS_TICK * 96` for
+all three scenes.
 
 **Title menu (0x0442).** A clear, then the banner and the Type/Choice
 block already modelled in §23: "Ultima ][" at (15, 1) in attribute 1;
@@ -1920,8 +1927,19 @@ by the dungeon and cast references (§25, §26).
 
 **Direction-prompt idle timeout (0x2562).** Only the four direction codes
 answer; other keys are ignored and do not reset the 16-bit poll counter
-at DS:0x1F/0x20. After 65,536 polls the routine prints "Pass" and jumps
-to 0x0C30 (beep, one command turn, no food). This is not Space, which
+at DS:0x1F/0x20. A valid answer prints the word North, South, East or
+West (EXE strings at file 0x25B3 and neighbours) immediately after the
+caller's prompt. Transact prints "Transact-" (not "Transact-direction?")
+and then a CR (0x8D) after the word so the NPC reply starts on the next
+line ("A jester sings:\rHO HO HO!"; "A fighter says:\rUGH, ME TOUGH!").
+Offer also prints a CR after the word. Attack continues on the same line
+as "Attack--{dir}--HIT!!!" or "Attack--{dir}--Miss". Fire is
+"Fire Direct-{dir}" plus the outcome text (no extra "--HIT!!!"). Steal
+and Unlock already include the word via the item-command path
+("Steal direct-East", "Unlock direction-West"). After 65,536 polls the
+routine prints "Pass" and jumps to 0x0C30 (beep, one command turn, no
+food). A successful Transact or shop ends through 0x0C33, which consumes
+one turn and no food and does not print "Pass". This is not Space, which
 subtracts 0.10 food. 0x4B96 is a no-op without SFX.DRV, so the period is
 those keyboard polls alone. The engine uses an 8088 estimate of 200
 cycles per poll, about 2.75 s, and does not scale it with the message
@@ -1960,8 +1978,8 @@ surface exits. The crawl reference also covers C below ground.
 
 **F)ire (0x37C1).** Prints "Fire"; unless the craft tile (DS 0x13) is 0x24
 (ship) it adds " what?" and ends without a turn. Otherwise " Direct-" and a
-direction. The target is the creature on the adjacent square (slots 31..1);
-none prints "--Miss". Damage is rnd | 0x20 with no hit roll, no paralysis
+direction (the 0x2562 word: "Fire Direct-East"). The target is the creature
+on the adjacent square (slots 31..1); none prints "--Miss" on the same line. Damage is rnd | 0x20 with no hit roll, no paralysis
 check and no guard anger, then the A)ttack damage path (0x2E19).
 
 **Damage path.** If hits < damage the creature dies (terrain restored, loot,

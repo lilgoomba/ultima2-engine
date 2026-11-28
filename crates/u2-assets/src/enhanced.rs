@@ -413,8 +413,22 @@ fn neighbour_vote(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, 
 /// Order: ships and sea monsters always water (old and new saves); a known
 /// MON or time-door under-tile when it is ground; otherwise the most common
 /// open neighbouring ground tile, falling back to any ground and then grass.
+fn map_tile(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fill: Option<u8>) -> Option<u8> {
+    if wrap && map.width > 0 && map.height > 0 {
+        let x = mx.rem_euclid(map.width as isize) as usize;
+        let y = my.rem_euclid(map.height as isize) as usize;
+        return Some(map.tile_at(x, y));
+    }
+    if mx < 0 || my < 0 || mx as usize >= map.width || my as usize >= map.height {
+        return fill;
+    }
+    Some(map.tile_at(mx as usize, my as usize))
+}
+
 fn backdrop_id(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fill: Option<u8>, sprite: u8, under: &[(u8, u8, u8)]) -> u8 {
-    if WATER_SPRITES.contains(&sprite) {
+    // A ship (or sea monster) forces water, including when the party is
+    // standing on that tile and the sprite being drawn is the player.
+    if WATER_SPRITES.contains(&sprite) || map_tile(map, mx, my, wrap, fill).is_some_and(|t| WATER_SPRITES.contains(&t)) {
         return 0;
     }
     if let Some(u) = known_under(under, mx, my) {
@@ -614,6 +628,8 @@ mod tests {
         pack.entries.insert(18, entry(sprite_with_clear_corner([200, 160, 80])));
         pack.entries.insert(12, entry(sprite_with_clear_corner([200, 0, 0])));
         pack.entries.insert(26, entry(sprite_with_clear_corner([80, 40, 20])));
+        pack.entries.insert(48, entry(sprite_with_clear_corner([180, 0, 180]))); // time door
+        pack.entries.insert(62, entry(sprite_with_clear_corner([220, 220, 40]))); // wizard
         pack
     }
 
@@ -661,6 +677,41 @@ mod tests {
     }
 
     #[test]
+    fn player_on_an_unboarded_coastal_ship_still_gets_water() {
+        let pack = test_pack();
+        // Frigate at (1,1) with five grass neighbours — the bug painted grass
+        // under the wizard because backdrop_id looked at the player, not the ship.
+        let map = map_with(&[(1, 1, 11), (2, 1, 2), (2, 2, 2), (1, 2, 2), (0, 1, 2), (0, 2, 2)]);
+        let orig = vec![9u8; 16 * 16 * 3];
+        let out = compose(Compose {
+            pack: &pack,
+            orig: &orig,
+            orig_w: 16,
+            orig_h: 16,
+            map: &map,
+            left: 1,
+            top: 1,
+            cols: 1,
+            rows: 1,
+            wrap: false,
+            fill: None,
+            water_scroll: 0,
+            actor: Some((1, 1, 62)),
+            under: &[],
+        });
+        assert_eq!(corner(&out), [0, 0, 255], "standing on a ship must not show neighbour grass");
+    }
+
+    #[test]
+    fn time_door_keeps_its_saved_under_tile() {
+        let pack = test_pack();
+        // Time-door tile 48 at (1,1) with a recorded grass under, water neighbours.
+        let map = map_with(&[(1, 1, 48), (2, 1, 0), (1, 2, 0), (2, 2, 0)]);
+        let out = compose_at(&pack, &map, &[(1, 1, 2)], 0);
+        assert_eq!(corner(&out), [0, 200, 0], "a time door on grass should sit on grass, not neighbour water");
+    }
+
+    #[test]
     fn land_monster_uses_the_known_under_tile() {
         let pack = test_pack();
         // Orc at (1,1) with forest under, grass neighbours.
@@ -679,5 +730,107 @@ mod tests {
         let map = crate::map::WorldMap::parse(&bytes).unwrap();
         let out = compose_at(&pack, &map, &[], 0);
         assert_eq!(corner(&out), [180, 140, 80], "NPC next to a wall should sit on the floor, not the wall");
+    }
+
+    #[test]
+    fn write_bugfix_ui_ship_previews() {
+        let Ok(dir) = std::env::var("U2_BUGFIX_UI_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pack = test_pack();
+        // Castle stand-in (tile 16) for the "castle to the right" scene.
+        pack.entries.insert(16, entry(solid([180, 40, 40], 255)));
+        // For the preview, use a ship hull in the lower half and a wizard
+        // figure in the centre so the backdrop (grass vs water) is obvious.
+        fn figure(rgb: [u8; 3], y0: usize, y1: usize, x0: usize, x1: usize) -> Rgba {
+            let mut pic = solid(rgb, 0);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = (y * 32 + x) * 4;
+                    pic.px[i + 3] = 255;
+                }
+            }
+            pic
+        }
+        pack.entries.insert(11, entry(figure([0, 40, 80], 18, 30, 4, 28)));
+        pack.entries.insert(62, entry(figure([220, 220, 40], 6, 26, 10, 22)));
+        // Coastal peninsula: ship at (3,2) with grass to the south and a
+        // castle to the east, water on the other sides, a time door on the
+        // grass immediately below the ship.
+        let mut bytes = vec![0u8; 4096]; // water
+        for &(x, y, id) in &[(3, 2, 11u8), (2, 3, 2), (3, 3, 48), (4, 3, 2), (2, 4, 2), (3, 4, 2), (4, 4, 2), (5, 3, 16), (5, 4, 16)] {
+            bytes[y * 64 + x] = id * 4;
+        }
+        let map = crate::map::WorldMap::parse(&bytes).unwrap();
+        let orig = vec![9u8; 80 * 80 * 3];
+        let after = compose(Compose {
+            pack: &pack,
+            orig: &orig,
+            orig_w: 80,
+            orig_h: 80,
+            map: &map,
+            left: 1,
+            top: 1,
+            cols: 5,
+            rows: 5,
+            wrap: false,
+            fill: Some(0),
+            water_scroll: 0,
+            actor: Some((3, 2, 62)),
+            under: &[(3, 3, 2)],
+        });
+        // The bug: the actor pass voted grass from neighbours and painted it
+        // over the water+ship cell before drawing the wizard.
+        let mut before = compose(Compose {
+            pack: &pack,
+            orig: &orig,
+            orig_w: 80,
+            orig_h: 80,
+            map: &map,
+            left: 1,
+            top: 1,
+            cols: 5,
+            rows: 5,
+            wrap: false,
+            fill: Some(0),
+            water_scroll: 0,
+            actor: None,
+            under: &[(3, 3, 2)],
+        });
+        let grass = pack.get(2).unwrap().frames[0].clone();
+        let wizard = pack.get(62).unwrap().frames[0].clone();
+        // Actor cell is view (3-1, 2-1) = (2,1) of a 5x5, 32px tiles.
+        let dx = 2 * 32;
+        let dy = 1 * 32;
+        blit_rgba(&mut before, 5 * 32, 5 * 32, dx as isize, dy as isize, &grass, 0);
+        blit_rgba(&mut before, 5 * 32, 5 * 32, dx as isize, dy as isize, &wizard, 0);
+        fn write(path: &std::path::Path, w: u32, h: u32, rgb: &[u8]) {
+            let f = std::fs::File::create(path).unwrap();
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().unwrap().write_image_data(rgb).unwrap();
+        }
+        write(&dir.join("03-ship-before.png"), 160, 160, &before);
+        write(&dir.join("03-ship-after.png"), 160, 160, &after);
+        // Time door alone keeps the saved grass under, not neighbour water.
+        let orig1 = vec![9u8; 16 * 16 * 3];
+        let door = compose(Compose {
+            pack: &pack,
+            orig: &orig1,
+            orig_w: 16,
+            orig_h: 16,
+            map: &map,
+            left: 3,
+            top: 3,
+            cols: 1,
+            rows: 1,
+            wrap: false,
+            fill: Some(0),
+            water_scroll: 0,
+            actor: None,
+            under: &[(3, 3, 2)],
+        });
+        write(&dir.join("03-timedoor-on-grass.png"), 32, 32, &door);
     }
 }

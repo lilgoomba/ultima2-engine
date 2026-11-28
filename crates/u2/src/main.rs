@@ -1579,8 +1579,8 @@ fn complete_equipment(st: &mut PlayState, exe: &Exe, kind: EquipmentKind, key: u
 }
 
 fn finish_shop(st: &mut PlayState, exe: &Exe, outcome: ShopOutcome) {
-    // Verified retail interactions are overhead commands; passing spends no food.
-    st.pass();
+    // Verified retail interactions are overhead commands; they spend no food.
+    let _ = st.end_command();
     if let ShopOutcome::Bought(q) = outcome {
         if q.kind == u2_assets::shops::ShopKind::Transport {
             st.transport = u2_assets::rules::TransportKind::Horse;
@@ -1602,8 +1602,8 @@ fn open_shop(st: &mut PlayState, exe: &Exe, rules: ShopRules, kind: u2_assets::s
     }
 }
 fn finish_service(st: &mut PlayState, exe: &Exe, outcome: ServiceOutcome) {
-    st.pass();
-    st.show(outcome.message(exe));
+    let _ = st.end_command();
+    st.show(outcome.message_for_window(exe));
     st.finish_turn();
 }
 fn open_service(st: &mut PlayState, exe: &Exe, rules: ServiceRules, kind: ServiceKind) -> Option<ServiceSession> {
@@ -2250,16 +2250,25 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             // The 320x200 text screen is uploaded on its own so SDL upscales it
             // without dropping glyph rows (and so Pixel art can filter it).
             present_enhanced(canvas, &tc, &mut slot, &text_frame(ops, &text_colours, &font, &text_pal, 320, 200), 320, 200, &settings.qol, settings.pack.as_ref())?;
-        } else if settings.qol.tileset == Tileset::Enhanced {
-            if let Some(pack) = settings.pack.as_ref() {
-                let k = pack.scale() as u32;
-                let frame = enhance_play_frame(pack, &fb, fb_w as usize, fb_h as usize, &st, a.cols, a.rows, fb_left, fb_top);
-                blit_smoothed(canvas, &tc, &mut slot, &frame, fb_w * k, fb_h * k, &settings.qol)?;
-            } else {
-                blit_smoothed(canvas, &tc, &mut slot, &fb, fb_w, fb_h, &settings.qol)?;
-            }
         } else {
-            blit_smoothed(canvas, &tc, &mut slot, &fb, fb_w, fb_h, &settings.qol)?;
+            let (mut pw, mut ph, mut frame) = if settings.qol.tileset == Tileset::Enhanced {
+                if let Some(pack) = settings.pack.as_ref() {
+                    let k = pack.scale() as u32;
+                    (fb_w * k, fb_h * k, enhance_play_frame(pack, &fb, fb_w as usize, fb_h as usize, &st, a.cols, a.rows, fb_left, fb_top))
+                } else {
+                    (fb_w, fb_h, fb.clone())
+                }
+            } else {
+                (fb_w, fb_h, fb.clone())
+            };
+            // --screenshot stays on the original 8×8 band.
+            if settings.qol.message_text == u2_assets::qol::MessageText::Readable && a.screenshot.is_none() {
+                let (w, h, out) = u2_assets::readable::apply(&frame, pw as usize, ph as usize, &band_ops, &text_colours, &text_pal);
+                pw = w;
+                ph = h;
+                frame = out;
+            }
+            blit_smoothed(canvas, &tc, &mut slot, &frame, pw, ph, &settings.qol)?;
         }
         if let Some(path) = &a.screenshot {
             let (w, h) = canvas.output_size()?;
