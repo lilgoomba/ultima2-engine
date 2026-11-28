@@ -82,7 +82,9 @@ indices and monster hit bytes use their separately documented encodings.
   timing, random numbers or `PLAYER` bytes. Save slots add only F2 / F5 / F9
   (Q and P stay as specified below). Enhanced tiles (off by default; see
   docs/ENHANCEMENTS.md) never change this specification or a `--screenshot`
-  frame. Music is not offered yet.
+  frame. In Enhanced video the host also replaces the play-screen message
+  band with a readable unscii-8 panel (same rows and text, not the
+  original glyphs); CGA and EGA keep the original 8×8 band. Music is not offered yet.
 
 The game is started, after the Upgrade, via `ultima2.com`; the main
 program is `ULTIMAII.EXE`.

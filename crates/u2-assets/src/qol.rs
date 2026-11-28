@@ -343,40 +343,6 @@ pub enum Wait {
     Message,
 }
 
-/// The play-screen message window (rows 20..=24).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MessageText {
-    /// The original 8×8 glyphs, pixel-identical (`--screenshot` stays here).
-    #[default]
-    Original,
-    /// Unscii-8 at 16×16 on the 640×400 composite, with padding, a quiet
-    /// panel and word-wrap at spaces. Freely licensed; not the IBM font.
-    Readable,
-}
-
-impl MessageText {
-    pub const ALL: [MessageText; 2] = [MessageText::Original, MessageText::Readable];
-    pub fn as_str(self) -> &'static str {
-        match self {
-            MessageText::Original => "original",
-            MessageText::Readable => "readable",
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            MessageText::Original => "Original",
-            MessageText::Readable => "Readable",
-        }
-    }
-    pub fn parse(s: &str) -> Option<MessageText> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "original" | "classic" | "8x8" => Some(MessageText::Original),
-            "readable" | "clear" | "unscii" => Some(MessageText::Readable),
-            _ => None,
-        }
-    }
-}
-
 /// The settings. `Qol::default()` is the faithful engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Qol {
@@ -437,8 +403,6 @@ pub struct Qol {
     pub music: bool,
     /// Music loudness, in per cent (10..=100 in steps of 10; default 50).
     pub music_volume: u8,
-    /// Play-screen message window: original 8×8 or the readable panel.
-    pub message_text: MessageText,
     /// Ask before quitting during play (window close or Esc). Off: original
     /// immediate quit. (Ultima I defaults this on; this engine keeps Esc
     /// immediate unless the player turns it on.)
@@ -477,7 +441,6 @@ impl Default for Qol {
             footsteps: true,
             music: false,
             music_volume: 50,
-            message_text: MessageText::Original,
             confirm_quit: false,
         }
     }
@@ -685,7 +648,6 @@ mod tests {
         assert_eq!((q.master_volume, q.sfx_volume), (100, 100));
         assert!(!q.music && q.music_volume == 50 && q.footsteps);
         assert!(!q.confirm_quit, "Esc still quits immediately");
-        assert_eq!(q.message_text, MessageText::Original);
         assert_eq!(q.sfx_gain(), 1.0);
         assert_eq!(q.music_gain(), 0.0);
         assert!(!q.faster());

@@ -87,7 +87,6 @@ the original's.
 | Interface | Character | **Off**, On (F6) | `character_screen = false \| true` (alias `charsheet`) |
 | Interface | Help | **Off**, On (F3) | `help_screen = false \| true` (alias `help`) |
 | Interface | Hints | **Off**, On | `hints = false \| true` |
-| Interface | Message text | **Original**, Readable | `message_text = "original" \| "readable"` (alias `msg_text`) |
 | Interface | Confirm quit | **Off**, On | `confirm_quit = false \| true` |
 
 F4 toggles Turbo from anywhere, without opening the menu, and saves it.
@@ -132,7 +131,17 @@ The logical framebuffer stays 320×200, as the original's screen.
   `usr/share/ultima2-engine/enhanced` in the AppImage); `--pack <dir>`
   selects another folder with `manifest.toml`. If the pack is missing,
   Enhanced is not offered and the display stays EGA. `--screenshot`
-  always uses original EGA or CGA tiles (no pack, no CRT, no smoothing).
+  always uses original EGA or CGA tiles (no pack, no CRT, no smoothing)
+  and the original 8×8 message band. Enhanced video also replaces the
+  play-screen message window with a readable panel: the same four message
+  rows and the status column, painted with
+  [unscii-8](http://viznut.fi/unscii/) (public domain, Viznut; not the
+  IBM BIOS / VGA ROM font, which is not in this repository) at 16×16 on
+  the 640×400 composite, with more line spacing, a little padding, a
+  quiet panel, and word-wrap at spaces. No gameplay text is dropped.
+  CGA and EGA always keep the original 8×8 band. A leftover
+  `message_text` / `msg_text` config key (from when this was an F1 row)
+  is accepted and ignored, and is dropped the next time the file is saved.
   `tiles = "enhanced"` remains an alias when reading a config file; the
   written key is `video = "enhanced"`. R on this row turns Enhanced off
   but keeps CGA or EGA; O restores EGA. Credit and licence:
@@ -323,17 +332,6 @@ reaches zero.
   Esc or F3 resumes.
 * **Hints** (off): a short reminder is appended in the message window
   when a command is waiting for a direction.
-* **Message text** (Original): the default, and what `--screenshot` always
-  uses, is the original 8×8 glyphs in the 40-pixel message band, pixel
-  identical to the engine's usual text. Readable paints the same four
-  message rows and the status column with [unscii-8](http://viznut.fi/unscii/)
-  (public domain, Viznut; not the IBM BIOS / VGA ROM font, which is not
-  in this repository) at 16×16 on a 640×400 composite, with more line
-  spacing, a little padding, a quiet panel, and word-wrap at spaces.
-  The message semantics and scrollback are unchanged; no gameplay text
-  is dropped. It works in every video mode: Enhanced already presents at
-  640×400, and EGA/CGA are nearest-neighbour scaled to that size first.
-  Config key `message_text` (alias `msg_text`).
 * **Confirm quit** (off, unlike Ultima I): when on, Esc or closing the
   window asks "Quit the game? Y / N" and pauses until you answer. Off,
   they quit at once, as the original did.

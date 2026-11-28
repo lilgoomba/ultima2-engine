@@ -161,7 +161,7 @@ From a source checkout you can also run a demo that needs no game files
 | Esc / Alt-X | Quit |
 | Alt-R / Alt-M | Restart from the last save / return to the title |
 | Ctrl-Left / Ctrl-Right | Original speed adjustment (stored in the save; pacing ignores it) |
-| F1 | Engine options (not original), in five pages (Video, Sound, Gameplay, Controls, Interface). The game is paused while it is open. 1–5 or Tab / PgUp/PgDn turn pages, Up/Down choose, Left/Right/Space change, R resets the page, O resets everything; F1, Enter or Esc resume. Every default is the original game except save slots (on; Q/P unchanged) and confirm quit (off, so Esc still quits at once). Interface also has **Message text** (Original, the default and what `--screenshot` uses, or Readable: unscii-8 at 640×400 with more spacing, a quiet panel and word-wrap). See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md). |
+| F1 | Engine options (not original), in five pages (Video, Sound, Gameplay, Controls, Interface). The game is paused while it is open. 1–5 or Tab / PgUp/PgDn turn pages, Up/Down choose, Left/Right/Space change, R resets the page, O resets everything; F1, Enter or Esc resume. Every default is the original game except save slots (on; Q/P unchanged) and confirm quit (off, so Esc still quits at once). See [ENHANCEMENTS.md](docs/ENHANCEMENTS.md). |
 | F4 | Turbo on/off: every timed wait (flight, space, landing, ending, water) 4x shorter |
 | Alt+Enter | Fullscreen on/off (borderless desktop; also F1 → Video) |
 | F2 / F5 / F9 | Save slots (on by default): F2 picker, F5 quicksave, F9 quickload. Slot 1 is the live `PLAYER.U2` folder; extra slots sit beside it. Q and P are unchanged. Turn off under F1 → Interface. |
@@ -330,10 +330,13 @@ None is saved in `PLAYER`: they are kept in
   1280 wide, then bilinear).
 * **Enhanced** (also `--video enhanced`, `--tiles enhanced` / `--enhanced`):
   the bundled 32×32 art pack is painted over a 2× EGA frame. Shop-sign
-  letters stay original. `--screenshot` always uses the original tiles.
-  The pack is original engine art (CC BY-SA 4.0; see
-  `assets/enhanced/LICENSE` and `CREDITS`); `--pack <dir>` can point at
-  another folder.
+  letters stay original. The play-screen message window uses a readable
+  unscii-8 panel (16×16 on the 640×400 composite, more spacing, a quiet
+  panel, word-wrap at spaces; same four rows and status column). CGA and
+  EGA keep the original 8×8 band. `--screenshot` always uses the original
+  tiles and the original 8×8 message text. The pack is original engine art
+  (CC BY-SA 4.0; see `assets/enhanced/LICENSE` and `CREDITS`); `--pack
+  <dir>` can point at another folder.
 * **CRT** (also `--crt`): optional scanlines after smoothing; off by default.
   `--screenshot` never applies it.
 * **Sound** (also `--sound original|enhanced|mute`, `--sfx`, `--mute`; one

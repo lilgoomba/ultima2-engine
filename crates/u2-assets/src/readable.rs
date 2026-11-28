@@ -1,14 +1,16 @@
-//! Readable message-window rendering (F1 → Interface → Message text).
+//! Readable message-window rendering for Enhanced video mode.
 //!
 //! The original draws 8×8 glyphs into rows 20..=24 of the 320×200 screen.
-//! Readable rebuilds those cells from the same [`TextOp`] list and paints
-//! them with the public-domain unscii-8 font at 16×16 on a 640×400
-//! composite, with a little padding, a quiet panel, and word-wrap at
-//! spaces so mid-word breaks are avoided when a line is reflowed. The
+//! In Enhanced video the host rebuilds those cells from the same [`TextOp`]
+//! list and paints them with the public-domain unscii-8 font at 16×16 on a
+//! 640×400 composite, with a little padding, a quiet panel, and word-wrap
+//! at spaces so mid-word breaks are avoided when a line is reflowed. The
 //! visible scrollback is the same four message rows plus the status
-//! column; nothing the original would show is dropped.
+//! column; nothing the original would show is dropped. CGA and EGA, and
+//! `--screenshot` in any mode, keep the original 8×8 band.
 
 use crate::enhanced::scale_nn;
+use crate::qol::Tileset;
 use crate::text::TextOp;
 
 const COLS: usize = 40;
@@ -17,6 +19,12 @@ const MSG_TOP: u8 = 20;
 const MSG_BOTTOM: u8 = 24;
 const MSG_RIGHT: u8 = 29; // original message margin 0x1D
 const FONT_HEX: &str = include_str!("../fonts/unscii-8-subset.hex");
+
+/// Readable messages are used only in Enhanced video, and never for
+/// `--screenshot` (which stays on the original 8×8 band).
+pub fn active(tileset: Tileset, screenshot: bool) -> bool {
+    tileset == Tileset::Enhanced && !screenshot
+}
 
 /// Public-domain unscii-8, 8×8, bit 7 is the leftmost pixel.
 pub fn unscii8() -> [[u8; 8]; 128] {
@@ -233,6 +241,14 @@ pub fn apply(rgb: &[u8], w: usize, h: usize, ops: &[TextOp], colours: &[u8; 8], 
 mod tests {
     use super::*;
     use crate::text::{TextOp, TextWriter};
+
+    #[test]
+    fn active_only_in_enhanced_and_not_for_screenshots() {
+        assert!(active(Tileset::Enhanced, false));
+        assert!(!active(Tileset::Enhanced, true), "--screenshot stays original");
+        assert!(!active(Tileset::Original, false), "CGA/EGA keep the 8×8 band");
+        assert!(!active(Tileset::Original, true));
+    }
 
     #[test]
     fn unscii_has_ascii_letters() {

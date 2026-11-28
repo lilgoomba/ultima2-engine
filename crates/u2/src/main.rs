@@ -2261,8 +2261,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             } else {
                 (fb_w, fb_h, fb.clone())
             };
-            // --screenshot stays on the original 8×8 band.
-            if settings.qol.message_text == u2_assets::qol::MessageText::Readable && a.screenshot.is_none() {
+            // Enhanced video uses the readable message panel; CGA/EGA and
+            // --screenshot keep the original 8×8 band.
+            if u2_assets::readable::active(settings.qol.tileset, a.screenshot.is_some()) {
                 let (w, h, out) = u2_assets::readable::apply(&frame, pw as usize, ph as usize, &band_ops, &text_colours, &text_pal);
                 pw = w;
                 ph = h;

@@ -2,6 +2,17 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Readable messages follow Enhanced video (2026-11-28)
+
+### Changed (engine options, not original behaviour)
+- The F1 → Interface → Message text row is removed. The readable message
+  panel (public-domain unscii-8 at 16×16 on the 640×400 composite) is
+  used automatically when Video is Enhanced. CGA and EGA always use the
+  original 8×8 band. `--screenshot` stays original. A leftover
+  `message_text` / `msg_text` config key is accepted and ignored, and is
+  dropped the next time the file is saved.
+
+
 ## Playtest fixes and readable messages (2026-11-28)
 
 ### Fixed (original behaviour)

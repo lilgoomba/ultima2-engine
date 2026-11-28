@@ -6,7 +6,8 @@ file `fontfiles/unscii-8.hex`), unchanged, in the Unifont `.hex` format.
 Unscii-8 is in the public domain (the author: "You can consider it Public
 Domain (or CC-0)"); the GPL'd Unifont-derived variants are not used.
 
-This is the font for F1 → Interface → Message text → Readable. It is
+This is the font used for the play-screen message window in Enhanced
+video mode. It is
 drawn at 16×16 (each unscii-8 pixel becomes 2×2) on the 640×400
 composite, not the IBM BIOS / VGA ROM font, which is not in this
 repository.

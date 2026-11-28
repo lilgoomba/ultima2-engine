@@ -11,7 +11,7 @@
 //! skipped.
 
 use crate::bindings::{Action, Bindings, KeyName};
-use crate::qol::{FoodUse, MessageText, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice, MESSAGE_DELAYS, MUSIC_VOLUMES, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
+use crate::qol::{FoodUse, Qol, Scaling, Smoothing, SoundMode, Tileset, VideoChoice, MESSAGE_DELAYS, MUSIC_VOLUMES, REPEAT_DELAYS, REPEAT_RATES, VOLUMES};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -139,9 +139,6 @@ impl Config {
         if q.footsteps != d.footsteps {
             s += &format!("footsteps = {}   # movement sounds in enhanced sound\n", q.footsteps);
         }
-        if q.message_text != d.message_text {
-            s += &format!("message_text = \"{}\"   # original | readable\n", q.message_text.as_str());
-        }
         if q.master_volume != d.master_volume {
             s += &format!("master_volume = {}   # per cent: 0 | 25 | 50 | 75 | 100\n", q.master_volume);
         }
@@ -266,7 +263,8 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "crt" => flag(v).map(|b| q.crt = b),
         "sfx" | "sound" => SoundMode::parse(v).map(|x| q.sound = x).ok_or("original, mute or enhanced"),
         "footsteps" => flag(v).map(|b| q.footsteps = b),
-        "message_text" | "msg_text" => MessageText::parse(v).map(|x| q.message_text = x).ok_or("original or readable"),
+        // Retired: Readable is tied to Enhanced video. Accept and ignore; dropped on save.
+        "message_text" | "msg_text" => Ok(()),
         "master_volume" => parse_step(v, &VOLUMES).map(|n| q.master_volume = n).ok_or("0, 25, 50, 75 or 100"),
         "sfx_volume" | "effects_volume" => parse_step(v, &VOLUMES).map(|n| q.sfx_volume = n).ok_or("0, 25, 50, 75 or 100"),
         "music" => flag(v).map(|b| q.music = b),
@@ -610,5 +608,23 @@ mod tests {
         assert!(c.qol.music);
         assert_eq!(c.qol.music_volume, 50);
         assert_eq!(c.warnings.len(), 1);
+    }
+
+    #[test]
+    fn legacy_message_text_key_is_ignored_and_dropped() {
+        // The F1 row is gone; Readable follows Enhanced video. A leftover
+        // key must not error, must not change settings, and must not be
+        // written back (including as a kept unknown line).
+        let c = Config::parse("message_text = \"readable\"\nmsg_text = clear\nvideo = \"ega\"\n");
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.qol.tileset, Tileset::Original);
+        assert_ne!(c.video, Some(VideoChoice::Enhanced));
+        let t = c.to_toml();
+        assert!(!t.contains("message_text") && !t.contains("msg_text"), "{t}");
+        assert!(!c.kept.top.iter().any(|l| l.contains("message_text") || l.contains("msg_text")), "{:?}", c.kept);
+        let junk = Config::parse("message_text = not-a-value\n");
+        assert!(junk.warnings.is_empty(), "{:?}", junk.warnings);
+        assert!(!junk.to_toml().contains("message_text"));
+        assert!(!junk.kept.top.iter().any(|l| l.contains("message_text")));
     }
 }
