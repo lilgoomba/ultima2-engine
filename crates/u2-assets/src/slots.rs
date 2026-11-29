@@ -6,11 +6,13 @@ use crate::gamedir::GameDir;
 use crate::save::PlayerRecord;
 use std::path::{Path, PathBuf};
 
-/// A numbered slot (1 is the official `PLAYER.U2` folder) or the quick slot.
+/// A numbered slot (1 is the official `PLAYER.U2` folder), the F5 quick
+/// slot, or the opt-in auto-save slot written on time-door / space landings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
     Number(u8),
     Quick,
+    Auto,
 }
 
 impl Slot {
@@ -20,6 +22,7 @@ impl Slot {
         match self {
             Slot::Number(n) => format!("Slot {n}"),
             Slot::Quick => "Quick".into(),
+            Slot::Auto => "Auto".into(),
         }
     }
 }
@@ -31,6 +34,7 @@ pub fn slot_dir(g: &GameDir, slot: Slot) -> PathBuf {
         Slot::Number(1) | Slot::Number(0) => official,
         Slot::Number(n) => official.with_file_name(format!("PLAYER.U2-slot{n}")),
         Slot::Quick => official.with_file_name("PLAYER.U2-quick"),
+        Slot::Auto => official.with_file_name("PLAYER.U2-auto"),
     }
 }
 
@@ -114,6 +118,7 @@ mod tests {
         assert_eq!(slot_dir(&g, Slot::Number(1)), official);
         assert_eq!(slot_dir(&g, Slot::Number(3)), root.join("PLAYER.U2-slot3"));
         assert_eq!(slot_dir(&g, Slot::Quick), root.join("PLAYER.U2-quick"));
+        assert_eq!(slot_dir(&g, Slot::Auto), root.join("PLAYER.U2-auto"));
         assert_eq!(summary(&official), "empty");
         let _ = fs::remove_dir_all(&root);
     }

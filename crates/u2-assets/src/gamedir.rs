@@ -285,6 +285,12 @@ impl GameDir {
     /// Settlement interiors are not written (the original only saves outdoors).
     /// Master files outside `PLAYER.U2/` are never touched.
     pub fn write_player_u2(&self, player: &PlayerRecord, maps: &[(MapId, &crate::map::WorldMap)], mons: &[(MapId, &MapMonsters)]) -> Result<PathBuf> {
+        self.write_player_to(&self.player_u2_dir(), player, maps, mons)
+    }
+
+    /// Write a PLAYER.U2-shaped snapshot into `dir` (a slot folder or the
+    /// official live save). Master files outside `dir` are never touched.
+    pub fn write_player_to(&self, dir: &Path, player: &PlayerRecord, maps: &[(MapId, &crate::map::WorldMap)], mons: &[(MapId, &MapMonsters)]) -> Result<PathBuf> {
         player.validate_for_play()?;
         let saved_id = player.map_id().ok_or_else(|| AssetError::Invalid("PLAYER map location is invalid".into()))?;
         if saved_id.ones() != 0 {
@@ -294,22 +300,21 @@ impl GameDir {
         if player.raw.len() != 256 || maps.iter().any(|(id, m)| id.ones() == 0 && (m.cells.len() != 4096 || m.id != Some(*id))) || mons.iter().any(|(id, m)| id.ones() == 0 && m.raw.len() != 256) {
             return Err(AssetError::Invalid("save snapshot size or map identity is inconsistent".into()));
         }
-        let dir = self.player_u2_dir();
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(dir)?;
         // Each file is staged, flushed, then renamed. PLAYER is published last.
         // This is per-file atomic replacement, not an all-files transaction.
         for (id, map) in maps {
             if id.ones() == 0 {
-                replace_save_file(&dir, &id.file_name(), &map.to_bytes())?;
+                replace_save_file(dir, &id.file_name(), &map.to_bytes())?;
             }
         }
         for (id, mon) in mons {
             if id.ones() == 0 {
-                replace_save_file(&dir, &id.mon_name(), &mon.raw)?;
+                replace_save_file(dir, &id.mon_name(), &mon.raw)?;
             }
         }
-        replace_save_file(&dir, "PLAYER", &player.to_bytes())?;
-        Ok(dir)
+        replace_save_file(dir, "PLAYER", &player.to_bytes())?;
+        Ok(dir.to_path_buf())
     }
 
     /// The two PLAYER reads of the original start-up (SPEC §23): the record
@@ -606,6 +611,14 @@ mod tests {
         let town = MapId { group: MapGroup::X, number: 22 };
         g.write_player_u2(&p, &[(town, &map)], &[]).unwrap();
         assert!(!dir.join("MAPX22").exists());
+        // A slot snapshot must not touch the official PLAYER.U2 folder.
+        let official = std::fs::read(dir.join("PLAYER")).unwrap();
+        let slot = root.join("PLAYER.U2-quick");
+        p.set_pos(9, 9);
+        g.write_player_to(&slot, &p, &[(MapId { group: MapGroup::X, number: 20 }, &map)], &[(MapId { group: MapGroup::X, number: 20 }, &mon)]).unwrap();
+        assert_eq!(std::fs::read(dir.join("PLAYER")).unwrap(), official, "official save stayed put");
+        let q = crate::save::PlayerRecord::parse(&std::fs::read(slot.join("PLAYER")).unwrap()).unwrap();
+        assert_eq!((q.x(), q.y()), (9, 9));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

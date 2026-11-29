@@ -73,6 +73,7 @@ the original's.
 | Gameplay | Turbo | **Off (F4)**, On (F4) | `turbo = false \| true` |
 | Gameplay | Msg delay | **Original**, 50%, 25%, None | `message_delay = 100 \| 50 \| 25 \| 0` |
 | Gameplay | Space speed | **Original**, Fast | `fast_space = false \| true` |
+| Gameplay | Auto-save | **Off**, On (doors/space) | `auto_save = false \| true` |
 | Gameplay | Food use | **Full**, Half, Off | `food_use = "original" \| "half" \| "off"` |
 | Controls | Arrow repeat | **Off**, On | `arrow_repeat = false \| true` (alias `repeat`) |
 | Controls | Repeat delay | **250 ms**, 400, 600, 800 | `repeat_delay = 250 \| 400 \| 600 \| 800` |
@@ -261,6 +262,10 @@ the Ultima I engine's melodies.
 * **Space speed**: **Original** (default) uses the measured space-frame
   waits. **Fast** halves those waits (after Turbo), for flight and
   combat in space. Ground, dungeons and the ending are unchanged.
+* **Auto-save** (off): after a time door, after a landing from space, and
+  just before a rocket launch, the engine writes `PLAYER.U2-auto`. The
+  official Q save is not touched. Load it from F2 (A). Requires being
+  outdoors and alive, as Q does.
 * **Food use**: a rule change, as in Ultima I.
   * **Full**: the original's costs (SPEC §12): 0.19 a step on foot, 0.38
     on a horse or a grounded plane, 0.10 a Space wait, 0.10 a dungeon
@@ -322,13 +327,16 @@ reaches zero.
 ### Save slots, the log, maps, character, help, hints and confirm quit (Interface)
 
 * **Save slots** (on by default, like Ultima I): F2 opens a picker for
-  five slots and a quick slot; F5 copies the live `PLAYER.U2` folder to
-  the quick slot; F9 copies the quick slot back over the live folder.
-  Slot 1 is the official in-progress `PLAYER.U2` directory Q already
-  writes (outdoors only). Slots 2–5 and the quick slot are sibling
-  folders (`PLAYER.U2-slot2` … `PLAYER.U2-slot5`, `PLAYER.U2-quick`)
-  next to it in the game directory. Nothing is written into the PLAYER
-  record, and the root template `PLAYER` file is not touched. The
+  five slots, a quick slot and an auto slot. F5 writes the current
+  outdoor state to the quick slot only (`PLAYER.U2-quick`); F9 copies
+  that folder back over the live `PLAYER.U2` and reloads. Saving slot
+  2–5, Quick or Auto from F2 also writes only that folder — the official
+  Q save is not overwritten. Slot 1 is the official in-progress
+  `PLAYER.U2` directory Q already writes (outdoors only). Slots 2–5, the
+  quick slot and the auto slot are sibling folders (`PLAYER.U2-slot2` …
+  `PLAYER.U2-slot5`, `PLAYER.U2-quick`, `PLAYER.U2-auto`) next to it in
+  the game directory. Nothing is written into the PLAYER record, and the
+  root template `PLAYER` file is not touched. The
   picker will not delete slot 1. Q and P themselves are unchanged.
 * **Message log** (off): PgUp shows recent message-window lines; the
   game is paused. Esc or PgUp resumes.

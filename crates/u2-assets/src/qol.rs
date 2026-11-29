@@ -368,6 +368,9 @@ pub struct Qol {
     pub tileset: Tileset,
     /// Save slots (F2) and quicksave/quickload (F5/F9). Q still writes PLAYER.U2.
     pub slots: bool,
+    /// After a time door or a landing from space, write PLAYER.U2-auto. The
+    /// official Q save is not touched. Off by default.
+    pub auto_save: bool,
     /// The message log (PgUp).
     pub log: bool,
     /// Space waits run at half length.
@@ -424,6 +427,7 @@ impl Default for Qol {
             tileset: Tileset::Original,
             // Extra keys only (F2/F5/F9); Q and P are unchanged.
             slots: true,
+            auto_save: false,
             log: false,
             fast_space: false,
             automap: false,

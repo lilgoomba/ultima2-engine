@@ -157,6 +157,9 @@ impl Config {
         if q.slots != d.slots {
             s += &format!("save_slots = {}   # F2 slots and F5/F9 quicksave (alias slots)\n", q.slots);
         }
+        if q.auto_save != d.auto_save {
+            s += &format!("auto_save = {}   # write PLAYER.U2-auto after a time door or landing\n", q.auto_save);
+        }
         if q.log != d.log {
             s += &format!("message_log = {}   # PgUp (alias log)\n", q.log);
         }
@@ -271,6 +274,7 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "music_volume" => parse_step(v, &MUSIC_VOLUMES).map(|n| q.music_volume = n).ok_or("10, 20, ... or 100"),
         "fast_space" => flag(v).map(|b| q.fast_space = b),
         "save_slots" | "slots" => flag(v).map(|b| q.slots = b),
+        "auto_save" => flag(v).map(|b| q.auto_save = b),
         "message_log" | "log" => flag(v).map(|b| q.log = b),
         "automap" | "dungeon_map" => flag(v).map(|b| q.automap = b),
         "minimap" | "world_map" => flag(v).map(|b| q.minimap = b),
@@ -375,6 +379,7 @@ mod tests {
             "music_volume",
             "fast_space",
             "save_slots",
+            "auto_save",
             "message_log",
             "automap",
             "minimap",

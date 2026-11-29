@@ -170,6 +170,9 @@ pub struct PlayState {
     /// Engine option: the food clock under the food-use setting (the
     /// default is the original rate). Its carry is engine state only.
     pub food: crate::qol::FoodMeter,
+    /// Set after a time-door arrival or a landing so the host can write
+    /// PLAYER.U2-auto when that option is on. Never stored in PLAYER.
+    pub want_autosave: bool,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -222,6 +225,7 @@ impl PlayState {
             helm_view: None,
             god_mode: false,
             food: crate::qol::FoodMeter::default(),
+            want_autosave: false,
         }
     }
 

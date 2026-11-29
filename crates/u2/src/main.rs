@@ -1474,8 +1474,37 @@ const MSG_QUIT: u16 = 0x3FCA;
 const MSG_ONLY_OUTDOORS: u16 = 0x3FE7;
 const MSG_ONE_MOMENT: u16 = 0x4036;
 
+/// Write the current outdoor snapshot into `dir` without touching any other
+/// folder. Q's official save uses `PLAYER.U2`; F5 / F2 / auto-save use their
+/// own slot directories so the live Q file is not overwritten by surprise.
+fn write_snapshot(g: &GameDir, st: &PlayState, dir: &std::path::Path) -> Result<(), String> {
+    if st.modal_active() {
+        return Err("Land before saving; flight/space state is transient, not a PLAYER byte.".into());
+    }
+    if !st.alive() {
+        return Err("Cannot save after death.".into());
+    }
+    if !st.outdoors() {
+        return Err("Only outdoors!".into());
+    }
+    let mut maps: Vec<_> = st.visited_worlds.iter().map(|(id, map, _)| (*id, map)).collect();
+    let mut mons: Vec<_> = st.visited_worlds.iter().map(|(id, _, mon)| (*id, mon)).collect();
+    maps.push((st.map_id, &st.map));
+    mons.push((st.map_id, &st.monsters));
+    let mut player = st.player.clone();
+    player.set_map_id(st.map_id).map_err(|e| format!("Save failed: {e}"))?;
+    player.set_transport(st.transport);
+    g.write_player_to(dir, &player, &maps, &mons).map(|_| ()).map_err(|e| format!("Save failed: {e}"))
+}
+
 fn save_game(g: &GameDir, st: &mut PlayState) {
     use u2_assets::items::Out;
+    st.printed.push(Out::Msg(MSG_QUIT));
+    if !st.outdoors() {
+        st.printed.push(Out::Msg(MSG_ONLY_OUTDOORS));
+        st.printed.push(Out::Char(0x8D)); // 0xC33 ends the line
+        return;
+    }
     if st.modal_active() {
         st.message = "Land before saving; flight/space state is transient, not a PLAYER byte.".into();
         return;
@@ -1484,26 +1513,30 @@ fn save_game(g: &GameDir, st: &mut PlayState) {
         st.message = "Cannot save after death.".into();
         return;
     }
-    st.printed.push(Out::Msg(MSG_QUIT));
-    if !st.outdoors() {
-        st.printed.push(Out::Msg(MSG_ONLY_OUTDOORS));
-        st.printed.push(Out::Char(0x8D)); // 0xC33 ends the line
-        return;
-    }
     st.printed.push(Out::Msg(MSG_ONE_MOMENT));
     st.printed.push(Out::Char(0x8D));
-    let mut maps: Vec<_> = st.visited_worlds.iter().map(|(id, map, _)| (*id, map)).collect();
-    let mut mons: Vec<_> = st.visited_worlds.iter().map(|(id, _, mon)| (*id, mon)).collect();
-    maps.push((st.map_id, &st.map));
-    mons.push((st.map_id, &st.monsters));
-    let mut player = st.player.clone();
-    if let Err(e) = player.set_map_id(st.map_id) {
-        st.message = format!("Save failed: {e}");
+    if let Err(e) = write_snapshot(g, st, &g.player_u2_dir()) {
+        st.message = e;
+    }
+}
+
+fn save_to_slot(g: &GameDir, st: &mut PlayState, slot: Slot) {
+    match write_snapshot(g, st, &slots::slot_dir(g, slot)) {
+        Ok(()) => st.message = format!("Saved {}", slot.label()),
+        Err(e) => st.message = e,
+    }
+}
+
+fn flush_autosave(g: &GameDir, st: &mut PlayState, enabled: bool) {
+    if !st.want_autosave {
         return;
     }
-    player.set_transport(st.transport);
-    if let Err(e) = g.write_player_u2(&player, &maps, &mons) {
-        st.message = format!("Save failed: {e}");
+    st.want_autosave = false;
+    if !enabled {
+        return;
+    }
+    if write_snapshot(g, st, &slots::slot_dir(g, Slot::Auto)).is_ok() && st.message.is_empty() {
+        st.message = "Auto-saved".into();
     }
 }
 
@@ -1520,6 +1553,7 @@ fn travel_era(g: &GameDir, st: &mut PlayState, dest: MapId, landing: (u8, u8)) -
     };
     if st.pay_door_food() != TurnResult::Starved {
         st.arrive_era(dest, landing, world, monsters);
+        st.want_autosave = true;
     }
     Ok(())
 }
@@ -1537,6 +1571,7 @@ fn land(g: &GameDir, st: &mut PlayState, dest: MapId) -> Result<(), String> {
     };
     st.arrive_space(dest, fresh);
     st.landing_step();
+    st.want_autosave = true;
     Ok(())
 }
 
@@ -2341,6 +2376,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
             settings.keep_window_on(canvas.window());
             return Ok(PlayEnd::Quit);
         }
+        flush_autosave(g, &mut st, settings.qol.auto_save);
         canvas.present();
         let era = if let Some(space) = st.space.as_ref() {
             let fuel = st.player.item(15);
@@ -2496,12 +2532,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                     menu_opened = std::time::Instant::now();
                 }
                 Event::KeyDown { keycode: Some(Keycode::F5), .. } if settings.qol.slots => {
-                    save_game(g, &mut st);
-                    if st.outdoors() && st.alive() {
-                        match slots::copy_slot(&slots::slot_dir(g, Slot::Number(1)), &slots::slot_dir(g, Slot::Quick)) {
-                            Ok(()) => st.message = "Quicksaved (F5)".into(),
-                            Err(e) => st.message = e,
-                        }
+                    save_to_slot(g, &mut st, Slot::Quick);
+                    if st.message == "Saved Quick" {
+                        st.message = "Quicksaved (F5)".into();
                     }
                 }
                 Event::KeyDown { keycode: Some(Keycode::F6), .. } if settings.qol.charsheet => {
@@ -2735,6 +2768,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                             apply_play(speaker, g, &mut st, r);
                         }
                         Keycode::L => {
+                            if settings.qol.auto_save && st.outdoors() && st.alive() && !st.modal_active() {
+                                let _ = write_snapshot(g, &st, &slots::slot_dir(g, Slot::Auto));
+                            }
                             let r = st.launch();
                             if r == TurnResult::FlightStarted {
                                 flight_keys.clear();
@@ -3092,17 +3128,9 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
                 }
                 Keycode::S => {
                     let slot = aids::slot_at(*chosen);
-                    save_game(g, st);
-                    if st.outdoors() && st.alive() {
-                        if !matches!(slot, Slot::Number(1)) {
-                            if let Err(e) = slots::copy_slot(&slots::slot_dir(g, Slot::Number(1)), &slots::slot_dir(g, slot)) {
-                                st.message = e;
-                            } else {
-                                st.message = format!("Saved {}", slot.label());
-                            }
-                        } else {
-                            st.message = "Saved slot 1 (the live Q save)".into();
-                        }
+                    save_to_slot(g, st, slot);
+                    if matches!(slot, Slot::Number(1)) && st.message == "Saved Slot 1" {
+                        st.message = "Saved slot 1 (the live Q save)".into();
                     }
                 }
                 Keycode::D => {
@@ -3134,6 +3162,7 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
                 Keycode::Num4 => *chosen = 3,
                 Keycode::Num5 => *chosen = 4,
                 Keycode::Q => *chosen = 5,
+                Keycode::A => *chosen = 6,
                 _ => {}
             }
             AidResult::Open

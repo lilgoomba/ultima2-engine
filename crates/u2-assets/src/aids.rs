@@ -528,32 +528,37 @@ pub fn slot_screen(g: &GameDir, chosen: usize) -> Vec<TextOp> {
     let mut w = writer();
     center(&mut w, 1, "Save slots  (the game is paused)", HEAD);
     at(&mut w, 2, 3, "Slot 1 is the live Q save (PLAYER.U2).", NOTE);
-    let entries: Vec<(Slot, String)> =
-        Slot::NUMBERS.into_iter().map(|s| (s, slots::summary(&slots::slot_dir(g, s)))).chain(std::iter::once((Slot::Quick, slots::summary(&slots::slot_dir(g, Slot::Quick))))).collect();
+    let entries: Vec<(Slot, String)> = Slot::NUMBERS
+        .into_iter()
+        .map(|s| (s, slots::summary(&slots::slot_dir(g, s))))
+        .chain([(Slot::Quick, slots::summary(&slots::slot_dir(g, Slot::Quick))), (Slot::Auto, slots::summary(&slots::slot_dir(g, Slot::Auto)))])
+        .collect();
     for (i, (slot, sum)) in entries.iter().enumerate() {
         let sel = i == chosen;
         let mark = if sel { ">" } else { " " };
         let label = match slot {
             Slot::Number(n) => format!("{n}"),
             Slot::Quick => "Q".into(),
+            Slot::Auto => "A".into(),
         };
         at(&mut w, 2, 5 + i as u8, &format!("{mark} {label}  {sum}"), if sel { 4 } else { LABEL });
     }
     at(&mut w, 2, 13, "S save   L load   D delete", HEAD);
     at(&mut w, 2, 14, "Enter loads   Esc resumes", HEAD);
-    at(&mut w, 2, 16, "Saving a slot first writes the live", LABEL);
-    at(&mut w, 2, 17, "PLAYER.U2 (outdoors only, as Q).", LABEL);
+    at(&mut w, 2, 16, "Slot 2-5, Q and A write only that folder.", LABEL);
+    at(&mut w, 2, 17, "Q (the key) and slot 1 write PLAYER.U2.", LABEL);
     w.ops
 }
 
 pub fn slot_at(chosen: usize) -> Slot {
     match chosen {
         0..=4 => Slot::Number((chosen as u8) + 1),
-        _ => Slot::Quick,
+        5 => Slot::Quick,
+        _ => Slot::Auto,
     }
 }
 
-pub const SLOT_COUNT: usize = 6;
+pub const SLOT_COUNT: usize = 7;
 
 /// The rebinding list (Enter on F1 → Keys). `cursor` is the selected action;
 /// `listening` is Some when the next key will be captured.

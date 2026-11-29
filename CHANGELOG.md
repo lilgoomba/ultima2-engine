@@ -2,6 +2,17 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Quick-save writes its own slot (2026-11-29)
+
+### Changed (engine options, not original behaviour)
+- F5 and F2 saves to slots 2–5, Quick or Auto now write only that folder.
+  They no longer update the official `PLAYER.U2` first. Q and F2 slot 1
+  still write the live Q save, as before. An opt-in Auto-save (F1 →
+  Gameplay, off by default) writes `PLAYER.U2-auto` after a time door or
+  a landing from space, and just before a rocket launch. F9 and F2 load
+  still copy the chosen slot over `PLAYER.U2` and reload. `--screenshot`
+  and Qol defaults are unchanged.
+
 ## Unique Ztats location names (2026-11-29)
 
 ### Added (engine options, not original behaviour)

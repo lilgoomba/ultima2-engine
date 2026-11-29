@@ -40,6 +40,7 @@ pub enum Row {
     Delay,
     SpaceSpeed,
     Food,
+    AutoSave,
     Repeat,
     RepeatDelay,
     RepeatRate,
@@ -86,7 +87,7 @@ impl Page {
         match self {
             Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
             Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Footsteps, Row::Music, Row::MusicVol],
-            Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food],
+            Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food, Row::AutoSave],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
             Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit],
         }
@@ -94,7 +95,7 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 30] = [
+pub const ROWS: [Row; 31] = [
     Row::Video,
     Row::Fullscreen,
     Row::Scaling,
@@ -111,6 +112,7 @@ pub const ROWS: [Row; 30] = [
     Row::Delay,
     Row::SpaceSpeed,
     Row::Food,
+    Row::AutoSave,
     Row::Repeat,
     Row::RepeatDelay,
     Row::RepeatRate,
@@ -157,6 +159,7 @@ impl Row {
             Row::Delay => "Msg delay",
             Row::SpaceSpeed => "Space speed",
             Row::Food => "Food use",
+            Row::AutoSave => "Auto-save",
             Row::Repeat => "Arrow repeat",
             Row::RepeatDelay => "Repeat delay",
             Row::RepeatRate => "Repeat rate",
@@ -193,6 +196,7 @@ impl Row {
             Row::Delay => "Text-only waits: warps, sleep and the ending's text.",
             Row::SpaceSpeed => "Space frames wait half as long.",
             Row::Food => "How fast food runs out: full, half or none (a rule change).",
+            Row::AutoSave => "Writes PLAYER.U2-auto after a time door or landing. Q is not touched.",
             Row::Repeat => "Held arrows (and the pad) repeat at the rate below.",
             Row::RepeatDelay => "How long a held arrow waits before it repeats.",
             Row::RepeatRate => "Steps a second; 0 is one step per command-loop pass.",
@@ -299,6 +303,7 @@ impl OptionsMenu {
                 Row::Delay => q.message_delay = d.message_delay,
                 Row::SpaceSpeed => q.fast_space = d.fast_space,
                 Row::Food => q.food_use = d.food_use,
+                Row::AutoSave => q.auto_save = d.auto_save,
                 Row::Repeat => q.repeat = d.repeat,
                 Row::RepeatDelay => q.repeat_delay = d.repeat_delay,
                 Row::RepeatRate => q.repeat_rate = d.repeat_rate,
@@ -347,6 +352,7 @@ impl OptionsMenu {
             Row::Delay => format!("{}%", q.message_delay),
             Row::SpaceSpeed => on_off(q.fast_space, "Fast", "Original"),
             Row::Food => q.food_use.label().into(),
+            Row::AutoSave => on_off(q.auto_save, "On (doors/space)", "Off"),
             Row::Repeat => on_off(q.repeat, "On", "Off"),
             Row::RepeatDelay => format!("{} ms", q.repeat_delay),
             Row::RepeatRate if q.repeat_rate == 0 => "Original".into(),
@@ -441,6 +447,7 @@ impl OptionsMenu {
                     Row::Delay => self.qol.cycle_delay(back),
                     Row::SpaceSpeed => self.qol.fast_space ^= true,
                     Row::Food => self.qol.food_use = qol::cycle(&FoodUse::ALL, self.qol.food_use, back),
+                    Row::AutoSave => self.qol.auto_save ^= true,
                     Row::Repeat => self.qol.repeat ^= true,
                     Row::RepeatDelay => self.qol.cycle_repeat_delay(back),
                     Row::RepeatRate => self.qol.cycle_repeat_rate(back),
@@ -646,7 +653,7 @@ mod tests {
         at(&mut m, Row::Food).key(keys::RIGHT);
         assert_eq!(m.qol.food_use, FoodUse::Half);
         m.key(b'r');
-        assert!(!m.qol.turbo && m.qol.message_delay == 100 && !m.qol.fast_space && m.qol.food_use == FoodUse::Original, "R resets Gameplay");
+        assert!(!m.qol.turbo && m.qol.message_delay == 100 && !m.qol.fast_space && m.qol.food_use == FoodUse::Original && !m.qol.auto_save, "R resets Gameplay");
         assert_eq!(m.qol.sound, SoundMode::Mute, "other pages kept");
         m.key(b'4');
         assert_eq!(m.page(), Page::Controls);
