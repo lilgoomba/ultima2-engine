@@ -74,6 +74,8 @@ def run(app, original):
         keys('p')
         until(lambda: 'Create a new character? (Y/N)' in title())
         keys('y')
+        until(lambda: 'Points left to distribute' in title())
+        keys('Tab')                            # original typed entry (default is the cursor screen)
         until(lambda: 'Points left to distribute : 90' in title())
         keys('0', '5')                         # under ten: bell, start again
         until(lambda: 'Strength.......' in title() and 'Strength.......05' not in title())

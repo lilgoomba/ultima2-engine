@@ -193,6 +193,9 @@ impl Config {
         if q.confirm_quit != d.confirm_quit {
             s += &format!("confirm_quit = {}   # ask before Esc or window close\n", q.confirm_quit);
         }
+        if q.classic_creator != d.classic_creator {
+            s += &format!("classic_creator = {}   # type stats as in the original; off is arrow keys\n", q.classic_creator);
+        }
         for a in Action::ALL {
             let name = self.bindings.get(a);
             if name != a.default_key() {
@@ -286,6 +289,7 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "repeat_rate" => parse_step(v, &REPEAT_RATES).map(|n| q.repeat_rate = n).ok_or("0, 4, 8, 12 or 16"),
         "gamepad" => flag(v).map(|b| q.gamepad = b),
         "confirm_quit" => flag(v).map(|b| q.confirm_quit = b),
+        "classic_creator" => flag(v).map(|b| q.classic_creator = b),
         _ => return None,
     };
     Some(r)
@@ -391,6 +395,7 @@ mod tests {
             "repeat_rate",
             "gamepad",
             "confirm_quit",
+            "classic_creator",
             "key_",
         ] {
             assert!(!t.lines().any(|l| l.starts_with(k)), "{k} written at its default:\n{t}");
@@ -542,6 +547,7 @@ mod tests {
                 repeat_rate: 8,
                 gamepad: true,
                 confirm_quit: true,
+                classic_creator: true,
                 ..Qol::default()
             },
             ..Default::default()
@@ -569,6 +575,7 @@ mod tests {
             "repeat_rate = 8",
             "gamepad = true",
             "confirm_quit = true",
+            "classic_creator = true",
             "key_attack = \"j\"",
         ] {
             assert!(t.contains(needle), "missing {needle} in:\n{t}");

@@ -410,6 +410,9 @@ pub struct Qol {
     /// immediate quit. (Ultima I defaults this on; this engine keeps Esc
     /// immediate unless the player turns it on.)
     pub confirm_quit: bool,
+    /// Type each statistic as in the original Upgrade generation. Off (the
+    /// default): arrow-key allocation and highlighted sex/race/class lists.
+    pub classic_creator: bool,
 }
 
 impl Default for Qol {
@@ -446,6 +449,7 @@ impl Default for Qol {
             music: false,
             music_volume: 50,
             confirm_quit: false,
+            classic_creator: false,
         }
     }
 }

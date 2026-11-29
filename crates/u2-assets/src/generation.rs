@@ -393,6 +393,8 @@ enum Phase {
     Confirm {
         replace: bool,
     },
+    /// Engine cursor creator (SPEC §23): arrow-key stats and highlighted lists.
+    Easy(Easy),
     Stat {
         index: u8,
         first: Option<u8>,
@@ -405,6 +407,17 @@ enum Phase {
     },
     Satisfactory,
     Finished,
+}
+
+/// Stages of the engine cursor creator. Sex, race and type are chosen from a
+/// highlighted list; the name is still typed, as in the original.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Easy {
+    Stat { index: u8 },
+    Sex { sel: u8 },
+    Race { sel: u8 },
+    Type { sel: u8 },
+    Satisfactory { sel: u8 },
 }
 
 /// Result of one keystroke.
@@ -434,6 +447,10 @@ pub struct FrontEnd {
     template: [u8; RECORD],
     points: u8,
     phase: Phase,
+    /// When true, generation uses the cursor-key screen (the default in the host).
+    easy: bool,
+    /// Statistic values as allocated, before sex/race/type bonuses.
+    easy_base: [u8; 6],
 }
 
 fn record(bytes: &[u8]) -> [u8; RECORD] {
@@ -447,7 +464,7 @@ const STAT_BASE: usize = 0x15;
 
 impl FrontEnd {
     fn new(saved: &[u8], template: &[u8]) -> Self {
-        FrontEnd { screen: Screen::default(), record: record(saved), saved: record(saved), template: record(template), points: 0x90, phase: Phase::Title }
+        FrontEnd { screen: Screen::default(), record: record(saved), saved: record(saved), template: record(template), points: 0x90, phase: Phase::Title, easy: false, easy_base: [0; 6] }
     }
 
     /// The title menu (after the intro, SPEC §23).
@@ -471,10 +488,33 @@ impl FrontEnd {
     }
 
     /// The C choice: check for an existing character, then generate.
+    ///
+    /// This starts the original typed flow. The host uses [`FrontEnd::create_easy`]
+    /// (or [`FrontEnd::set_easy`]) for the default cursor-key screen.
     pub fn create(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
         let mut f = FrontEnd::new(saved, template);
         f.begin_create(t);
         f
+    }
+
+    /// Like [`FrontEnd::create`], using the cursor-key screen.
+    pub fn create_easy(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
+        let mut f = FrontEnd::new(saved, template);
+        f.easy = true;
+        f.begin_create(t);
+        f
+    }
+
+    /// Choose the cursor-key screen (`true`) or the original typed flow (`false`).
+    /// Has an effect the next time generation starts (title or confirm).
+    pub fn set_easy(&mut self, easy: bool) {
+        self.easy = easy;
+    }
+
+    /// True on the title menu or the Y/N create/replace prompt, where F1 can
+    /// still switch between the cursor-key screen and typed entry.
+    pub fn is_prompting(&self) -> bool {
+        matches!(self.phase, Phase::Title | Phase::Confirm { .. })
     }
 
     pub fn finished(&self) -> bool {
@@ -543,18 +583,26 @@ impl FrontEnd {
     }
 
     fn begin_generation(&mut self, t: &Texts) {
+        if self.easy {
+            self.begin_easy(t);
+            return;
+        }
+        self.paint_generation_form(t, 0x90);
+        self.screen.at(4, 0x1A);
+        self.phase = Phase::Stat { index: 0, first: None };
+    }
+
+    fn paint_generation_form(&mut self, t: &Texts, points: u8) {
         self.screen.clear();
         self.screen.color = 2;
         self.screen.print(&t.header);
         self.screen.color = 0;
         self.screen.print(&t.points_label);
         self.screen.color = 7;
-        self.points = 0x90;
+        self.points = points;
         self.screen.bcd(self.points);
         self.screen.color = 0;
         self.screen.print(&t.body);
-        self.screen.at(4, 0x1A);
-        self.phase = Phase::Stat { index: 0, first: None };
     }
 
     fn reprint_stat(&mut self, index: usize) {
@@ -572,6 +620,17 @@ impl FrontEnd {
     pub fn key(&mut self, t: &Texts, k: Key) -> Outcome {
         if let Phase::Name { len } = self.phase {
             return self.name_key(t, k.ascii, len);
+        }
+        if matches!(self.phase, Phase::Easy(_)) {
+            if hotkey(k).is_none() && speed_key(k, &mut self.record) {
+                return Outcome::Continue;
+            }
+            match hotkey(k) {
+                Some(Hotkey::Exit) => return Outcome::Exit,
+                Some(Hotkey::Reload) => return Outcome::Play,
+                Some(Hotkey::Restart) => return Outcome::Restart,
+                None => return self.easy_key(t, k),
+            }
         }
         if hotkey(k).is_none() && speed_key(k, &mut self.record) {
             return Outcome::Continue;
@@ -712,21 +771,12 @@ impl FrontEnd {
                 self.screen.put(al);
                 match al {
                     b'N' => self.begin_generation(t),
-                    b'Y' => {
-                        self.record[0x24] = 0x14;
-                        self.record[0x25] = 0x14;
-                        self.record[0x13] = 2;
-                        self.record[0x1B] = 4;
-                        self.record[0x1D] = 4;
-                        self.record[0x22] = 4;
-                        self.phase = Phase::Finished;
-                        return Outcome::Created;
-                    }
+                    b'Y' => return self.accept_creation(),
                     _ => self.screen.at(0x10, 0x1D),
                 }
                 Outcome::Continue
             }
-            Phase::Name { .. } | Phase::Finished => Outcome::Continue,
+            Phase::Name { .. } | Phase::Easy(_) | Phase::Finished => Outcome::Continue,
         }
     }
 
@@ -766,7 +816,327 @@ impl FrontEnd {
 
     fn satisfactory(&mut self) {
         self.screen.at(0x10, 0x1D);
-        self.phase = Phase::Satisfactory;
+        if self.easy {
+            self.paint_yes_no(0);
+            self.paint_easy_hint(b"LEFT/RIGHT  Y/N or ENTER");
+            self.phase = Phase::Easy(Easy::Satisfactory { sel: 0 });
+        } else {
+            self.phase = Phase::Satisfactory;
+        }
+    }
+
+    fn accept_creation(&mut self) -> Outcome {
+        self.record[0x24] = 0x14;
+        self.record[0x25] = 0x14;
+        self.record[0x13] = 2;
+        self.record[0x1B] = 4;
+        self.record[0x1D] = 4;
+        self.record[0x22] = 4;
+        self.phase = Phase::Finished;
+        Outcome::Created
+    }
+
+    fn begin_easy(&mut self, t: &Texts) {
+        self.paint_generation_form(t, 0x30);
+        for i in 0..6 {
+            self.record[STAT_BASE + i] = 0x10;
+            self.easy_base[i] = 0x10;
+            self.reprint_stat(i);
+        }
+        self.mark_stat(0, true);
+        self.paint_easy_hint(b"UP/DN  LEFT/RIGHT  SPACE next  TAB type");
+        self.phase = Phase::Easy(Easy::Stat { index: 0 });
+    }
+
+    fn paint_easy_hint(&mut self, msg: &[u8]) {
+        self.screen.at(23, 0);
+        self.screen.color = 0;
+        for _ in 0..40 {
+            self.screen.put(b' ');
+        }
+        self.screen.at(23, 1);
+        self.screen.color = 1;
+        self.screen.print(msg);
+    }
+
+    fn mark_stat(&mut self, index: u8, on: bool) {
+        let row = 4 + index;
+        self.screen.color = 6;
+        self.screen.at(row, 9);
+        self.screen.put(if on { b'>' } else { b' ' });
+        self.screen.at(row, 0x1D);
+        self.screen.put(if on { b'<' } else { b' ' });
+    }
+
+    fn reprint_points(&mut self) {
+        self.screen.at(2, 0x21);
+        self.screen.color = 7;
+        self.screen.bcd(self.points);
+    }
+
+    fn adjust_stat(&mut self, index: u8, up: bool) {
+        let i = index as usize;
+        let v = self.record[STAT_BASE + i];
+        if up {
+            if self.points == 0 {
+                return;
+            }
+            self.record[STAT_BASE + i] = add_daa(v, 1);
+            self.points = sub_das(self.points, 1).0;
+        } else if v > 0x10 {
+            self.record[STAT_BASE + i] = sub_das(v, 1).0;
+            self.points = add_daa(self.points, 1);
+        } else {
+            return;
+        }
+        self.easy_base[i] = self.record[STAT_BASE + i];
+        self.reprint_stat(i);
+        self.reprint_points();
+    }
+
+    fn fill_row(&mut self, row: u8, col: u8, n: u8) {
+        self.screen.at(row, col);
+        self.screen.color = 0;
+        for _ in 0..n {
+            self.screen.put(b' ');
+        }
+    }
+
+    fn paint_sex_choices(&mut self, t: &Texts, sel: u8) {
+        self.fill_row(0x0B, 0x14, 14);
+        self.screen.at(0x0B, 0x14);
+        self.screen.color = if sel == 0 { 5 } else { 0 };
+        self.screen.print(&t.male);
+        self.screen.print(b"  ");
+        self.screen.color = if sel == 1 { 5 } else { 0 };
+        self.screen.print(&t.female);
+    }
+
+    fn paint_yes_no(&mut self, sel: u8) {
+        self.fill_row(0x10, 0x1D, 10);
+        self.screen.at(0x10, 0x1D);
+        self.screen.color = if sel == 0 { 5 } else { 0 };
+        self.screen.print(b"Yes");
+        self.screen.print(b"  ");
+        self.screen.color = if sel == 1 { 5 } else { 0 };
+        self.screen.print(b"No");
+    }
+
+    fn paint_named_list(&mut self, names: &[Vec<u8>; 4], col: u8, sel: u8, active: bool) {
+        for i in 0..4u8 {
+            self.screen.at(19 + i, col);
+            self.screen.color = if active && i == sel { 5 } else { 0 };
+            self.screen.put(b'1' + i);
+            self.screen.put(b'-');
+            self.screen.print(&names[i as usize]);
+        }
+    }
+
+    fn paint_race_type(&mut self, t: &Texts, race: Option<u8>, typ: Option<u8>) {
+        self.paint_named_list(&t.races, 9, race.unwrap_or(0), race.is_some());
+        self.paint_named_list(&t.types, 24, typ.unwrap_or(0), typ.is_some());
+    }
+
+    fn reprint_all_stats(&mut self) {
+        for i in 0..6 {
+            self.reprint_stat(i);
+        }
+    }
+
+    fn apply_easy_bonuses(&mut self, sex: Option<u8>, race: Option<u8>, typ: Option<u8>) {
+        for i in 0..6 {
+            self.record[STAT_BASE + i] = self.easy_base[i];
+        }
+        if let Some(s) = sex {
+            if s == 0 {
+                self.record[STAT_BASE] = add_daa(self.record[STAT_BASE], 0x05);
+            } else {
+                self.record[STAT_BASE + 3] = add_daa(self.record[STAT_BASE + 3], 0x10);
+            }
+        }
+        if let Some(r) = race {
+            // Human INT, Elf AGI, Dwarf STR, Hobbit WIS — same as the original.
+            let (stat, add) = match r {
+                0 => (5, 0x05),
+                1 => (1, 0x05),
+                2 => (0, 0x05),
+                _ => (4, 0x10),
+            };
+            self.record[STAT_BASE + stat] = add_daa(self.record[STAT_BASE + stat], add);
+        }
+        if let Some(c) = typ {
+            // Fighter STR, Cleric WIS, Wizard INT, Thief AGI — same as the original.
+            let (stat, add) = match c {
+                0 => (0, 0x15),
+                1 => (4, 0x10),
+                2 => (5, 0x10),
+                _ => (1, 0x10),
+            };
+            self.record[STAT_BASE + stat] = add_daa(self.record[STAT_BASE + stat], add);
+        }
+        self.reprint_all_stats();
+    }
+
+    fn confirm_easy_sex(&mut self, t: &Texts, sel: u8) {
+        let (text, al) = if sel == 0 { (&t.male, b'M') } else { (&t.female, b'F') };
+        self.record[0x10] = al;
+        self.fill_row(0x0B, 0x14, 14);
+        self.screen.at(0x0B, 0x14);
+        self.screen.color = 3;
+        self.screen.print(text);
+        self.apply_easy_bonuses(Some(sel), None, None);
+        self.paint_race_type(t, Some(0), None);
+        self.paint_easy_hint(b"LEFT/RIGHT  ENTER to choose  ESC back");
+        self.phase = Phase::Easy(Easy::Race { sel: 0 });
+    }
+
+    fn confirm_easy_race(&mut self, t: &Texts, sel: u8) {
+        self.record[0x12] = sel;
+        self.fill_row(0x0C, 0x14, 14);
+        self.screen.at(0x0C, 0x14);
+        self.screen.color = 3;
+        self.screen.print(&t.races[sel as usize]);
+        self.apply_easy_bonuses(Some(if self.record[0x10] == b'M' { 0 } else { 1 }), Some(sel), None);
+        self.paint_race_type(t, None, Some(0));
+        self.paint_easy_hint(b"LEFT/RIGHT  ENTER to choose  ESC back");
+        self.phase = Phase::Easy(Easy::Type { sel: 0 });
+    }
+
+    fn confirm_easy_type(&mut self, t: &Texts, sel: u8) {
+        self.record[0x11] = sel;
+        self.fill_row(0x0D, 0x14, 14);
+        self.screen.at(0x0D, 0x14);
+        self.screen.color = 3;
+        self.screen.print(&t.types[sel as usize]);
+        let sex = if self.record[0x10] == b'M' { 0 } else { 1 };
+        self.apply_easy_bonuses(Some(sex), Some(self.record[0x12]), Some(sel));
+        self.paint_race_type(t, None, None);
+        self.begin_name(t);
+    }
+
+    fn easy_key(&mut self, t: &Texts, k: Key) -> Outcome {
+        let al = k.ascii.to_ascii_uppercase();
+        let arrow = k.ascii == 0;
+        match self.phase {
+            Phase::Easy(Easy::Stat { index }) => {
+                if arrow && k.scan == 0x48 {
+                    self.mark_stat(index, false);
+                    let n = if index == 0 { 5 } else { index - 1 };
+                    self.mark_stat(n, true);
+                    self.phase = Phase::Easy(Easy::Stat { index: n });
+                } else if arrow && k.scan == 0x50 {
+                    self.mark_stat(index, false);
+                    let n = if index == 5 { 0 } else { index + 1 };
+                    self.mark_stat(n, true);
+                    self.phase = Phase::Easy(Easy::Stat { index: n });
+                } else if arrow && k.scan == 0x4D {
+                    self.adjust_stat(index, true);
+                } else if arrow && k.scan == 0x4B {
+                    self.adjust_stat(index, false);
+                } else if al == b' ' || al == 0x0D {
+                    for i in 0..6 {
+                        self.easy_base[i] = self.record[STAT_BASE + i];
+                    }
+                    self.mark_stat(index, false);
+                    self.paint_sex_choices(t, 0);
+                    self.paint_easy_hint(b"LEFT/RIGHT  ENTER to choose  ESC back");
+                    self.phase = Phase::Easy(Easy::Sex { sel: 0 });
+                } else if al == 0x09 {
+                    // Stay on typed entry for the rest of this attempt, so a
+                    // restart (over-spend, or N at Satisfactory) does not
+                    // jump back to the cursor screen mid-test.
+                    self.easy = false;
+                    self.begin_generation(t);
+                } else {
+                    // ignored
+                }
+            }
+            Phase::Easy(Easy::Sex { sel }) => {
+                if al == 0x1B {
+                    self.fill_row(0x0B, 0x14, 14);
+                    self.screen.at(0x0B, 0x14);
+                    self.mark_stat(0, true);
+                    self.paint_easy_hint(b"UP/DN  LEFT/RIGHT  SPACE next  TAB type");
+                    self.phase = Phase::Easy(Easy::Stat { index: 0 });
+                } else if (arrow && (k.scan == 0x4B || k.scan == 0x4D || k.scan == 0x48 || k.scan == 0x50)) || al == b' ' {
+                    if al != b' ' {
+                        let n = 1 - sel;
+                        self.paint_sex_choices(t, n);
+                        self.phase = Phase::Easy(Easy::Sex { sel: n });
+                    }
+                    if al == b' ' {
+                        self.confirm_easy_sex(t, sel);
+                    }
+                } else if al == 0x0D {
+                    self.confirm_easy_sex(t, sel);
+                } else if al == b'M' {
+                    self.confirm_easy_sex(t, 0);
+                } else if al == b'F' {
+                    self.confirm_easy_sex(t, 1);
+                }
+            }
+            Phase::Easy(Easy::Race { sel }) => {
+                if al == 0x1B {
+                    let sex = if self.record[0x10] == b'M' { 0 } else { 1 };
+                    self.apply_easy_bonuses(None, None, None);
+                    self.paint_race_type(t, None, None);
+                    self.paint_sex_choices(t, sex);
+                    self.paint_easy_hint(b"LEFT/RIGHT  ENTER to choose  ESC back");
+                    self.phase = Phase::Easy(Easy::Sex { sel: sex });
+                } else if arrow && (k.scan == 0x4B || k.scan == 0x48) {
+                    let n = if sel == 0 { 3 } else { sel - 1 };
+                    self.paint_race_type(t, Some(n), None);
+                    self.phase = Phase::Easy(Easy::Race { sel: n });
+                } else if arrow && (k.scan == 0x4D || k.scan == 0x50) {
+                    let n = if sel == 3 { 0 } else { sel + 1 };
+                    self.paint_race_type(t, Some(n), None);
+                    self.phase = Phase::Easy(Easy::Race { sel: n });
+                } else if al == 0x0D || al == b' ' {
+                    self.confirm_easy_race(t, sel);
+                } else if (b'1'..=b'4').contains(&al) {
+                    self.confirm_easy_race(t, al - b'1');
+                }
+            }
+            Phase::Easy(Easy::Type { sel }) => {
+                if al == 0x1B {
+                    let sex = if self.record[0x10] == b'M' { 0 } else { 1 };
+                    let race = self.record[0x12];
+                    self.apply_easy_bonuses(Some(sex), Some(race), None);
+                    self.fill_row(0x0D, 0x14, 14);
+                    self.paint_race_type(t, Some(race), None);
+                    self.paint_easy_hint(b"LEFT/RIGHT  ENTER to choose  ESC back");
+                    self.phase = Phase::Easy(Easy::Race { sel: race });
+                } else if arrow && (k.scan == 0x4B || k.scan == 0x48) {
+                    let n = if sel == 0 { 3 } else { sel - 1 };
+                    self.paint_race_type(t, None, Some(n));
+                    self.phase = Phase::Easy(Easy::Type { sel: n });
+                } else if arrow && (k.scan == 0x4D || k.scan == 0x50) {
+                    let n = if sel == 3 { 0 } else { sel + 1 };
+                    self.paint_race_type(t, None, Some(n));
+                    self.phase = Phase::Easy(Easy::Type { sel: n });
+                } else if al == 0x0D || al == b' ' {
+                    self.confirm_easy_type(t, sel);
+                } else if (b'1'..=b'4').contains(&al) {
+                    self.confirm_easy_type(t, al - b'1');
+                }
+            }
+            Phase::Easy(Easy::Satisfactory { sel }) => {
+                if al == b'Y' || (sel == 0 && (al == 0x0D || al == b' ')) {
+                    return self.accept_creation();
+                }
+                if al == b'N' || (sel == 1 && (al == 0x0D || al == b' ')) {
+                    self.begin_generation(t);
+                    return Outcome::Continue;
+                }
+                if arrow && (k.scan == 0x4B || k.scan == 0x4D || k.scan == 0x48 || k.scan == 0x50) {
+                    let n = 1 - sel;
+                    self.paint_yes_no(n);
+                    self.phase = Phase::Easy(Easy::Satisfactory { sel: n });
+                }
+            }
+            _ => {}
+        }
+        Outcome::Continue
     }
 }
 
@@ -918,5 +1288,123 @@ mod tests {
         apply_death(&mut dead);
         assert!(dead[0x1B..0x24].iter().all(|&b| b == 0));
         assert_eq!(t.death_message("Tali"), "Tali is dead!");
+    }
+
+    fn arrow(scan: u8) -> Key {
+        Key::new(0, scan)
+    }
+
+    fn feed_keys(f: &mut FrontEnd, t: &Texts, keys: &[Key]) -> Outcome {
+        let mut last = Outcome::Continue;
+        for &k in keys {
+            last = f.key(t, k);
+        }
+        last
+    }
+
+    fn easy_allocate(f: &mut FrontEnd, t: &Texts, stats: [u8; 6]) {
+        for i in 0..6 {
+            if i > 0 {
+                f.key(t, arrow(0x50));
+            }
+            while f.record[STAT_BASE + i] < stats[i] {
+                f.key(t, arrow(0x4D));
+            }
+            while f.record[STAT_BASE + i] > stats[i] {
+                f.key(t, arrow(0x4B));
+            }
+        }
+        f.key(t, Key::new(b' ', 0x39));
+    }
+
+    #[test]
+    fn easy_creator_matches_typed_flow() {
+        let t = Texts::from_exe_bytes(&exe()).unwrap();
+        let mut template = [0u8; 256];
+        template[0x3E] = 0xFF;
+        template[0x40] = 7;
+        template[0x7F] = 0xAB;
+
+        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
+        assert_eq!(feed(&mut typed, &t, "201515151010f22Tali\ry"), Outcome::Created);
+
+        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
+        assert!(matches!(easy.phase, Phase::Easy(Easy::Stat { index: 0 })));
+        assert_eq!(easy.points, 0x30);
+        assert_eq!(&easy.record[STAT_BASE..STAT_BASE + 6], &[0x10, 0x10, 0x10, 0x10, 0x10, 0x10]);
+        easy_allocate(&mut easy, &t, [0x20, 0x15, 0x15, 0x15, 0x10, 0x10]);
+        // Female, Elf, Cleric, name, Yes — the same choices as the typed keys.
+        assert_eq!(feed_keys(&mut easy, &t, &[Key::new(b'f', 0x21), Key::new(b'2', 3), Key::new(b'2', 3)]), Outcome::Continue);
+        assert_eq!(feed(&mut easy, &t, "Tali\ry"), Outcome::Created);
+        assert_eq!(easy.record, typed.record, "the cursor screen must write the same PLAYER.U2 as typed entry");
+
+        // Replacing an existing character starts from the root template, so
+        // bytes the original never touches must still match.
+        let mut saved = [0u8; 256];
+        saved[0] = b'X';
+        let mut typed = FrontEnd::create(&t, &saved, &template);
+        assert_eq!(feed(&mut typed, &t, "y201515151010f22Tali\ry"), Outcome::Created);
+        let mut easy = FrontEnd::create_easy(&t, &saved, &template);
+        assert_eq!(easy.key(&t, Key::new(b'y', 0x15)), Outcome::Continue);
+        easy_allocate(&mut easy, &t, [0x20, 0x15, 0x15, 0x15, 0x10, 0x10]);
+        assert_eq!(feed_keys(&mut easy, &t, &[Key::new(b'f', 0x21), Key::new(b'2', 3), Key::new(b'2', 3)]), Outcome::Continue);
+        assert_eq!(feed(&mut easy, &t, "Tali\ry"), Outcome::Created);
+        assert_eq!(easy.record, typed.record, "replace path must also match, including template bytes");
+        assert_eq!(easy.record[0x3E], 0xFF);
+        assert_eq!(easy.record[0x40], 7);
+
+        // Same path with leftover points and the male/human/fighter bonuses.
+        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
+        assert_eq!(feed(&mut typed, &t, "101010101010m11Hero\ry"), Outcome::Created);
+        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
+        easy_allocate(&mut easy, &t, [0x10, 0x10, 0x10, 0x10, 0x10, 0x10]);
+        assert_eq!(feed(&mut easy, &t, "m11Hero\ry"), Outcome::Created);
+        assert_eq!(easy.record, typed.record);
+
+        // Highlight + Enter (not letters) still matches typed M / race 3 / type 1.
+        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
+        assert_eq!(feed(&mut typed, &t, "401010101010m31Ulf\ry"), Outcome::Created);
+        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
+        easy_allocate(&mut easy, &t, [0x40, 0x10, 0x10, 0x10, 0x10, 0x10]);
+        // Sex starts on Male; Enter confirms. Race: Down, Down to Dwarf (index 2), Enter. Type starts on Fighter; Enter.
+        assert_eq!(feed_keys(&mut easy, &t, &[Key::new(0x0D, 0x1C), arrow(0x50), arrow(0x50), Key::new(0x0D, 0x1C), Key::new(0x0D, 0x1C),],), Outcome::Continue);
+        assert_eq!(feed(&mut easy, &t, "Ulf\ry"), Outcome::Created);
+        assert_eq!(easy.record, typed.record);
+
+        // Tab switches to the original typed flow for this attempt; points reset to 90.
+        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
+        easy.key(&t, arrow(0x4D));
+        assert_eq!(easy.record[STAT_BASE], 0x11);
+        assert_eq!(easy.key(&t, Key::new(0x09, 0x0F)), Outcome::Continue);
+        assert_eq!(easy.phase, Phase::Stat { index: 0, first: None });
+        assert_eq!(easy.points, 0x90);
+        assert_eq!(feed(&mut easy, &t, "05"), Outcome::Continue);
+        assert_eq!(easy.phase, Phase::Stat { index: 0, first: None }, "over-spend after Tab stays on typed entry");
+        assert_eq!(easy.points, 0x90);
+        assert_eq!(feed(&mut easy, &t, "151515151515m11Tali\ry"), Outcome::Created);
+        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
+        feed(&mut typed, &t, "151515151515m11Tali\ry");
+        assert_eq!(easy.record, typed.record);
+    }
+
+    #[test]
+    fn easy_creator_enforces_min_max_and_pool() {
+        let t = Texts::from_exe_bytes(&exe()).unwrap();
+        let mut f = FrontEnd::create_easy(&t, &[0; 256], &[0; 256]);
+        f.key(&t, arrow(0x4B));
+        assert_eq!(f.record[STAT_BASE], 0x10, "cannot go below 10");
+        assert_eq!(f.points, 0x30);
+        // 30 points into Strength → 40, pool empty; further rights do nothing.
+        for _ in 0..30 {
+            f.key(&t, arrow(0x4D));
+        }
+        assert_eq!(f.record[STAT_BASE], 0x40);
+        assert_eq!(f.points, 0);
+        f.key(&t, arrow(0x4D));
+        assert_eq!(f.record[STAT_BASE], 0x40);
+        assert_eq!(f.points, 0);
+        // Other stats stay at the minimum; leftover-zero is a legal finished pool.
+        f.key(&t, Key::new(b' ', 0x39));
+        assert!(matches!(f.phase, Phase::Easy(Easy::Sex { .. })));
     }
 }

@@ -55,6 +55,7 @@ pub enum Row {
     Help,
     Hints,
     ConfirmQuit,
+    ClassicCreator,
 }
 
 /// The menu's pages (tabs), in order. Categories follow Ultima I. The
@@ -89,13 +90,13 @@ impl Page {
             Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Footsteps, Row::Music, Row::MusicVol],
             Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food, Row::AutoSave],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
-            Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit],
+            Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit, Row::ClassicCreator],
         }
     }
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 31] = [
+pub const ROWS: [Row; 32] = [
     Row::Video,
     Row::Fullscreen,
     Row::Scaling,
@@ -127,6 +128,7 @@ pub const ROWS: [Row; 31] = [
     Row::Help,
     Row::Hints,
     Row::ConfirmQuit,
+    Row::ClassicCreator,
 ];
 
 /// Where the values start: one blank after the longest label.
@@ -174,6 +176,7 @@ impl Row {
             Row::Help => "Help screen",
             Row::Hints => "Hints",
             Row::ConfirmQuit => "Confirm quit",
+            Row::ClassicCreator => "Typed stats",
         }
     }
 
@@ -211,6 +214,7 @@ impl Row {
             Row::Help => "F3 shows a command reference, including the engine keys.",
             Row::Hints => "A short hint is added when a command is waiting for a key.",
             Row::ConfirmQuit => "Ask before Esc or closing the window. Off is the original.",
+            Row::ClassicCreator => "Type statistics as in the original. Off is the arrow-key screen.",
         }
     }
 }
@@ -318,6 +322,7 @@ impl OptionsMenu {
                 Row::Help => q.help = d.help,
                 Row::Hints => q.hints = d.hints,
                 Row::ConfirmQuit => q.confirm_quit = d.confirm_quit,
+                Row::ClassicCreator => q.classic_creator = d.classic_creator,
             }
         }
     }
@@ -368,6 +373,7 @@ impl OptionsMenu {
             Row::Help => on_off(q.help, "On (F3)", "Off"),
             Row::Hints => on_off(q.hints, "On", "Off"),
             Row::ConfirmQuit => on_off(q.confirm_quit, "On", "Off"),
+            Row::ClassicCreator => on_off(q.classic_creator, "On", "Off"),
         }
     }
 
@@ -462,6 +468,7 @@ impl OptionsMenu {
                     Row::Help => self.qol.help ^= true,
                     Row::Hints => self.qol.hints ^= true,
                     Row::ConfirmQuit => self.qol.confirm_quit ^= true,
+                    Row::ClassicCreator => self.qol.classic_creator ^= true,
                 }
                 MenuKey::Changed
             }
@@ -566,7 +573,7 @@ mod tests {
             assert!(4 + r.label().len() + 1 < VALUE_COL as usize, "{r:?} label too long for column {VALUE_COL}");
             assert!(wrap(r.describe(), WIDTH).len() <= 2, "{r:?} describes in two lines");
         }
-        // Eight Interface rows + description still sit above the footer.
+        // Nine Interface rows + description still sit above the footer.
         assert!(6 + Page::Interface.rows().len() + 2 <= 22);
         let help1 = format!("Tab/1-{}: page  R: reset  O: all", Page::ALL.len());
         let help2 = "Arrows/Space: change  Esc: resume";
@@ -670,6 +677,11 @@ mod tests {
         assert_eq!(m.value(Row::ConfirmQuit), "Off");
         m.key(keys::RIGHT);
         assert!(m.qol.confirm_quit);
+        at(&mut m, Row::ClassicCreator);
+        assert_eq!(m.value(Row::ClassicCreator), "Off");
+        m.key(keys::RIGHT);
+        assert!(m.qol.classic_creator);
+        assert_eq!(m.value(Row::ClassicCreator), "On");
         m.key(b'O');
         assert_eq!(m.qol, Qol::default());
         assert_eq!(m.video, VideoMode::Ega);

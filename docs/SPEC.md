@@ -1739,6 +1739,29 @@ The fixtures and harness stay outside the repository (`U2_GENERATION_REFERENCE`,
 under Xvfb: title, no-character prompt, generation, Q save, world reset,
 Replace/N, starvation death, ignored keys, Alt-R, Alt-M and Alt-X.
 
+### Engine cursor creator
+
+The original flow types two digits for each statistic, then M or F, a race
+digit, a type digit, the name, and Y or N. The engine's default creator uses
+the same rules and writes the same `PLAYER.U2` for the same choices, but the
+keys follow Ultima I's generation: Up/Down select a statistic (10–40 in this
+game, starting at 10), Left/Right change it, and the remaining points from
+the original 90-point pool are shown at the top. Space or Enter leaves the
+statistics (leftover points are allowed, as in the original). Sex, race and
+type are picked by highlighting a list (Left/Right or Up/Down, then Enter or
+Space; M/F and 1–4 still work). The name is typed as in the original, then
+Yes/No confirms. Esc steps back; Tab on the statistics screen switches to
+the original typed flow for that attempt.
+
+F1 Interface "Typed stats" (off by default, `classic_creator` in the
+config) starts the typed flow instead. The point pool, the minimum of 10,
+the per-statistic maximum (points left), the sex/race/type bonuses
+(`add_daa`) and the Y start record (position 20, 20, map tens 2, 400
+hits/food/gold) are those of the original, described above. A successful
+character from the cursor screen matches one from typed entry with the same
+allocation, sex, race, type and name. The original Type-prompt race quirk is
+not used on the highlight path (it is still present in typed entry).
+
 **Not reproduced.** These remain open:
 * (the intro, title banner and demonstration are in §10);
 * the bell sound, and the original font and screen layout (the engine shows

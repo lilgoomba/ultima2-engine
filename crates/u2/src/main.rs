@@ -1285,6 +1285,9 @@ fn front_end(
     let mut slot: PresentSlot = None;
     let mut menu: Option<OptionsMenu> = None;
     loop {
+        if fe.is_prompting() {
+            fe.set_easy(!settings.qol.classic_creator);
+        }
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         pulse_music(&mut ui.speaker, &settings.qol, Some(Track::Title), menu.is_some());
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
