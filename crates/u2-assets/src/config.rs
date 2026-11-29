@@ -167,7 +167,7 @@ impl Config {
             s += &format!("minimap = {}   # Tab outdoors and in towns\n", q.minimap);
         }
         if q.charsheet != d.charsheet {
-            s += &format!("character_screen = {}   # F6 (alias charsheet)\n", q.charsheet);
+            s += &format!("character_screen = {}   # Z shows it, F6 too (alias charsheet)\n", q.charsheet);
         }
         if q.help != d.help {
             s += &format!("help_screen = {}   # F3 (alias help)\n", q.help);

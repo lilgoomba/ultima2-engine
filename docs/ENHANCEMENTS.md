@@ -23,7 +23,7 @@ The rules are the same as there:
   the record, and are not created until you use F2 or F5.
 * **Only keys the original never reads.** F1, F4 and Alt+Enter are always
   taken by the engine. When save slots are on (the default), F2, F5 and
-  F9 are too. F3, F6, F12, PgUp and Tab are taken only when that aid is
+  F9 are too. F3, F6 (when Character is on), F12, PgUp and Tab are taken only when that aid is
   turned on. The original reads no function key; Alt+Enter is not one of
   its Alt-R / Alt-M / Alt-X hot keys, so no command or prompt is affected.
 
@@ -84,7 +84,7 @@ the original's.
 | Interface | Message log | **Off**, On (PgUp) | `message_log = false \| true` (alias `log`) |
 | Interface | Dungeon map | **Off**, On (Tab) | `automap = false \| true` |
 | Interface | World map | **Off**, On (Tab) | `minimap = false \| true` |
-| Interface | Character | **Off**, On (F6) | `character_screen = false \| true` (alias `charsheet`) |
+| Interface | Character | **Off**, On (Z, F6) | `character_screen = false \| true` (alias `charsheet`) |
 | Interface | Help | **Off**, On (F3) | `help_screen = false \| true` (alias `help`) |
 | Interface | Hints | **Off**, On | `hints = false \| true` |
 | Interface | Confirm quit | **Off**, On | `confirm_quit = false \| true` |
@@ -336,9 +336,17 @@ reaches zero.
   the cells you have already seen on this run, with your position
   marked. Esc or Tab resumes. The two Tab maps share the key: the
   dungeon map in a crawl, the world map otherwise.
-* **Character** (off): F6 shows a one-page sheet of the current PLAYER
-  fields (attributes, counts, location). Esc or F6 resumes. Z)tats is
-  still the original command and still takes a turn.
+* **Character** (off): Z (Ztats) shows one combined, paged screen: every
+  original Ztats field in order (name, level, sex, race, class, the readied
+  weapon, armour and spell by name, torches, keys, tools, the six
+  attributes, and the Weapons / Armour / Spells / Items lists) plus hits,
+  food, gold, experience, craft, and the location in plain words (for
+  example "Dungeon, 2112 A.D. L0 at 5,5" or "Town, Mercury at 12,8").
+  Lines wrap between items, never mid-word, on the 40×25 grid with the
+  readable font. Each key turns the page; the last page closes it the way
+  original Ztats does (0x0C33, one phase). F6 opens the same sheet and
+  also turns or closes pages. Off: Z is exactly the original Ztats, and
+  F6 does nothing. `--screenshot` leaves the option off.
 * **Help** (off): F3 is a command reference, including the engine keys.
   Esc or F3 resumes.
 * **Hints** (off): a short reminder is appended in the message window

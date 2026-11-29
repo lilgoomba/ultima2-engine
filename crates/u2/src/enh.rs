@@ -15,7 +15,6 @@ pub enum Aid {
     Slots { chosen: usize },
     Log,
     Help,
-    Sheet,
     AutoMap,
     MiniMap,
     ConfirmQuit,

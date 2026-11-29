@@ -203,7 +203,7 @@ impl Row {
             Row::Log => "PgUp shows the last messages (the window still holds four lines).",
             Row::Automap => "Tab below ground shows tiles you have walked.",
             Row::Minimap => "Tab outdoors or in a town shows a map of seen tiles.",
-            Row::CharSheet => "F6 shows a one-page character sheet. Z)tats is unchanged.",
+            Row::CharSheet => "Z and F6 show a combined, paged Ztats. Off: Z is the original.",
             Row::Help => "F3 shows a command reference, including the engine keys.",
             Row::Hints => "A short hint is added when a command is waiting for a key.",
             Row::ConfirmQuit => "Ask before Esc or closing the window. Off is the original.",
@@ -358,7 +358,7 @@ impl OptionsMenu {
             Row::Log => on_off(q.log, "On (PgUp)", "Off"),
             Row::Automap => on_off(q.automap, "On (Tab)", "Off"),
             Row::Minimap => on_off(q.minimap, "On (Tab)", "Off"),
-            Row::CharSheet => on_off(q.charsheet, "On (F6)", "Off"),
+            Row::CharSheet => on_off(q.charsheet, "On (Z, F6)", "Off"),
             Row::Help => on_off(q.help, "On (F3)", "Off"),
             Row::Hints => on_off(q.hints, "On", "Off"),
             Row::ConfirmQuit => on_off(q.confirm_quit, "On", "Off"),
@@ -773,7 +773,7 @@ mod tests {
         if let Ok(bytes) = std::fs::read(official) {
             if let Ok(p) = crate::save::PlayerRecord::parse(&bytes) {
                 let map = crate::map::MapId::parse("MAPX00").unwrap();
-                write_ops_png(&dir.join("character-f6.png"), &crate::aids::character_screen(&p, map, "Foot"), &colours, &FONT8X8, &EGA_PALETTE);
+                write_ops_png(&dir.join("character-f6.png"), &crate::aids::legacy_character_screen(&p, map, "Foot"), &colours, &FONT8X8, &EGA_PALETTE);
             }
         }
         // Slot picker against an empty temporary game folder (never the official dir).

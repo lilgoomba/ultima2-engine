@@ -251,6 +251,30 @@ impl Exe {
     pub fn invalid_move(&self) -> String {
         self.s(str_off::INVALID_MOVE)
     }
+
+    /// Planet name for index 0..=9 (Earth, Mercury, …, Planet X), read from
+    /// the executable. The original strings end at CR (0x8D) and a period.
+    pub fn planet_name(&self, index: u8) -> String {
+        const OFFS: [usize; 10] = [0x72F8, 0x7306, 0x7316, 0x7324, 0x7331, 0x7341, 0x7350, 0x735F, 0x736F, 0x737D];
+        let Some(&off) = OFFS.get(index as usize) else {
+            return String::new();
+        };
+        if off >= self.data.len() {
+            return String::new();
+        }
+        let s: String = self.data[off..].iter().copied().take_while(|&b| (32..127).contains(&b)).map(|b| b as char).collect();
+        let s = s.trim_end_matches('.').trim();
+        if s.eq_ignore_ascii_case("X") {
+            "Planet X".into()
+        } else {
+            s.to_string()
+        }
+    }
+
+    /// Era banner without the "Anos: " prefix, for a plain-words location.
+    pub fn era_name(&self, tens: u8) -> String {
+        self.era_label(tens).trim().strip_prefix("Anos:").unwrap_or("").trim().to_string()
+    }
 }
 
 /// Build a tiny synthetic EXE image with the documented strings planted at
@@ -305,6 +329,22 @@ pub fn synthetic_exe() -> Exe {
     put(&mut data, str_off::CASTLE, "-Castle");
     put(&mut data, str_off::DUNGEON, "-Dungeon");
     put(&mut data, str_off::INVALID_MOVE, "--Invalid move!");
+    // Planet names (file offsets; the original terminates them with 0x8D).
+    for (off, s) in [
+        (0x72F8, "Earth."),
+        (0x7306, "Mercury."),
+        (0x7316, "Venus."),
+        (0x7324, "Mars."),
+        (0x7331, "Jupiter."),
+        (0x7341, "Saturn."),
+        (0x7350, "Uranus."),
+        (0x735F, "Neptune."),
+        (0x736F, "Pluto."),
+        (0x737D, "X."),
+    ] {
+        put(&mut data, off, s);
+        data[off + s.len()] = 0x8D;
+    }
     Exe::unchecked(data)
 }
 
@@ -329,6 +369,10 @@ mod tests {
         assert_eq!(e.era_label(2), "Anos: 1990 A.D.");
         assert_eq!(e.era_label(4), "Anos: Legends!");
         assert!(e.invalid_move().contains("Invalid"));
+        assert_eq!(e.planet_name(0), "Earth");
+        assert_eq!(e.planet_name(1), "Mercury");
+        assert_eq!(e.planet_name(9), "Planet X");
+        assert_eq!(e.era_name(2), "1990 A.D.");
     }
 
     #[test]

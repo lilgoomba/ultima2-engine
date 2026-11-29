@@ -376,7 +376,7 @@ pub struct Qol {
     pub automap: bool,
     /// The overworld and town mini-map (Tab outdoors and in towns).
     pub minimap: bool,
-    /// The engine character screen (F6). Z)tats is unchanged.
+    /// Combined Ztats (Z, and F6): the original lists plus hits, food, gold, experience, craft and location. Off: Z is the original Ztats.
     pub charsheet: bool,
     /// The command reference (F3).
     pub help: bool,

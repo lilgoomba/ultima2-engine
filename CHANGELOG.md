@@ -2,6 +2,23 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Combined Ztats character sheet (2026-11-28)
+
+### Added (engine options, not original behaviour)
+- The Character option (F1 → Interface, off by default, as in Ultima I)
+  now folds the engine character sheet into Ztats instead of a separate
+  F6 page. With the option on, Z shows one combined, paged screen: every
+  original Ztats field in its original order, plus hits, food, gold,
+  experience, craft, and the location in plain words (era or planet, the
+  kind of place, and dungeon/tower level). Readied weapon, armour and
+  spell are the names from the game, not raw indices. Lines fit the 40×25
+  grid with the readable font and wrap between items, never mid-word.
+  Each key turns the page; the last page closes it as original Ztats does.
+  F6 opens the same sheet (and turns or closes its pages). Off, and under
+  `--screenshot`, Z is exactly the original Ztats and F6 does nothing.
+  The old one-page F6 sheet, which wrapped mid-word ("Wizar" / "d"), is
+  gone.
+
 ## Enhanced dungeons and towers (2026-11-28)
 
 ### Added (engine options, not original behaviour)

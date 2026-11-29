@@ -2126,6 +2126,19 @@ each entry followed by a space and wrapping at the margin (0x5203
 character wrap, so a word may split: "Boo ts"). It waits for a key,
 restores the view, and ends at 0x0C33 (CR, then the monster phase).
 
+**Enhanced Ztats (engine addition, not original behaviour).** With the
+Character option on (F1 → Interface, off by default, as in Ultima I), Z
+(and F6) show a combined, paged screen in place of the original pages:
+every original field in that order, plus hits, food, gold, experience,
+craft and a plain-words location (the kind of place, the era or planet,
+a dungeon or tower level, and the coordinates). Names come from the same
+0x528C table the original uses, so a readied weapon is "Quick Sword", not
+an index. Inventory lists wrap between items on the 40×25 grid (no
+mid-word 0x5203 splits). Each key goes to the next page and the key on
+the last page closes it through 0x0C33, as the original. With the option
+off, and during `--screenshot` (which loads `Qol::default()`), Z is
+exactly the original Ztats.
+
 **Reference.** 1,500 original runs (U2_ZTATS_REFERENCE) with random names,
 sexes, races, classes, ready items, counts and inventories (one in eight
 fully stocked): every drawn character's column, row, code and attribute

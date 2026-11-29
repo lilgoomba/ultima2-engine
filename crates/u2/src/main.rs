@@ -89,7 +89,7 @@ runs the original ending (SPEC §27). Z shows the Z)tats screen. See SPEC.
 F1 opens the engine options (Video, Sound, Gameplay, Controls, Interface;
 none of them original behaviour and every default the original game). F4
 toggles turbo; Alt+Enter toggles fullscreen. F2/F5/F9 are save slots when
-enabled; F3 help, F6 character, F12 screenshot, PgUp the message log, Tab
+enabled; F3 help, F12 screenshot, PgUp the message log, Tab
 the maps. They are kept in ~/.config/ultima2-engine/config.toml (or next to
 the AppImage with --portable), never in PLAYER (see ENHANCEMENTS.md).
 Earth time doors support era travel; L launches a boarded rocket
@@ -2082,7 +2082,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut equipment: Option<EquipmentKind> = None;
     let mut yelling = false;
     let mut dir_deadline: Option<std::time::Instant> = None;
-    let mut ztats_screen: Option<Vec<u2_assets::text::TextOp>> = None;
+    let mut ztats_screen: Option<u2_assets::aids::ZtatsView> = None;
     let text_colours = g.display_driver().ok().and_then(|d| u2_assets::text::text_colours(&d)).unwrap_or(DEFAULT_TEXT_COLOURS);
     let space_colours = g.display_driver().ok().and_then(|d| u2_assets::rocket::space_colours(&d)).unwrap_or((u2_assets::rocket::DEFAULT_STAR_COLOURS, u2_assets::rocket::DEFAULT_SHIP_COLOUR));
     let font = g.load_user_font().map_err(|e| e.to_string())?.unwrap_or(u2_assets::font8x8::FONT8X8);
@@ -2306,8 +2306,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 let frame = aid_frame(kind, &st, g, &msg_log, &seen, &settings.bindings, &text_colours, &font);
                 present_enhanced(canvas, &tc, &mut slot, &frame, 320, 200, &settings.qol, settings.pack.as_ref())?;
             }
-        } else if let Some(ops) = ztats_screen.as_ref() {
-            present_text_ops(canvas, &tc, &mut slot, ops, &text_colours, &text_pal, &font, None, a.screenshot.is_some(), &settings.qol, settings.pack.as_ref())?;
+        } else if let Some(view) = ztats_screen.as_ref() {
+            present_text_ops(canvas, &tc, &mut slot, view.ops(), &text_colours, &text_pal, &font, None, a.screenshot.is_some(), &settings.qol, settings.pack.as_ref())?;
         } else {
             let (mut pw, mut ph, mut frame) = if settings.qol.tileset == Tileset::Enhanced {
                 if let Some(pack) = settings.pack.as_ref() {
@@ -2505,8 +2505,20 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                     }
                 }
                 Event::KeyDown { keycode: Some(Keycode::F6), .. } if settings.qol.charsheet => {
-                    aid = Some(enh::Aid::Sheet);
-                    menu_opened = std::time::Instant::now();
+                    // Same combined sheet as Z. A second F6 turns the page or,
+                    // on the last page, closes it the way Ztats does (0x0C33).
+                    if let Some(view) = ztats_screen.as_mut() {
+                        if view.advance() {
+                            ztats_screen = None;
+                            let r = st.end_ztats();
+                            apply_play(speaker, g, &mut st, r);
+                        }
+                    } else {
+                        match open_ztats_view(&st, true, &exe) {
+                            Some(view) => ztats_screen = Some(view),
+                            None => st.show("Z)tats needs the EXE name tables."),
+                        }
+                    }
                 }
                 Event::KeyDown { keycode: Some(Keycode::F9), .. } if settings.qol.slots => {
                     let src = slots::slot_dir(g, Slot::Quick);
@@ -2569,9 +2581,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         }
                         None => {}
                     }
-                    if ztats_screen.is_some() {
-                        // 0x4ABC waits for any key, then restores the view.
-                        if bios.is_some() {
+                    if let Some(view) = ztats_screen.as_mut() {
+                        // 0x4ABC waits for any key, then restores the view
+                        // (or, with Character on, turns the page first).
+                        if bios.is_some() && view.advance() {
                             ztats_screen = None;
                             let r = st.end_ztats();
                             apply_play(speaker, g, &mut st, r);
@@ -2775,8 +2788,8 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                             let r = st.view();
                             apply_play(speaker, g, &mut st, r);
                         }
-                        Keycode::Z => match st.ztats() {
-                            Some(ops) => ztats_screen = Some(ops),
+                        Keycode::Z => match open_ztats_view(&st, settings.qol.charsheet, &exe) {
+                            Some(view) => ztats_screen = Some(view),
                             None => st.show("Z)tats needs the EXE name tables."),
                         },
                         Keycode::F => {
@@ -2905,6 +2918,18 @@ enum AidResult {
     Quit,
 }
 
+fn open_ztats_view(st: &PlayState, enhanced: bool, exe: &u2_assets::exe::Exe) -> Option<u2_assets::aids::ZtatsView> {
+    let names = &st.crawl_tables.as_ref()?.name_strings;
+    let era = exe.era_name(st.map_id.tens());
+    let planet = if st.map_id.group == u2_assets::map::MapGroup::X { exe.planet_name(0) } else { exe.planet_name(st.map_id.tens()) };
+    let space_planet = exe.planet_name(st.player.byte(u2_assets::save::off::PLANET_STATE));
+    let in_space = st.space.is_some();
+    let (x, y, level) = if let Some(c) = st.crawl.as_ref() { (c.x, c.y, Some(c.level)) } else { (st.player.x(), st.player.y(), None) };
+    let world = if in_space { space_planet.as_str() } else { planet.as_str() };
+    let place = u2_assets::aids::ZtatsPlace { location: u2_assets::aids::format_location(st.map_id, x, y, level, in_space, &era, world), transport: format!("{:?}", st.transport) };
+    u2_assets::aids::ZtatsView::new(u2_assets::aids::ztats_pages(enhanced, &st.player, names, &place))
+}
+
 fn tab_map_ok(qol: &Qol, st: &PlayState) -> bool {
     if st.in_dungeon() {
         qol.automap
@@ -2939,7 +2964,6 @@ fn present_aid_readable<'a>(
         enh::Aid::Slots { chosen } => aids::slot_screen(g, *chosen),
         enh::Aid::Log => log.draw(),
         enh::Aid::Help => aids::help_screen(),
-        enh::Aid::Sheet => aids::character_screen(&st.player, st.map_id, &format!("{:?}", st.transport)),
         enh::Aid::AutoMap => {
             if let Some(c) = st.crawl.as_ref() {
                 let seen = seen.get(st.map_id).cloned().unwrap_or_default();
@@ -2964,7 +2988,6 @@ fn aid_frame(kind: &enh::Aid, st: &PlayState, g: &GameDir, log: &MsgLog, seen: &
         enh::Aid::Slots { chosen } => text(aids::slot_screen(g, *chosen)),
         enh::Aid::Log => text(log.draw()),
         enh::Aid::Help => text(aids::help_screen()),
-        enh::Aid::Sheet => text(aids::character_screen(&st.player, st.map_id, &format!("{:?}", st.transport))),
         enh::Aid::AutoMap => {
             if let Some(c) = st.crawl.as_ref() {
                 let seen = seen.get(st.map_id).cloned().unwrap_or_default();
@@ -3033,13 +3056,6 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
         },
         enh::Aid::Help => {
             if matches!(k, Keycode::Escape | Keycode::F3 | Keycode::Return) {
-                *aid = None;
-                return AidResult::Closed;
-            }
-            AidResult::Open
-        }
-        enh::Aid::Sheet => {
-            if matches!(k, Keycode::Escape | Keycode::F6 | Keycode::Return) {
                 *aid = None;
                 return AidResult::Closed;
             }

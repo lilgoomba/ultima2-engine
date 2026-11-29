@@ -165,7 +165,7 @@ From a source checkout you can also run a demo that needs no game files
 | F4 | Turbo on/off: every timed wait (flight, space, landing, ending, water) 4x shorter |
 | Alt+Enter | Fullscreen on/off (borderless desktop; also F1 → Video) |
 | F2 / F5 / F9 | Save slots (on by default): F2 picker, F5 quicksave, F9 quickload. Slot 1 is the live `PLAYER.U2` folder; extra slots sit beside it. Q and P are unchanged. Turn off under F1 → Interface. |
-| F3 / F6 / F12 | Help, character sheet, and a window screenshot (`~/Pictures/ultima2-engine`). F3 and F6 are off until enabled under F1 → Interface. |
+| F3 / F6 / F12 | Help, the combined Ztats (when Character is on under F1 → Interface), and a window screenshot (`~/Pictures/ultima2-engine`). F3 and the Character option are off until enabled. |
 | PgUp / Tab | Message log, and the dungeon / world map of cells seen this run. Off until enabled under F1 → Interface. |
 | `--preview`: Arrow keys | Scroll (Shift: 8 cells) |
 | `--preview`: `[` / `]` | Previous / next map |
@@ -378,7 +378,7 @@ None is saved in `PLAYER`: they are kept in
   game; thieves still steal.
 * **Save slots** (on; F2 / F5 / F9): extra folders beside `PLAYER.U2`.
 * **Message log, dungeon map, world map, character, help, hints, confirm
-  quit**: off until enabled under F1 → Interface (PgUp, Tab, F6, F3).
+  quit**: off until enabled under F1 → Interface (PgUp, Tab, F3, and Z/F6 when Character is on).
 
 Details, including which Ultima I options were left out:
 [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md). Music titles and licences
