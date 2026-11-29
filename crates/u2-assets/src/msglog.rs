@@ -75,6 +75,17 @@ impl MsgLog {
         self.scroll = self.lines.len().saturating_sub(18);
     }
 
+    /// One line toward older messages (Ultima I's Up).
+    pub fn line_up(&mut self) {
+        self.scroll = self.scroll.saturating_sub(1);
+    }
+
+    /// One line toward newer messages (Ultima I's Down).
+    pub fn line_down(&mut self) {
+        let max = self.lines.len().saturating_sub(18);
+        self.scroll = (self.scroll + 1).min(max);
+    }
+
     /// The log as a 40×25 text screen (the same style as Z)tats and F1).
     pub fn draw(&self) -> Vec<TextOp> {
         use crate::text::TextWriter;
@@ -96,7 +107,7 @@ impl MsgLog {
         }
         let pos = if self.lines.is_empty() { "0 / 0".into() } else { format!("{}-{} / {}", self.scroll + 1, (self.scroll + 18).min(self.lines.len()), self.lines.len()) };
         at(&mut w, 2, 22, &pos, 6);
-        at(&mut w, 2, 23, "PgUp/PgDn  Home/End  Esc: resume", 2);
+        at(&mut w, 2, 23, "PgUp/PgDn  Up/Down  Home/End  Esc", 2);
         w.ops
     }
 }
@@ -131,6 +142,10 @@ mod tests {
         assert_eq!(log.scroll, CAP - 36);
         log.home();
         assert_eq!(log.page()[0], "line 100");
+        log.line_down();
+        assert_eq!(log.scroll, 1);
+        log.line_up();
+        assert_eq!(log.scroll, 0);
         log.push("line 100"); // duplicate of last? last is 599, this is new
         log.push("line 599"); // not last after the extra push
         let n = log.len();

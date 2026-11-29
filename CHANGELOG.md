@@ -2,6 +2,15 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Message log line scrolling (2026-11-29)
+
+### Changed (engine options, not original behaviour)
+- The message log (Interface, off by default) now scrolls one line with
+  Up/Down, like Ultima I, in addition to PgUp/PgDn (a page) and
+  Home/End. Key remapping (F1 Controls) and Msg delay (F1 Gameplay)
+  were already present, with original defaults. Off and `--screenshot`
+  are unchanged.
+
 ## Quick-save writes its own slot (2026-11-29)
 
 ### Changed (engine options, not original behaviour)

@@ -339,7 +339,8 @@ reaches zero.
   root template `PLAYER` file is not touched. The
   picker will not delete slot 1. Q and P themselves are unchanged.
 * **Message log** (off): PgUp shows recent message-window lines; the
-  game is paused. Esc or PgUp resumes.
+  game is paused. PgUp/PgDn move a page, Up/Down a line, Home/End the
+  ends. Esc or Enter resumes.
 * **Dungeon map** (off): Tab below ground shows the levels you have
   already seen on this run (not a full reveal). Esc or Tab resumes.
 * **World map** (off): Tab outdoors or in a town shows a mini-map of

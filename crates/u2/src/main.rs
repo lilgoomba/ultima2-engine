@@ -3106,8 +3106,10 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
         }
         enh::Aid::Log => {
             match k {
-                Keycode::PageUp | Keycode::Up => msg_log.page_up(),
-                Keycode::PageDown | Keycode::Down => msg_log.page_down(),
+                Keycode::PageUp => msg_log.page_up(),
+                Keycode::PageDown => msg_log.page_down(),
+                Keycode::Up => msg_log.line_up(),
+                Keycode::Down => msg_log.line_down(),
                 Keycode::Home => msg_log.home(),
                 Keycode::End => msg_log.end(),
                 Keycode::Escape | Keycode::Return => {
