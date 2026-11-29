@@ -2,6 +2,18 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Unique Ztats location names (2026-11-29)
+
+### Added (engine options, not original behaviour)
+- The combined Ztats sheet (Character on) now shows each map's unique
+  name — New San Antonio, Towne Linda, Shadow Guard, and so on — instead
+  of the generic Town / Castle / Dungeon / Tower / Village labels. The
+  name and the era or planet plus coordinates occupy two lines so a long
+  title still fits the 40-column sheet. Names were verified from the
+  original settlement letter tiles and the published geography of
+  dungeon and tower entrances (SPEC §28). Off and `--screenshot` are
+  unchanged. Original map files are not committed.
+
 ## Enhanced dungeon visibility (2026-11-29)
 
 ### Fixed (engine options, not original behaviour)

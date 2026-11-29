@@ -1108,7 +1108,7 @@ space travel and Minax progression are still not established end-to-end.
   pays digit*100. Outdoors is not categorically excluded by O. No NPC means no
   payment. A normal NPC only thanks the player. Special rewards require the active map's tens digit to be3 and ones digit to be2
   (MAPX32, the Aftermath town) and an NPC behavior with its high bit set. The same
-  high-bit clerks also stand in MAPX22 (New San Antonio,1990); an offer there only
+  high-bit clerks also stand in MAPX22 (Towne Linda, 1990 A.D.); an offer there only
   thanks the player and keeps the gold. That is original behavior, confirmed by
   replaying the official Hotel California keystrokes (O, direction, offer9, then
   attribute1 or2, selectable mode on) in both the original and the engine. 0x81 requires>=500 and
@@ -2133,14 +2133,72 @@ restores the view, and ends at 0x0C33 (CR, then the monster phase).
 Character option on (F1 → Interface, off by default, as in Ultima I), Z
 (and F6) show a combined, paged screen in place of the original pages:
 every original field in that order, plus hits, food, gold, experience,
-craft and a plain-words location (the kind of place, the era or planet,
-a dungeon or tower level, and the coordinates). Names come from the same
+craft and a plain-words location (the unique place name when one is
+known, otherwise the kind of place; the era or planet; a dungeon or
+tower level; and the coordinates). The name and the era/coordinates
+occupy two lines of the 40-column sheet so a long name is not truncated.
+Names come from the same
 0x528C table the original uses, so a readied weapon is "Quick Sword", not
 an index. Inventory lists wrap between items on the 40×25 grid (no
 mid-word 0x5203 splits). Each key goes to the next page and the key on
 the last page closes it through 0x0C33, as the original. With the option
 off, and during `--screenshot` (which loads `Qol::default()`), Z is
 exactly the original Ztats.
+
+
+**Location names (engine addition, not original behaviour).** The
+executable's Enter and "Near a …" strings are only the generic
+`-Village`, `-Town`, `-Tower`, `-Castle` and `-Dungeon` (and the era
+and planet banners). Unique names are not stored in the EXE or in the
+map file header. They were verified from the original settlement maps
+by reading the letter tiles that spell the name on the town, village or
+castle floor (for example MAPX32 spells `NEW SAN ANTONIO`, MAPX03
+spells `SHADOW GUARD`, MAPG93 spells `CASTLE BARATARIA`). Those map
+files are not committed; the names below are the documented result.
+Possessive spelling follows ordinary English ("Baradin's Town") where
+the tiles have no apostrophe (`BARADINS TOWN`). "Village of the
+Preppies" is the published manual/Codex name for MAPG41 (the tiles
+there are shop signs such as `EAT PREPPIES`, not the village title).
+
+Dungeon and tower names are not lettered on the first-person maps.
+They follow the published geography of each entrance on the planet
+map, checked against the owned overworlds: the Earth dungeon entrance
+is in the far north of the Americas (Greenland) on MAPX20 / MAPX30 /
+MAPX40 at (25, 5), and at the north of the single continent on MAPX10
+at (31, 8); the tower on MAPX20 is in South America at (24, 40); the
+tower on MAPX30 is at (38, 31) in the eastern Mediterranean / Egypt;
+Mercury, Jupiter and Pluto each have a single dungeon (and Jupiter a
+single tower). Era labels stay the EXE `Anos:` strings for the map
+tens digit (§11).
+
+| Map | Name |
+|---|---|
+| MAPX03 | Shadow Guard |
+| MAPX11 | Baradin's Town |
+| MAPX15, MAPX25, MAPX35, MAPX45 | Greenland Dungeon |
+| MAPX21 | Le Jester |
+| MAPX22 | Towne Linda |
+| MAPX23, MAPX33 | Lord British's Castle |
+| MAPX24 | South America Tower |
+| MAPX31 | Port Bonifice |
+| MAPX32 | New San Antonio |
+| MAPX34 | Egypt Tower |
+| MAPX41 | Pirates Harbour |
+| MAPG15 | Mercury Dungeon |
+| MAPG32 | Towne Mary |
+| MAPG41 | Village of the Preppies |
+| MAPG44 | Jupiter Tower |
+| MAPG45 | Jupiter Dungeon |
+| MAPG61 | New Jester |
+| MAPG71 | Computer Camp |
+| MAPG81 | Tommersville |
+| MAPG82 | Towne Makler |
+| MAPG85 | Pluto Dungeon |
+| MAPG92 | Towne Basko |
+| MAPG93 | Castle Barataria |
+
+Wilderness maps, and any map not in the table, keep the generic word
+(Wilderness, Village, Town, Castle, Tower, Dungeon).
 
 **Reference.** 1,500 original runs (U2_ZTATS_REFERENCE) with random names,
 sexes, races, classes, ready items, counts and inventories (one in eight

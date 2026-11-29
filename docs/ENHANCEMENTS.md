@@ -342,8 +342,9 @@ reaches zero.
   original Ztats field in order (name, level, sex, race, class, the readied
   weapon, armour and spell by name, torches, keys, tools, the six
   attributes, and the Weapons / Armour / Spells / Items lists) plus hits,
-  food, gold, experience, craft, and the location in plain words (for
-  example "Dungeon, 2112 A.D. L0 at 5,5" or "Town, Mercury at 12,8").
+  food, gold, experience, craft, and the location in plain words, using
+  each map's unique name when one is known (for example "Greenland
+  Dungeon" / "2112 A.D. L0 at 5,5", or "Towne Mary" / "Mars at 12,8").
   Lines wrap between items, never mid-word, on the 40×25 grid with the
   readable font. Each key turns the page; the last page closes it the way
   original Ztats does (0x0C33, one phase). F6 opens the same sheet and

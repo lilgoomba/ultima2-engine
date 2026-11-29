@@ -119,12 +119,52 @@ pub fn ztats_pages(enhanced: bool, p: &PlayerRecord, names: &[Vec<u8>], place: &
     }
 }
 
-/// A plain-words location: "Dungeon, 2112 A.D. L0 at 5,5", "Town, Mercury at 12,8".
+/// Unique settlement, castle, dungeon or tower name for a map, when one
+/// is known from the original maps and published geography (SPEC §28).
+/// The executable only has the generic -Village / -Town / -Castle words.
+pub fn place_name(map: MapId) -> Option<&'static str> {
+    match (map.group, map.tens(), map.ones()) {
+        (MapGroup::X, 0, 3) => Some("Shadow Guard"),
+        (MapGroup::X, 1, 1) => Some("Baradin's Town"),
+        (MapGroup::X, 1, 5) => Some("Greenland Dungeon"),
+        (MapGroup::X, 2, 1) => Some("Le Jester"),
+        (MapGroup::X, 2, 2) => Some("Towne Linda"),
+        (MapGroup::X, 2, 3) => Some("Lord British's Castle"),
+        (MapGroup::X, 2, 4) => Some("South America Tower"),
+        (MapGroup::X, 2, 5) => Some("Greenland Dungeon"),
+        (MapGroup::X, 3, 1) => Some("Port Bonifice"),
+        (MapGroup::X, 3, 2) => Some("New San Antonio"),
+        (MapGroup::X, 3, 3) => Some("Lord British's Castle"),
+        (MapGroup::X, 3, 4) => Some("Egypt Tower"),
+        (MapGroup::X, 3, 5) => Some("Greenland Dungeon"),
+        (MapGroup::X, 4, 1) => Some("Pirates Harbour"),
+        (MapGroup::X, 4, 5) => Some("Greenland Dungeon"),
+        (MapGroup::G, 1, 5) => Some("Mercury Dungeon"),
+        (MapGroup::G, 3, 2) => Some("Towne Mary"),
+        (MapGroup::G, 4, 1) => Some("Village of the Preppies"),
+        (MapGroup::G, 4, 4) => Some("Jupiter Tower"),
+        (MapGroup::G, 4, 5) => Some("Jupiter Dungeon"),
+        (MapGroup::G, 6, 1) => Some("New Jester"),
+        (MapGroup::G, 7, 1) => Some("Computer Camp"),
+        (MapGroup::G, 8, 1) => Some("Tommersville"),
+        (MapGroup::G, 8, 2) => Some("Towne Makler"),
+        (MapGroup::G, 8, 5) => Some("Pluto Dungeon"),
+        (MapGroup::G, 9, 2) => Some("Towne Basko"),
+        (MapGroup::G, 9, 3) => Some("Castle Barataria"),
+        _ => None,
+    }
+}
+
+/// A plain-words location, two lines: the unique place name (or a generic
+/// kind if the map has no name of its own), then the era or planet, a
+/// dungeon or tower level, and the coordinates. Joined with a newline so
+/// the combined Ztats sheet can draw each line in 40 columns.
+/// Example: "Greenland Dungeon\n2112 A.D. L0 at 5,5".
 pub fn format_location(map: MapId, x: u8, y: u8, level: Option<u8>, in_space: bool, era: &str, planet: &str) -> String {
     if in_space {
-        return if planet.is_empty() { "In space".into() } else { format!("In space, orbiting {planet}") };
+        return if planet.is_empty() { "In space\n".into() } else { format!("In space\norbiting {planet}") };
     }
-    let place = match map.kind() {
+    let place = place_name(map).unwrap_or(match map.kind() {
         Some(MapKind::Planet) => "Wilderness",
         Some(MapKind::Town) => match map.ones() {
             1 => "Village",
@@ -134,14 +174,24 @@ pub fn format_location(map: MapId, x: u8, y: u8, level: Option<u8>, in_space: bo
         Some(MapKind::Tower) => "Tower",
         Some(MapKind::Dungeon) => "Dungeon",
         None => "Map",
-    };
+    });
     let where_ = if map.group == MapGroup::X { era.trim() } else { planet.trim() };
-    let lev = level.map(|n| format!(" L{n}")).unwrap_or_default();
-    if where_.is_empty() {
-        format!("{place}{lev} at {x},{y}")
-    } else {
-        format!("{place}, {where_}{lev} at {x},{y}")
+    let mut second = String::new();
+    if !where_.is_empty() {
+        second.push_str(where_);
     }
+    if let Some(n) = level {
+        if !second.is_empty() {
+            second.push(' ');
+        }
+        second.push_str(&format!("L{n}"));
+    }
+    if second.is_empty() {
+        second = format!("at {x},{y}");
+    } else {
+        second.push_str(&format!(" at {x},{y}"));
+    }
+    format!("{place}\n{second}")
 }
 
 fn nm(names: &[Vec<u8>], n: u8) -> &[u8] {
@@ -185,13 +235,22 @@ fn draw_enhanced_page(p: &PlayerRecord, names: &[Vec<u8>], place: &ZtatsPlace, l
     put_fit(&mut w, 1, 4, &format!("Hits {}  Food {}  Gold {}", p.hits(), p.food(), p.gold()), LABEL);
     let craft = if place.transport.is_empty() { "Foot" } else { place.transport.as_str() };
     put_fit(&mut w, 1, 5, &format!("Experience {}     Craft {craft}", p.experience()), LABEL);
-    put_fit(&mut w, 1, 6, &place.location, LABEL);
-    ready_line(&mut w, 7, "  WEAPON-", nm(names, p.ready_weapon().wrapping_add(0x13)), "Torches-", p.byte(save::off::TORCHES));
-    ready_line(&mut w, 8, "  ARMOUR-", nm(names, p.ready_armor().wrapping_add(0x1D)), "Keys-", p.byte(save::off::KEYS));
-    ready_line(&mut w, 9, "  SPELL-", nm(names, p.ready_spell().wrapping_add(0x24)), "Tools-", p.byte(save::off::TOOLS));
+    // Two lines so a long unique name plus the era and coordinates stay
+    // inside 40 columns. Ready items then start on row 8; attributes use
+    // the previously blank row 13.
+    let mut loc_row = 6u8;
+    for line in place.location.lines().take(2) {
+        if !line.is_empty() {
+            put_fit(&mut w, 1, loc_row, line, LABEL);
+        }
+        loc_row = loc_row.saturating_add(1);
+    }
+    ready_line(&mut w, 8, "  WEAPON-", nm(names, p.ready_weapon().wrapping_add(0x13)), "Torches-", p.byte(save::off::TORCHES));
+    ready_line(&mut w, 9, "  ARMOUR-", nm(names, p.ready_armor().wrapping_add(0x1D)), "Keys-", p.byte(save::off::KEYS));
+    ready_line(&mut w, 10, "  SPELL-", nm(names, p.ready_spell().wrapping_add(0x24)), "Tools-", p.byte(save::off::TOOLS));
     // Attributes in two columns, original names and BCD values.
     for (i, (idx, off)) in [(0x3Eu8, 0x15usize), (0x3F, 0x16), (0x40, 0x17), (0x41, 0x18), (0x42, 0x19), (0x43, 0x1A)].into_iter().enumerate() {
-        let (col, row) = (1u8 + 19 * (i as u8 % 2), 10 + (i as u8 / 2));
+        let (col, row) = (1u8 + 19 * (i as u8 % 2), 11 + (i as u8 / 2));
         let s = format!("{}-{}", trim_ascii(nm(names, idx)), bcd_u8(p.byte(off)));
         put_fit(&mut w, col, row, &s, LABEL);
     }
@@ -686,14 +745,29 @@ mod tests {
 
     #[test]
     fn format_location_uses_plain_words() {
-        assert_eq!(format_location(MapId::parse("MAPX35").unwrap(), 25, 5, Some(0), false, "2112 A.D.", "Earth"), "Dungeon, 2112 A.D. L0 at 25,5");
-        assert_eq!(format_location(MapId::parse("MAPX22").unwrap(), 12, 8, None, false, "1990 A.D.", "Earth"), "Town, 1990 A.D. at 12,8");
-        assert_eq!(format_location(MapId::parse("MAPG11").unwrap(), 3, 4, None, false, "", "Mercury"), "Village, Mercury at 3,4");
-        assert_eq!(format_location(MapId::parse("MAPX40").unwrap(), 1, 2, None, false, "Legends!", "Earth"), "Wilderness, Legends! at 1,2");
-        assert_eq!(format_location(MapId::parse("MAPX00").unwrap(), 0, 0, None, true, "", "Earth"), "In space, orbiting Earth");
-        // The longest dungeon line still fits 40 columns.
-        let s = format_location(MapId::parse("MAPX05").unwrap(), 15, 15, Some(15), false, "9,000,000 B.C.", "Earth");
-        assert!(s.len() <= 39, "{s} ({})", s.len());
+        assert_eq!(format_location(MapId::parse("MAPX35").unwrap(), 25, 5, Some(0), false, "2112 A.D.", "Earth"), "Greenland Dungeon\n2112 A.D. L0 at 25,5");
+        assert_eq!(format_location(MapId::parse("MAPX22").unwrap(), 12, 8, None, false, "1990 A.D.", "Earth"), "Towne Linda\n1990 A.D. at 12,8");
+        assert_eq!(format_location(MapId::parse("MAPG11").unwrap(), 3, 4, None, false, "", "Mercury"), "Village\nMercury at 3,4");
+        assert_eq!(format_location(MapId::parse("MAPX40").unwrap(), 1, 2, None, false, "Legends!", "Earth"), "Wilderness\nLegends! at 1,2");
+        assert_eq!(format_location(MapId::parse("MAPX00").unwrap(), 0, 0, None, true, "", "Earth"), "In space\norbiting Earth");
+        assert_eq!(place_name(MapId::parse("MAPX32").unwrap()), Some("New San Antonio"));
+        assert_eq!(place_name(MapId::parse("MAPX03").unwrap()), Some("Shadow Guard"));
+        assert_eq!(place_name(MapId::parse("MAPG41").unwrap()), Some("Village of the Preppies"));
+        assert_eq!(place_name(MapId::parse("MAPG93").unwrap()), Some("Castle Barataria"));
+        assert_eq!(place_name(MapId::parse("MAPX00").unwrap()), None);
+        // Each displayed line fits 40 columns, including the longest names.
+        for (id, era, planet, level) in [
+            ("MAPX35", "2112 A.D.", "Earth", Some(15u8)),
+            ("MAPX05", "9,000,000 B.C.", "Earth", Some(15)),
+            ("MAPG41", "", "Jupiter", None),
+            ("MAPX23", "1990 A.D.", "Earth", None),
+            ("MAPX33", "9,000,000 B.C.", "Earth", None),
+        ] {
+            let s = format_location(MapId::parse(id).unwrap(), 15, 15, level, false, era, planet);
+            for line in s.lines() {
+                assert!(line.len() <= 39, "{id}: {line} ({})", line.len());
+            }
+        }
     }
 
     #[test]
@@ -728,7 +802,7 @@ mod tests {
         // Added F6 fields, in words and not as raw indices.
         assert!(all.contains("Hits 9999") && all.contains("Food 9999") && all.contains("Gold 9999"));
         assert!(all.contains("Experience 9999") && all.contains("Craft Rocket"));
-        assert!(all.contains("Dungeon, 9,000,000 B.C. L15 at 15,15"));
+        assert!(all.contains("Dungeon") && all.contains("9,000,000 B.C. L15 at 15,15"));
         assert!(all.contains("WEAPON-") && all.contains("Quick Sword"));
         assert!(all.contains("ARMOUR-") && all.contains("Power"));
         assert!(all.contains("SPELL-") && all.contains("Magic Missile"));
@@ -774,7 +848,7 @@ mod tests {
         assert_fits(&pages[0], "tali");
         let text: String = rows(&pages[0]).iter().map(|l| l.trim_end().to_string() + "\n").collect();
         assert!(text.contains("Female Elf Wizard"));
-        assert!(text.contains("Dungeon, 2112 A.D. L0 at 25,5"));
+        assert!(text.contains("Greenland Dungeon") && text.contains("2112 A.D. L0 at 25,5"));
         assert!(text.contains("WEAPON-") && text.contains("Sword"));
         assert!(text.contains("ARMOUR-") && text.contains("Cloth"));
         // The legacy sheet is what overflowed; the new one must not.
@@ -866,6 +940,16 @@ mod tests {
         }
         for (i, ops) in max_pages.iter().enumerate() {
             write_modes(&dir, &format!("new-ztats-full-p{}", i + 1), ops, &colours);
+        }
+        for (stem, id, x, y, level, era, planet) in [
+            ("loc-san-antonio", "MAPX32", 22, 63, None, "2112 A.D.", "Earth"),
+            ("loc-towne-linda", "MAPX22", 12, 8, None, "1990 A.D.", "Earth"),
+            ("loc-shadow-guard", "MAPX03", 32, 32, None, "9,000,000 B.C.", "Earth"),
+            ("loc-preppies", "MAPG41", 8, 8, None, "", "Jupiter"),
+            ("loc-greenland", "MAPX35", 25, 5, Some(0u8), "2112 A.D.", "Earth"),
+        ] {
+            let pl = ZtatsPlace { location: format_location(MapId::parse(id).unwrap(), x, y, level, false, era, planet), transport: "Foot".into() };
+            write_modes(&dir, stem, &enhanced_ztats(&tali, &names, &pl)[0], &colours);
         }
         std::fs::write(dir.join("index.txt"), format!("tag={tag} official_pages={} tali_pages={} full_pages={}\n", new_pages.len(), tali_new.len(), max_pages.len())).unwrap();
     }
