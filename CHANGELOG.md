@@ -2,6 +2,16 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Enhanced dungeon visibility (2026-11-29)
+
+### Fixed (engine options, not original behaviour)
+- The Enhanced first-person view no longer draws a creature standing one
+  step ahead. The original's picture at distance 1 is empty, and Enhanced
+  now matches that. A chest in a corridor is also no longer allowed to
+  grow so tall that it hides farther chests (or other objects) the
+  wireframe still outlines. CGA / EGA and `--screenshot` were already the
+  original lines.
+
 ## Combined Ztats character sheet (2026-11-28)
 
 ### Added (engine options, not original behaviour)

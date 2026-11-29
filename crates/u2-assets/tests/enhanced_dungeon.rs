@@ -197,8 +197,8 @@ fn evidence(dir: &std::path::Path, game: &std::path::Path, t: &Tables, p: &Pack)
     for (file, kind, label, want, mon) in shots {
         let bytes = std::fs::read(game.join(file)).unwrap();
         let mut c = Crawl::enter(bytes[..4096].to_vec(), vec![0; 256], kind);
-        // Creatures two steps ahead (the original leaves one step empty);
-        // the ghost and orc again one step ahead, Enhanced only.
+        // Creatures two steps ahead (the original leaves one step empty).
+        // The d=1 close-ups confirm Enhanced now matches that emptiness.
         let Some(o) = find(&mut c, t, want, mon, 2) else {
             index.push_str(&format!("{file}\t{label}\tnot found\n"));
             continue;
@@ -251,4 +251,100 @@ fn evidence(dir: &std::path::Path, game: &std::path::Path, t: &Tables, p: &Pack)
     }
     index.push_str(&format!("walk\tMAPX15 L{level} ({x},{y}) d=({},{}) {n} steps\n", dx as i8, dy as i8));
     std::fs::write(dir.join("index.tsv"), index).unwrap();
+}
+
+/// Before/after views for the drawing-quirk polish: a creature one step
+/// ahead, and a row of chests. Written when U2_POLISH_DIR is set.
+#[test]
+fn polish_dungeon_quirk_views() {
+    let Ok(dir) = std::env::var("U2_POLISH_DIR") else { return };
+    let Ok(game) = std::env::var("U2_GAME_DIR") else { return };
+    let tag = std::env::var("U2_POLISH_TAG").unwrap_or_else(|_| "shot".into());
+    let game = std::path::Path::new(&game);
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let exe = std::fs::read(game.join("ULTIMAII.EXE")).unwrap();
+    let t = Tables::from_exe(&exe).unwrap().with_monster(&std::fs::read(game.join("MONSTERS")).unwrap(), &std::fs::read(game.join("ega.drv")).unwrap());
+    let p = pack();
+    let write = |stem: &str, o: &TurnOut| {
+        let orig = ega(o, &t);
+        write_png(&dir.join(format!("{tag}-{stem}-ega.png")), 320, 160, &orig);
+        write_png(&dir.join(format!("{tag}-{stem}-enhanced.png")), 640, 320, &enhanced(&orig, o, &p));
+    };
+    // Row of chests: MAPX34 L4 (11,1) facing east, known from earlier work.
+    let bytes = std::fs::read(game.join("MAPX34")).unwrap();
+    let mut c = Crawl::enter(bytes[..4096].to_vec(), vec![0; 256], 4);
+    (c.level, c.x, c.y, c.dx, c.dy) = (4, 11, 1, 1, 0);
+    write("chests", &view(&mut c, &t));
+    // Creature one step ahead, and the same corridor with it two steps ahead.
+    let bytes = std::fs::read(game.join("MAPX15")).unwrap();
+    let mut c = Crawl::enter(bytes[..4096].to_vec(), vec![0; 256], 5);
+    let o1 = find(&mut c, &t, Part::Wall, 2, 1).expect("d=1 ghost");
+    write("monster-d1", &o1);
+    let o2 = find(&mut c, &t, Part::Wall, 2, 2).expect("d=2 ghost");
+    write("monster-d2", &o2);
+    let parts1: Vec<_> = o1.scene.parts();
+    let parts2: Vec<_> = o2.scene.parts();
+    eprintln!("{tag} d1 parts {parts1:?}");
+    eprintln!("{tag} d2 parts {parts2:?}");
+    eprintln!(
+        "{tag} chests pieces {:?}",
+        view(
+            &mut {
+                let mut c = Crawl::enter(std::fs::read(game.join("MAPX34")).unwrap()[..4096].to_vec(), vec![0; 256], 4);
+                (c.level, c.x, c.y, c.dx, c.dy) = (4, 11, 1, 1, 0);
+                c
+            },
+            &t
+        )
+        .scene
+        .parts()
+    );
+}
+
+/// Enhanced starts the monster picture at distance 2, like the original empty
+/// distance-1 picture, and a row of chests stays visible in every outline box.
+#[test]
+fn enhanced_matches_original_object_visibility() {
+    let Ok(game) = std::env::var("U2_GAME_DIR") else {
+        eprintln!("skipped: set U2_GAME_DIR");
+        return;
+    };
+    let game = std::path::Path::new(&game);
+    let exe = std::fs::read(game.join("ULTIMAII.EXE")).unwrap();
+    let t = Tables::from_exe(&exe).unwrap().with_monster(&std::fs::read(game.join("MONSTERS")).unwrap(), &std::fs::read(game.join("ega.drv")).unwrap());
+    let p = pack();
+    let bytes = std::fs::read(game.join("MAPX15")).unwrap();
+    let mut c = Crawl::enter(bytes[..4096].to_vec(), vec![0; 256], 5);
+    let o1 = find(&mut c, &t, Part::Wall, 2, 1).expect("d=1 ghost cell");
+    let o2 = find(&mut c, &t, Part::Wall, 2, 2).expect("d=2 ghost cell");
+    assert!(!o1.scene.parts().iter().any(|part| matches!(part, Part::Monster(_))), "distance 1 must stay empty");
+    assert!(o2.scene.parts().iter().any(|part| matches!(part, Part::Monster(_))), "distance 2 must still show the creature");
+    let bytes = std::fs::read(game.join("MAPX34")).unwrap();
+    let mut c = Crawl::enter(bytes[..4096].to_vec(), vec![0; 256], 4);
+    (c.level, c.x, c.y, c.dx, c.dy) = (4, 11, 1, 1, 0);
+    let o = view(&mut c, &t);
+    let chests: Vec<_> = o
+        .scene
+        .pieces
+        .iter()
+        .filter_map(|(_, piece)| match piece {
+            Piece::Box { part: Part::Chest, x0, y0, x1, y1, .. } => Some((*x0, *y0, *x1, *y1)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(chests.len(), 5, "the corridor has five chests");
+    let img = enhanced(&ega(&o, &t), &o, &p);
+    // The farthest outline is one pixel tall; the four in front of it must
+    // keep a textured chest inside the original box.
+    for (i, &(x0, y0, x1, y1)) in chests.iter().take(4).enumerate() {
+        let mut colours = std::collections::HashSet::new();
+        for y in (16 + y0 as usize) * 2..(16 + y1 as usize + 1) * 2 {
+            for x in (16 + x0 as usize) * 2..(16 + x1 as usize + 1) * 2 {
+                let i0 = (y * 640 + x) * 3;
+                colours.insert((img[i0], img[i0 + 1], img[i0 + 2]));
+            }
+        }
+        assert!(colours.len() >= 8, "chest {i} should stay visible in its outline box, got {} colours", colours.len());
+    }
 }

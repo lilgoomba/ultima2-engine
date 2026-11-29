@@ -1962,8 +1962,11 @@ draws the 2× frame, then textures the 256×128 view from the scene
 (`enhanced::dungeon_view`, pack sections `[dungeon.*]`, `[tower.*]`,
 `[dmon.N]`): planes 0..7 per row for floor and ceiling, wall faces with
 perspective-correct texture columns, light 0.95 × 0.78^depth, sprites
-fitted to the outline's box. A creature at distance 1 (empty in the
-original picture) is drawn there. Creature names per type follow the
+fitted to the outline's box. A creature at distance 1 is left undrawn,
+as in the original picture (the MONSTERS stream at that distance is
+empty). A chest sprite may rise above its low outline, but not so far as
+to cover a farther object's box, so a row of chests stays visible at
+every depth the wireframe shows. Creature names per type follow the
 public guides (1 orc, 2 ghost, 3 carrion creeper, 4 viper, 5 gremlin,
 6 daemon, 7 balron); the original shows no name.
 

@@ -435,7 +435,9 @@ pub fn dungeon_view(out: &mut [u8], ow: usize, s: usize, scene: &crate::dscene::
                 let (bw, bh) = (bx1 - bx0, by1 - by0);
                 // Ladders keep their width to height; creatures stand on the
                 // box's bottom, fitted inside it; chests fill the original's
-                // low wide outline and may rise to twice its height.
+                // low wide outline and may rise to twice its height, but not
+                // so far as to cover a farther object's box (the wireframe
+                // shows every chest in a row).
                 let (w, h, l, t) = match part {
                     Part::Ladder => {
                         let w = (bh * img.w as f32 / img.h as f32).max(2.0);
@@ -443,7 +445,31 @@ pub fn dungeon_view(out: &mut [u8], ow: usize, s: usize, scene: &crate::dscene::
                     }
                     Part::Chest => {
                         let z = (bw / img.w as f32).min(2.0 * bh / img.h as f32);
-                        let (w, h) = (img.w as f32 * z, img.h as f32 * z);
+                        let (w, mut h) = (img.w as f32 * z, img.h as f32 * z);
+                        let mut top = by1 - h;
+                        // Farther pieces have a larger depth key; they sit
+                        // higher in the view. Don't paint over their boxes.
+                        for (key, other) in &scene.pieces {
+                            if *key <= *plane {
+                                continue;
+                            }
+                            let (ox0, _oy0, ox1, oy1) = match other {
+                                Piece::Box { x0, y0, x1, y1, .. } => (*x0 as f32, *y0 as f32, *x1 as f32 + 1.0, *y1 as f32 + 1.0),
+                                Piece::Quad { quad, .. } => {
+                                    let xs = [quad[0].0, quad[1].0, quad[2].0, quad[3].0];
+                                    let ys = [quad[0].1, quad[1].1, quad[2].1, quad[3].1];
+                                    (*xs.iter().min().unwrap() as f32, *ys.iter().min().unwrap() as f32, *xs.iter().max().unwrap() as f32 + 1.0, *ys.iter().max().unwrap() as f32 + 1.0)
+                                }
+                                _ => continue,
+                            };
+                            if ox1 <= bx0 || ox0 >= bx1 {
+                                continue;
+                            }
+                            if oy1 <= by1 {
+                                top = top.max(oy1);
+                            }
+                        }
+                        h = (by1 - top).max(bh);
                         (w, h, bx0 + (bw - w) / 2.0, by1 - h)
                     }
                     _ => {

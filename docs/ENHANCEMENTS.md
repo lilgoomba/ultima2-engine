@@ -132,7 +132,9 @@ The logical framebuffer stays 320×200, as the original's screen.
   each creature type (orc, ghost, carrion creeper, viper, gremlin, daemon,
   balron; the original draws one picture for all of them). Towers use a
   sandstone, plank and beam theme. A creature one step ahead, which the
-  original leaves undrawn, is shown. Traps stay invisible. With the torch
+  original leaves undrawn, is left undrawn here too. Chests in a row stay
+  visible at every depth the wireframe shows: a near chest is not allowed
+  to cover a farther one. Traps stay invisible. With the torch
   out the view stays black, and any piece the pack lacks keeps the
   original lines. The space starfield, the helm view, and intro / ending
   pictures stay the original art, 2× so they share the 640×400 frame.

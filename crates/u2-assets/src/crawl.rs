@@ -1213,8 +1213,9 @@ pub fn scene(r: &Rows, t: &Tables, tower: bool) -> crate::dscene::Scene {
         }
     }
     // 0x6AED: the nearest creature ahead, distance 1 up to the last row drawn.
-    // The original's distance-1 picture is empty; Enhanced draws it too.
-    for di in 1..d.wrapping_add(1).min(8) {
+    // The original's distance-1 picture is empty (MONSTERS stream at 0), so
+    // Enhanced starts at distance 2, matching what the wireframe shows.
+    for di in 2..d.wrapping_add(1).min(8) {
         let kind = r.monster.get(di as usize).copied().unwrap_or(0);
         if kind != 0 {
             let (top, bot) = (yt(di), yb(di));
@@ -1396,6 +1397,7 @@ mod tests {
         let down = scene_with(0x20, 1, false).parts();
         assert!(down.contains(&Part::HoleDown) && down.contains(&Part::Ladder));
         assert!(scene_with(0x03, 2, false).parts().contains(&Part::Monster(3)));
+        assert!(!scene_with(0x03, 1, false).parts().iter().any(|p| matches!(p, Part::Monster(_))), "distance 1 is empty in the original picture");
         // Dark: nothing drawn, no scene.
         let (mut c, ..) = quiet();
         c.light = 0;
