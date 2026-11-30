@@ -133,6 +133,9 @@ impl Config {
         if q.crt != d.crt {
             s += &format!("crt = {}   # scanlines after smoothing (also --crt)\n", q.crt);
         }
+        if q.vehicle_facing != d.vehicle_facing {
+            s += &format!("vehicle_facing = {}   # vehicles face the last east or west move\n", q.vehicle_facing);
+        }
         if q.sound != d.sound {
             s += &format!("sfx = \"{}\"   # sound effects: original | mute | enhanced (alias sound; also --sound / --mute)\n", q.sound.as_str());
         }
@@ -267,6 +270,7 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "smoothing" => Smoothing::parse(v).map(|x| q.smoothing = x).ok_or("off, linear or pixel-art"),
         "tiles" | "tileset" => Tileset::parse(v).map(|x| q.tileset = x).ok_or("original or enhanced"),
         "crt" => flag(v).map(|b| q.crt = b),
+        "vehicle_facing" | "vehicle_turn" => flag(v).map(|b| q.vehicle_facing = b),
         "sfx" | "sound" => SoundMode::parse(v).map(|x| q.sound = x).ok_or("original, mute or enhanced"),
         "footsteps" => flag(v).map(|b| q.footsteps = b),
         // Retired: Readable is tied to Enhanced video. Accept and ignore; dropped on save.
@@ -374,6 +378,7 @@ mod tests {
             "tiles",
             "tileset",
             "crt",
+            "vehicle_facing",
             "sound",
             "sfx",
             "footsteps",
@@ -551,6 +556,7 @@ mod tests {
                 gamepad: true,
                 confirm_quit: true,
                 thief_steal: false,
+                vehicle_facing: false,
                 ..Qol::default()
             },
             ..Default::default()
@@ -579,6 +585,7 @@ mod tests {
             "gamepad = true",
             "confirm_quit = true",
             "thief_steal = false",
+            "vehicle_facing = false",
             "key_attack = \"j\"",
         ] {
             assert!(t.contains(needle), "missing {needle} in:\n{t}");

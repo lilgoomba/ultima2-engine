@@ -30,6 +30,7 @@ pub enum Row {
     Aspect,
     Smoothing,
     Crt,
+    Facing,
     Sound,
     MasterVol,
     SfxVol,
@@ -86,7 +87,7 @@ impl Page {
     /// The page's rows, top to bottom.
     pub fn rows(self) -> &'static [Row] {
         match self {
-            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
+            Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt, Row::Facing],
             Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Footsteps, Row::Music, Row::MusicVol],
             Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food, Row::AutoSave, Row::ThiefSteal],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
@@ -96,13 +97,14 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 32] = [
+pub const ROWS: [Row; 33] = [
     Row::Video,
     Row::Fullscreen,
     Row::Scaling,
     Row::Aspect,
     Row::Smoothing,
     Row::Crt,
+    Row::Facing,
     Row::Sound,
     Row::MasterVol,
     Row::SfxVol,
@@ -151,6 +153,7 @@ impl Row {
             Row::Aspect => "Aspect",
             Row::Smoothing => "Smoothing",
             Row::Crt => "CRT filter",
+            Row::Facing => "Vehicle turn",
             Row::Sound => "Sound",
             Row::MasterVol => "Master vol",
             Row::SfxVol => "Effects vol",
@@ -189,6 +192,7 @@ impl Row {
             Row::Aspect => "Square pixels are the original 8:5; 4:3 is CRT aspect correction.",
             Row::Smoothing => "How the enlarged picture is smoothed.",
             Row::Crt => "Scanlines and a slight glow after smoothing (never in --screenshot).",
+            Row::Facing => "They face the last east or west move. Parked craft keep it.",
             Row::Sound => "Effects: beeps, enhanced sounds or silence. Not music.",
             Row::MasterVol => "Loudness of everything, in per cent.",
             Row::SfxVol => "Loudness of the beeps and enhanced sounds, in per cent.",
@@ -297,6 +301,7 @@ impl OptionsMenu {
                 Row::Aspect => q.aspect_4_3 = d.aspect_4_3,
                 Row::Smoothing => q.smoothing = d.smoothing,
                 Row::Crt => q.crt = d.crt,
+                Row::Facing => q.vehicle_facing = d.vehicle_facing,
                 Row::Sound => q.sound = d.sound,
                 Row::MasterVol => q.master_volume = d.master_volume,
                 Row::SfxVol => q.sfx_volume = d.sfx_volume,
@@ -344,6 +349,7 @@ impl OptionsMenu {
             }
             .into(),
             Row::Crt => on_off(q.crt, "On", "Off"),
+            Row::Facing => on_off(q.vehicle_facing, "On", "Off"),
             Row::Sound => q.sound.label().into(),
             Row::MasterVol => pct(q.master_volume),
             Row::SfxVol => pct(q.sfx_volume),
@@ -443,6 +449,7 @@ impl OptionsMenu {
                     Row::Aspect => self.qol.aspect_4_3 ^= true,
                     Row::Smoothing => self.qol.smoothing = qol::cycle(&Smoothing::ALL, self.qol.smoothing, back),
                     Row::Crt => self.qol.crt ^= true,
+                    Row::Facing => self.qol.vehicle_facing ^= true,
                     Row::Sound => self.qol.sound = qol::cycle(&SoundMode::ALL, self.qol.sound, back),
                     Row::MasterVol => Qol::cycle_volume(&mut self.qol.master_volume, back),
                     Row::SfxVol => Qol::cycle_volume(&mut self.qol.sfx_volume, back),
@@ -613,11 +620,15 @@ mod tests {
         assert_eq!(m.qol.smoothing, Smoothing::PixelArt);
         at(&mut m, Row::Crt).key(keys::RIGHT);
         assert!(m.qol.crt && m.value(Row::Crt) == "On");
+        at(&mut m, Row::Facing);
+        assert_eq!(m.value(Row::Facing), "On");
+        m.key(keys::RIGHT);
+        assert!(!m.qol.vehicle_facing && m.value(Row::Facing) == "Off");
         at(&mut m, Row::Video).key(keys::RIGHT); // CGA -> Enhanced
         assert_eq!((m.qol.tileset, m.value(Row::Video).as_str()), (Tileset::Enhanced, "Enhanced"));
         m.key(b'r');
         assert!(
-            !m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3 && m.qol.smoothing == Smoothing::Off && !m.qol.crt && m.qol.tileset == Tileset::Original,
+            !m.qol.fullscreen && m.qol.scaling == Scaling::Whole && !m.qol.aspect_4_3 && m.qol.smoothing == Smoothing::Off && !m.qol.crt && m.qol.vehicle_facing && m.qol.tileset == Tileset::Original,
             "R resets the Video page's window rows and turns Enhanced off"
         );
         assert_eq!(m.video, VideoMode::Ega, "R on Enhanced leaves the EGA base");
@@ -695,7 +706,7 @@ mod tests {
     fn pages_turn_and_wrap() {
         let mut m = OptionsMenu::new(Qol::default());
         m.key(keys::UP);
-        assert_eq!(m.current(), Row::Crt, "up wraps within the Video page");
+        assert_eq!(m.current(), Row::Facing, "up wraps within the Video page");
         m.key(keys::PGUP);
         assert_eq!((m.page(), m.row), (Page::Interface, 0));
         m.key(b']');

@@ -74,6 +74,7 @@ pub mod aids;
 pub mod bindings;
 pub mod config;
 pub mod enhanced;
+pub mod facing;
 pub mod msglog;
 pub mod music;
 pub mod options;

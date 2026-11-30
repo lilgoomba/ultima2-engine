@@ -72,7 +72,7 @@ pub fn render_world_ex(
                 continue;
             }
             let scroll = if t == 0 { cell_water.and_then(|p| p.get(cy * cols + cx).copied()).unwrap_or(water_scroll) as usize } else { 0 };
-            blit_tile(&mut out, pitch, cx * tw, cy * th, cols * tw, &tiles.tiles[t], tw, th, palette, scroll);
+            blit_tile(&mut out, pitch, cx * tw, cy * th, cols * tw, &tiles.tiles[t], tw, th, palette, scroll, false);
         }
     }
     out
@@ -175,15 +175,54 @@ pub fn overlay_tile_ex(
     }
     let (tw, th) = (tiles.width, tiles.height);
     let pitch = cols * tw * 3;
-    blit_tile(out, pitch, cx as usize * tw, cy as usize * th, cols * tw, &tiles.tiles[tile_id], tw, th, palette, 0);
+    blit_tile(out, pitch, cx as usize * tw, cy as usize * th, cols * tw, &tiles.tiles[tile_id], tw, th, palette, 0, false);
 }
 
-fn blit_tile(out: &mut [u8], pitch: usize, dx: usize, dy: usize, _dst_w: usize, tile: &[u8], tw: usize, th: usize, palette: &[Rgb; 16], scroll_y: usize) {
+/// Like [`overlay_tile_ex`], optionally mirroring the tile left to right.
+pub fn overlay_tile_flip(
+    out: &mut [u8],
+    map_w: usize,
+    map_h: usize,
+    tiles: &TileSet,
+    palette: &[Rgb; 16],
+    left: isize,
+    top: isize,
+    cols: usize,
+    rows: usize,
+    mx: isize,
+    my: isize,
+    tile_id: usize,
+    wrap: bool,
+    flip: bool,
+) {
+    let (cx, cy) = if wrap && map_w > 0 && map_h > 0 {
+        let mx = mx.rem_euclid(map_w as isize);
+        let my = my.rem_euclid(map_h as isize);
+        ((mx - left).rem_euclid(map_w as isize), (my - top).rem_euclid(map_h as isize))
+    } else {
+        if mx < 0 || my < 0 || mx as usize >= map_w || my as usize >= map_h {
+            return;
+        }
+        (mx - left, my - top)
+    };
+    if cx < 0 || cy < 0 || cx as usize >= cols || cy as usize >= rows {
+        return;
+    }
+    if tile_id >= tiles.len() {
+        return;
+    }
+    let (tw, th) = (tiles.width, tiles.height);
+    let pitch = cols * tw * 3;
+    blit_tile(out, pitch, cx as usize * tw, cy as usize * th, cols * tw, &tiles.tiles[tile_id], tw, th, palette, 0, flip);
+}
+
+fn blit_tile(out: &mut [u8], pitch: usize, dx: usize, dy: usize, _dst_w: usize, tile: &[u8], tw: usize, th: usize, palette: &[Rgb; 16], scroll_y: usize, flip: bool) {
     for py in 0..th {
         let src_y = (py + scroll_y) % th;
         let row = (dy + py) * pitch + dx * 3;
         for px in 0..tw {
-            let c = palette[(tile[src_y * tw + px] & 0x0F) as usize];
+            let sx = if flip { tw - 1 - px } else { px };
+            let c = palette[(tile[src_y * tw + sx] & 0x0F) as usize];
             out[row + px * 3..row + px * 3 + 3].copy_from_slice(&c);
         }
     }
@@ -286,5 +325,23 @@ mod tests {
         let fb = render_dungeon_atlas(&d, 2, 2);
         assert_eq!(fb.len(), 64 * 2 * 64 * 2 * 3);
         assert_eq!(&fb[0..3], &dungeon_colour(DungeonCell::Wall));
+    }
+
+    #[test]
+    fn overlay_can_mirror_a_tile_left_to_right() {
+        let tiles = TileSet { width: 2, height: 1, tiles: vec![vec![0; 2]; 20] };
+        let mut set = tiles;
+        set.tiles[17] = vec![1u8, 2];
+        let mut pal = EGA_PALETTE;
+        pal[1] = [10, 0, 0];
+        pal[2] = [0, 10, 0];
+        let map = WorldMap::parse(&vec![8u8; 4096]).unwrap();
+        let mut out = render_world(&map, &set, &pal, 0, 0, 1, 1);
+        overlay_tile_flip(&mut out, 64, 64, &set, &pal, 0, 0, 1, 1, 0, 0, 17, false, false);
+        assert_eq!(&out[0..3], &[10, 0, 0], "left pixel is colour 1");
+        assert_eq!(&out[3..6], &[0, 10, 0], "right pixel is colour 2");
+        overlay_tile_flip(&mut out, 64, 64, &set, &pal, 0, 0, 1, 1, 0, 0, 17, false, true);
+        assert_eq!(&out[0..3], &[0, 10, 0], "mirrored: left is colour 2");
+        assert_eq!(&out[3..6], &[10, 0, 0], "mirrored: right is colour 1");
     }
 }

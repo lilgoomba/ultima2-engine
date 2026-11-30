@@ -19,7 +19,7 @@ pub const DUNGEON_SIDE: usize = 16;
 pub const DUNGEON_LEVEL_SIZE: usize = DUNGEON_SIDE * DUNGEON_SIDE; // 256
 
 /// Which floppy-era set a map file belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MapGroup {
     /// `MAPXnn` (the "X" set; Earth and its locations on the copy we checked).
     X,
@@ -58,7 +58,7 @@ impl MapKind {
 }
 
 /// A map file identity: `MAPX20`, `MAPG15`, ...
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MapId {
     pub group: MapGroup,
     pub number: u8,

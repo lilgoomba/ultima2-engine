@@ -346,6 +346,9 @@ None is saved in `PLAYER`: they are kept in
   <dir>` can point at another folder.
 * **CRT** (also `--crt`): optional scanlines after smoothing; off by default.
   `--screenshot` never applies it.
+* **Vehicle turn**: On (the default, as in Ultima I). Horse, ship and plane
+  face the last east or west move; a parked craft keeps it. The rocket
+  does not turn. `--screenshot` never mirrors.
 * **Sound** (also `--sound original|enhanced|mute`, `--sfx`, `--mute`; one
   F1 → Sound row cycling Original, Enhanced, Mute): the sound effects.
   **Original** (default) is the game's PC-speaker beeps, exactly as before.

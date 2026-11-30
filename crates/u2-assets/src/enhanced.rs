@@ -538,7 +538,7 @@ pub fn scale_nn(rgb: &[u8], w: usize, h: usize, k: usize) -> Vec<u8> {
 }
 
 /// Blit an RGBA picture onto an RGB24 buffer, skipping transparent pixels.
-fn blit_rgba(out: &mut [u8], dw: usize, dh: usize, dx: isize, dy: isize, pic: &Rgba, scroll_y: usize) {
+fn blit_rgba(out: &mut [u8], dw: usize, dh: usize, dx: isize, dy: isize, pic: &Rgba, scroll_y: usize, flip: bool) {
     if pic.w == 0 || pic.h == 0 {
         return;
     }
@@ -549,11 +549,12 @@ fn blit_rgba(out: &mut [u8], dw: usize, dh: usize, dx: isize, dy: isize, pic: &R
             continue;
         }
         for px in 0..pic.w {
+            let src_x = if flip { pic.w - 1 - px } else { px };
             let ox = dx + px as isize;
             if ox < 0 || ox as usize >= dw {
                 continue;
             }
-            let i = (sy * pic.w + px) * 4;
+            let i = (sy * pic.w + src_x) * 4;
             let a = pic.px[i + 3];
             if a == 0 {
                 continue;
@@ -573,6 +574,7 @@ fn blit_rgba(out: &mut [u8], dw: usize, dh: usize, dx: isize, dy: isize, pic: &R
 }
 
 /// Arguments for painting pack tiles over a 2× play frame.
+#[derive(Clone, Copy)]
 pub struct Compose<'a> {
     pub pack: &'a Pack,
     pub orig: &'a [u8],
@@ -592,6 +594,10 @@ pub struct Compose<'a> {
     /// door's saved under-tile), as `(x, y, tile_id)`. Ships and sea
     /// monsters still force water even if a stale save stored grass.
     pub under: &'a [(u8, u8, u8)],
+    /// Mirror the party vehicle left to right.
+    pub actor_flip: bool,
+    /// Parked craft on this map that face left, as `(x, y)`.
+    pub parked_left: &'a [(u8, u8)],
 }
 
 fn view_cell(left: isize, top: isize, x: u8, y: u8, cols: usize, rows: usize, wrap: bool, map_w: usize, map_h: usize) -> Option<(usize, usize)> {
@@ -739,11 +745,12 @@ pub fn compose(c: Compose<'_>) -> Vec<u8> {
                 if let Some(ue) = c.pack.get(under) {
                     let upic = ue.pick(pos, phase);
                     let uscroll = if under == 0 && ue.scroll && ue.frames.len() <= 1 { (c.water_scroll as usize) * k } else { 0 };
-                    blit_rgba(&mut out, dw, dh, dx, dy, upic, uscroll);
+                    blit_rgba(&mut out, dw, dh, dx, dy, upic, uscroll, false);
                 }
             }
             let scroll = if t == 0 && e.scroll && e.frames.len() <= 1 { (c.water_scroll as usize) * k } else { 0 };
-            blit_rgba(&mut out, dw, dh, dx, dy, pic, scroll);
+            let flip = c.parked_left.iter().any(|&(x, y)| x as isize == mx && y as isize == my) && crate::facing::vehicle_flip(t, true, true);
+            blit_rgba(&mut out, dw, dh, dx, dy, pic, scroll, flip);
         }
     }
     if let Some((x, y, tile)) = c.actor {
@@ -761,10 +768,10 @@ pub fn compose(c: Compose<'_>) -> Vec<u8> {
                     if let Some(ue) = c.pack.get(under) {
                         let upic = ue.pick((x as u16, y as u16), phase);
                         let uscroll = if under == 0 && ue.scroll && ue.frames.len() <= 1 { (c.water_scroll as usize) * k } else { 0 };
-                        blit_rgba(&mut out, dw, dh, dx, dy, upic, uscroll);
+                        blit_rgba(&mut out, dw, dh, dx, dy, upic, uscroll, false);
                     }
                 }
-                blit_rgba(&mut out, dw, dh, dx, dy, pic, 0);
+                blit_rgba(&mut out, dw, dh, dx, dy, pic, 0, c.actor_flip);
             }
         }
     }
@@ -920,8 +927,24 @@ mod tests {
         map_bytes[0] = 8; // tile id 2
         let map = crate::map::WorldMap::parse(&map_bytes).unwrap();
         let orig = vec![9u8; 16 * 16 * 3]; // one cell, all grey
-        let out =
-            compose(Compose { pack: &pack, orig: &orig, orig_w: 16, orig_h: 16, map: &map, left: 0, top: 0, cols: 1, rows: 1, wrap: false, fill: None, water_scroll: 0, actor: None, under: &[] });
+        let out = compose(Compose {
+            pack: &pack,
+            orig: &orig,
+            orig_w: 16,
+            orig_h: 16,
+            map: &map,
+            left: 0,
+            top: 0,
+            cols: 1,
+            rows: 1,
+            wrap: false,
+            fill: None,
+            water_scroll: 0,
+            actor: None,
+            under: &[],
+            actor_flip: false,
+            parked_left: &[],
+        });
         assert_eq!(out.len(), 32 * 32 * 3);
         assert_eq!(&out[0..3], &[0, 200, 0]);
     }
@@ -986,7 +1009,24 @@ mod tests {
 
     fn compose_at(pack: &Pack, map: &crate::map::WorldMap, under: &[(u8, u8, u8)], scroll: u8) -> Vec<u8> {
         let orig = vec![9u8; 16 * 16 * 3];
-        compose(Compose { pack, orig: &orig, orig_w: 16, orig_h: 16, map, left: 1, top: 1, cols: 1, rows: 1, wrap: false, fill: None, water_scroll: scroll, actor: None, under })
+        compose(Compose {
+            pack,
+            orig: &orig,
+            orig_w: 16,
+            orig_h: 16,
+            map,
+            left: 1,
+            top: 1,
+            cols: 1,
+            rows: 1,
+            wrap: false,
+            fill: None,
+            water_scroll: scroll,
+            actor: None,
+            under,
+            actor_flip: false,
+            parked_left: &[],
+        })
     }
 
     #[test]
@@ -1037,6 +1077,8 @@ mod tests {
             water_scroll: 0,
             actor: Some((1, 1, 62)),
             under: &[],
+            actor_flip: false,
+            parked_left: &[],
         });
         assert_eq!(corner(&out), [0, 0, 255], "standing on a ship must not show neighbour grass");
     }
@@ -1069,6 +1111,50 @@ mod tests {
         let map = crate::map::WorldMap::parse(&bytes).unwrap();
         let out = compose_at(&pack, &map, &[], 0);
         assert_eq!(corner(&out), [180, 140, 80], "NPC next to a wall should sit on the floor, not the wall");
+    }
+
+    #[test]
+    fn compose_mirrors_a_flipped_actor() {
+        let mut pack = Pack::empty(32);
+        let mut px = vec![0u8; 32 * 32 * 4];
+        // Opaque red on the left 16 columns, green on the right.
+        for y in 0..32 {
+            for x in 0..32 {
+                let i = (y * 32 + x) * 4;
+                if x < 16 {
+                    px[i..i + 4].copy_from_slice(&[200, 0, 0, 255]);
+                } else {
+                    px[i..i + 4].copy_from_slice(&[0, 200, 0, 255]);
+                }
+            }
+        }
+        pack.entries.insert(17, Entry { frames: vec![Rgba { w: 32, h: 32, px }], variants: vec![], scroll: false });
+        let map = map_with(&[(1, 1, 2)]);
+        let orig = vec![9u8; 16 * 16 * 3];
+        let base = Compose {
+            pack: &pack,
+            orig: &orig,
+            orig_w: 16,
+            orig_h: 16,
+            map: &map,
+            left: 1,
+            top: 1,
+            cols: 1,
+            rows: 1,
+            wrap: false,
+            fill: None,
+            water_scroll: 0,
+            actor: Some((1, 1, 17)),
+            under: &[],
+            actor_flip: false,
+            parked_left: &[],
+        };
+        let right = compose(Compose { actor_flip: false, ..base });
+        let left = compose(Compose { actor_flip: true, ..base });
+        assert_eq!(&right[0..3], &[200, 0, 0], "stock horse: left is red");
+        assert_eq!(&right[16 * 3..16 * 3 + 3], &[0, 200, 0], "stock horse: mid-right is green");
+        assert_eq!(&left[0..3], &[0, 200, 0], "mirrored: left is green");
+        assert_eq!(&left[16 * 3..16 * 3 + 3], &[200, 0, 0], "mirrored: mid-right is red");
     }
 
     #[test]
@@ -1117,6 +1203,8 @@ mod tests {
             water_scroll: 0,
             actor: Some((3, 2, 62)),
             under: &[(3, 3, 2)],
+            actor_flip: false,
+            parked_left: &[],
         });
         // The bug: the actor pass voted grass from neighbours and painted it
         // over the water+ship cell before drawing the wizard.
@@ -1135,14 +1223,16 @@ mod tests {
             water_scroll: 0,
             actor: None,
             under: &[(3, 3, 2)],
+            actor_flip: false,
+            parked_left: &[],
         });
         let grass = pack.get(2).unwrap().frames[0].clone();
         let wizard = pack.get(62).unwrap().frames[0].clone();
         // Actor cell is view (3-1, 2-1) = (2,1) of a 5x5, 32px tiles.
         let dx = 2 * 32;
         let dy = 1 * 32;
-        blit_rgba(&mut before, 5 * 32, 5 * 32, dx as isize, dy as isize, &grass, 0);
-        blit_rgba(&mut before, 5 * 32, 5 * 32, dx as isize, dy as isize, &wizard, 0);
+        blit_rgba(&mut before, 5 * 32, 5 * 32, dx as isize, dy as isize, &grass, 0, false);
+        blit_rgba(&mut before, 5 * 32, 5 * 32, dx as isize, dy as isize, &wizard, 0, false);
         fn write(path: &std::path::Path, w: u32, h: u32, rgb: &[u8]) {
             let f = std::fs::File::create(path).unwrap();
             let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
@@ -1169,6 +1259,8 @@ mod tests {
             water_scroll: 0,
             actor: None,
             under: &[(3, 3, 2)],
+            actor_flip: false,
+            parked_left: &[],
         });
         write(&dir.join("03-timedoor-on-grass.png"), 32, 32, &door);
     }

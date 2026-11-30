@@ -64,6 +64,7 @@ the original's.
 | Video | Aspect | **Square**, 4:3 | `aspect = "square" \| "4:3"` |
 | Video | Smoothing | **Off**, Linear, Pixel art | `smoothing = "off" \| "linear" \| "pixel-art"` |
 | Video | CRT | **Off**, On | `crt = false \| true` |
+| Video | Vehicle turn | **On**, Off | `vehicle_facing = true \| false` (alias `vehicle_turn`) |
 | Sound | Sound | **Original**, Enhanced, Mute | `sfx = "original" \| "enhanced" \| "mute"` (alias `sound`) |
 | Sound | Master vol | **100%**, 75, 50, 25, Mute | `master_volume = 100 \| 75 \| 50 \| 25 \| 0` |
 | Sound | Effects vol | **100%**, 75, 50, 25, Mute | `sfx_volume = 100 \| 75 \| 50 \| 25 \| 0` |
@@ -106,7 +107,7 @@ on for one run, and `--sound original|enhanced|mute` (alias `--sfx`) / `--mute` 
 `--sound` / `--tiles` / `--video enhanced` so a rendered frame stays original (unsmoothed
 nearest-neighbour pixels, no CRT filter, no enhanced pack).
 
-### Video, scaling, fullscreen and CRT (Video)
+### Video, scaling, fullscreen, CRT and Vehicle turn (Video)
 
 The logical framebuffer stays 320×200, as the original's screen.
 
@@ -144,7 +145,7 @@ The logical framebuffer stays 320×200, as the original's screen.
   `usr/share/ultima2-engine/enhanced` in the AppImage); `--pack <dir>`
   selects another folder with `manifest.toml`. If the pack is missing,
   Enhanced is not offered and the display stays EGA. `--screenshot`
-  always uses original EGA or CGA tiles (no pack, no CRT, no smoothing)
+  always uses original EGA or CGA tiles (no pack, no CRT, no smoothing, no vehicle turning)
   and the original 8×8 glyphs. In normal play, every video mode presents
   text with [unscii-8](http://viznut.fi/unscii/) (public domain, Viznut;
   not the IBM BIOS / VGA ROM font, which is not in this repository) at
@@ -192,9 +193,25 @@ The logical framebuffer stays 320×200, as the original's screen.
   off by default (also `--crt`). It is not anti-aliasing. `--screenshot`
   never applies it; F12 captures the window as it looks, filter included
   if the option is on.
+* **Vehicle turn** (on, as in Ultima I): horse, ship (frigate) and plane
+  face the way they last moved sideways. A move or a blocked try west
+  faces them left, east faces them right, north and south keep the
+  facing. The pictures are mirrored; no new art. The enhanced horse and
+  frigate are drawn facing right, the enhanced plane facing left; the
+  original EGA/CGA horse faces left, and those pictures follow the same
+  rule. The rocket is upright and never turns, nor does the player on
+  foot, monsters or terrain under a vehicle. A new game, a loaded save
+  with no sidecar, and boarding a craft that the map parked face right.
+  X-iting parks the craft with its facing, kept by map cell, so B on it
+  again faces the same way. The facing is kept in a `facing` text file
+  inside the save folder (`PLAYER.U2` or a slot), never in the 256-byte
+  `PLAYER` record (lines `facing left` and `parked_left MAPX20 12 34`).
+  A folder without that file faces everything right. Unlike Ultima I
+  (enhanced video only), this also applies to CGA and EGA. Off is the
+  original single picture. `--screenshot` never mirrors.
 
 R on the Video page turns Enhanced off, and resets fullscreen, scaling, aspect,
-smoothing and CRT to the original, but keeps CGA or EGA (as Ultima I). O also
+smoothing, CRT and Vehicle turn to their defaults, but keeps CGA or EGA (as Ultima I). O also
 puts the display back to EGA when those tiles are present.
 
 ## What each option does

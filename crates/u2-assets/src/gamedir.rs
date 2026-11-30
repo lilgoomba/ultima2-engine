@@ -354,6 +354,7 @@ impl GameDir {
                 replace_save_file(&dir, &name, &bytes)?;
             }
         }
+        crate::facing::remove_from(&dir);
         Ok(dir)
     }
 

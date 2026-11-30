@@ -2,6 +2,7 @@
 //! shops, and dungeon/tower crawling. Written from docs/SPEC.md.
 
 use crate::battle::{self, AttackOutcome, CombatRng, CombatStatus, OverheadRules};
+use crate::facing::{self, Facing};
 use crate::map::{DungeonMap, MapId, MapKind, Terrain, WorldMap, MAP_HEIGHT, MAP_WIDTH};
 use crate::monsters::MapMonsters;
 use crate::rules::{enter_destination, wrap, TransportKind, WAIT_HUNDREDTHS};
@@ -10,6 +11,7 @@ use crate::shops::{self, ShopKind};
 use crate::talk::TalkFile;
 use crate::time_doors::TimeDoorTable;
 use crate::transport::{self, Boarding, GroundAttempt};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnKind {
@@ -176,6 +178,14 @@ pub struct PlayState {
     /// Engine option: overhead thieves and dungeon gremlins take items or
     /// food. On (the default) is the original. Never stored in PLAYER.
     pub thief_steal: bool,
+    /// Engine option: vehicles face the last east or west move. On (the
+    /// default) matches Ultima I. Never stored in PLAYER.
+    pub vehicle_facing: bool,
+    /// The ridden vehicle faces left (west). False is right. A new game
+    /// and a save with no sidecar start facing right.
+    pub face_left: bool,
+    /// Parked craft that face left, keyed by map and cell. Never in PLAYER.
+    pub parked_left: BTreeSet<(MapId, u8, u8)>,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -230,6 +240,9 @@ impl PlayState {
             food: crate::qol::FoodMeter::default(),
             want_autosave: false,
             thief_steal: true,
+            vehicle_facing: true,
+            face_left: false,
+            parked_left: BTreeSet::new(),
         }
     }
 
@@ -424,6 +437,39 @@ impl PlayState {
         self.transport.tile_id().unwrap_or_else(|| self.player.actor_tile())
     }
 
+    /// Apply a heading: west faces left, east faces right, north/south keep it.
+    pub fn note_heading(&mut self, dx: i32) {
+        match dx.cmp(&0) {
+            std::cmp::Ordering::Greater => self.face_left = false,
+            std::cmp::Ordering::Less => self.face_left = true,
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+
+    pub fn facing(&self) -> Facing {
+        Facing { face_left: self.face_left, parked_left: self.parked_left.clone() }
+    }
+
+    pub fn apply_facing(&mut self, f: Facing) {
+        self.face_left = f.face_left;
+        self.parked_left = f.parked_left;
+    }
+
+    /// Whether the picture at (`x`, `y`) should be mirrored. `actor` is the
+    /// party sprite (the ridden vehicle); otherwise a parked craft on this map.
+    pub fn craft_flip(&self, tile: u8, x: u8, y: u8, actor: bool, enhanced: bool) -> bool {
+        if !self.vehicle_facing {
+            return false;
+        }
+        let left = if actor { self.face_left } else { self.parked_left.contains(&(self.map_id, x, y)) };
+        facing::vehicle_flip(tile, left, enhanced)
+    }
+
+    /// Parked left-facing cells on the current map.
+    pub fn parked_on_this_map(&self) -> Vec<(u8, u8)> {
+        self.parked_left.iter().filter(|(id, _, _)| *id == self.map_id).map(|(_, x, y)| (*x, *y)).collect()
+    }
+
     pub fn terrain_at(&self, x: u8, y: u8) -> Terrain {
         self.map.terrain(x as usize, y as usize)
     }
@@ -565,6 +611,8 @@ impl PlayState {
             self.show("Asleep");
             return TurnResult::Passed;
         }
+        // East/west, including a blocked try, set the facing; north/south keep it.
+        self.note_heading(dx);
         let width = if self.outdoors() { MAP_WIDTH } else { MAP_WIDTH };
         let (nx, ny, off_map) = if self.outdoors() {
             (wrap(self.player.x() as i32 + dx, MAP_WIDTH), wrap(self.player.y() as i32 + dy, MAP_HEIGHT), false)
@@ -1006,12 +1054,19 @@ impl PlayState {
         use crate::items::Out;
         self.message.clear();
         match input {
-            crate::flight::FlightInput::Heading(h) => self.printed.push(Out::Msg(match h {
-                crate::flight::Heading::North => board_msg::NORTH,
-                crate::flight::Heading::South => board_msg::SOUTH,
-                crate::flight::Heading::East => board_msg::EAST,
-                crate::flight::Heading::West => board_msg::WEST,
-            })),
+            crate::flight::FlightInput::Heading(h) => {
+                self.printed.push(Out::Msg(match h {
+                    crate::flight::Heading::North => board_msg::NORTH,
+                    crate::flight::Heading::South => board_msg::SOUTH,
+                    crate::flight::Heading::East => board_msg::EAST,
+                    crate::flight::Heading::West => board_msg::WEST,
+                }));
+                self.note_heading(match h {
+                    crate::flight::Heading::East => 1,
+                    crate::flight::Heading::West => -1,
+                    _ => 0,
+                });
+            }
             crate::flight::FlightInput::Land if poll == crate::flight::Poll::Landed => {
                 self.printed.extend([Out::Msg(board_msg::LAND_PLANE), Out::Char(0x0D)]);
             }
@@ -1049,6 +1104,8 @@ impl PlayState {
         let r = match transport::board(&mut self.player, &mut self.map, self.map_id, self.transport) {
             Boarding::Boarded(kind) => {
                 self.transport = kind;
+                let (x, y) = (self.player.x(), self.player.y());
+                self.face_left = self.parked_left.remove(&(self.map_id, x, y));
                 self.printed.push(Out::Msg(match kind {
                     TransportKind::Horse => board_msg::HORSE,
                     TransportKind::Ship => board_msg::FRIGATE,
@@ -1100,6 +1157,11 @@ impl PlayState {
             self.printed.push(Out::Msg(board_msg::XIT_WHAT));
             TurnResult::Blocked
         } else if transport::dismount(&mut self.player, &mut self.map, self.transport) {
+            let (x, y) = (self.player.x(), self.player.y());
+            if self.face_left {
+                self.parked_left.insert((self.map_id, x, y));
+            }
+            self.face_left = false;
             self.transport = TransportKind::Foot;
             TurnResult::Dismounted
         } else {
@@ -1950,9 +2012,47 @@ mod tests {
         let st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
         assert!(!st.god_mode);
         assert!(st.thief_steal);
+        assert!(st.vehicle_facing);
+        assert!(!st.face_left && st.parked_left.is_empty(), "a new game faces right");
         assert_eq!(st.food, crate::qol::FoodMeter::default());
         assert_eq!(st.food.mode, crate::qol::FoodUse::Original);
         assert_eq!(crate::crawl::CrawlOpts::default(), crate::crawl::CrawlOpts { god: false, food_cost: 0x10, thief_steal: true });
+    }
+
+    #[test]
+    fn vehicle_faces_last_sideways_move_and_parks_with_it() {
+        let (mut p, mut map) = grass_world();
+        // A horse on open grass, away from the mountain and the orc.
+        map.set_cell(10, 5, 17 * 4);
+        p.set_pos(10, 5);
+        let id = MapId { group: MapGroup::X, number: 20 };
+        let mut st = PlayState::new(p, map, id);
+        assert!(!st.face_left, "a horse starts facing right");
+        assert_eq!(st.board(), TurnResult::Boarded(TransportKind::Horse));
+        assert!(!st.face_left);
+        assert_eq!(st.try_move(-1, 0), TurnResult::Moved);
+        assert!(st.face_left);
+        assert_eq!(st.try_move(0, -1), TurnResult::Moved);
+        assert_eq!(st.try_move(0, 1), TurnResult::Moved);
+        assert!(st.face_left, "up and down keep the facing");
+        let (x, y) = (st.player.x(), st.player.y());
+        assert_eq!(st.exit_craft(), TurnResult::Dismounted);
+        assert!(st.parked_left.contains(&(id, x, y)), "parked facing left");
+        assert!(!st.face_left, "on foot faces right until the next craft");
+        st.player.set_pos(x, y);
+        assert_eq!(st.board(), TurnResult::Boarded(TransportKind::Horse));
+        assert!(st.face_left && st.parked_left.is_empty(), "boarding again keeps it");
+        assert_eq!(st.try_move(1, 0), TurnResult::Moved);
+        assert!(!st.face_left);
+        // A blocked west try still faces left.
+        st.player.set_pos(5, 5);
+        assert_eq!(st.try_move(-1, 0), TurnResult::Blocked);
+        assert!(st.face_left);
+        st.vehicle_facing = false;
+        assert!(!st.craft_flip(17, st.player.x(), st.player.y(), true, false), "the option off never mirrors");
+        st.vehicle_facing = true;
+        assert!(!st.craft_flip(17, st.player.x(), st.player.y(), true, false), "original horse faces left, so a left facing is not mirrored");
+        assert!(st.craft_flip(17, st.player.x(), st.player.y(), true, true), "enhanced horse faces right: facing left is mirrored");
     }
 
     #[test]

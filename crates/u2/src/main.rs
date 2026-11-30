@@ -1059,7 +1059,27 @@ fn enhance_play_frame(pack: &Pack, fb: &[u8], fb_w: usize, fb_h: usize, st: &Pla
         let under = sprite_unders(st, &map);
         (map, Some((st.player.x(), st.player.y(), st.actor_tile())), left, top, under)
     };
-    enhanced::compose(enhanced::Compose { pack, orig: fb, orig_w: fb_w, orig_h: fb_h, map: &map, left, top, cols, rows, wrap, fill, water_scroll: st.water_scroll, actor, under: &under })
+    let flyover = matches!(st.ending.as_ref().map(|e| &e.stage), Some(u2_assets::ending::Stage::Flyover { .. }));
+    let parked = if flyover { Vec::new() } else { st.parked_on_this_map() };
+    let actor_flip = !flyover && actor.is_some_and(|(x, y, tile)| st.craft_flip(tile, x, y, true, true));
+    enhanced::compose(enhanced::Compose {
+        pack,
+        orig: fb,
+        orig_w: fb_w,
+        orig_h: fb_h,
+        map: &map,
+        left,
+        top,
+        cols,
+        rows,
+        wrap,
+        fill,
+        water_scroll: st.water_scroll,
+        actor,
+        under: &under,
+        actor_flip,
+        parked_left: &parked,
+    })
 }
 
 /// MON under-tiles and an active time door's saved terrain, as tile ids.
@@ -1494,7 +1514,8 @@ fn write_snapshot(g: &GameDir, st: &PlayState, dir: &std::path::Path) -> Result<
     let mut player = st.player.clone();
     player.set_map_id(st.map_id).map_err(|e| format!("Save failed: {e}"))?;
     player.set_transport(st.transport);
-    g.write_player_to(dir, &player, &maps, &mons).map(|_| ()).map_err(|e| format!("Save failed: {e}"))
+    g.write_player_to(dir, &player, &maps, &mons).map_err(|e| format!("Save failed: {e}"))?;
+    u2_assets::facing::write_to(dir, &st.facing()).map_err(|e| format!("Save failed: {e}"))
 }
 
 fn save_game(g: &GameDir, st: &mut PlayState) {
@@ -2091,6 +2112,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mon = g.load_play_monsters(map_id).map_err(|e| e.to_string())?;
     let mut st = PlayState::new(player, world, map_id);
     st.monsters = mon;
+    st.apply_facing(u2_assets::facing::load_from(&g.player_u2_dir()));
     // First-person view: EXE perspective tables, MONSTERS and the owned
     // driver's monster offsets and colours (SPEC §25).
     st.crawl_tables = u2_assets::crawl::Tables::from_exe(exe.raw()).map(|t| match (g.read("MONSTERS"), g.display_driver()) {
@@ -2170,6 +2192,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         st.god_mode = q.god_mode;
         st.food.mode = q.food_use;
         st.thief_steal = q.thief_steal;
+        st.vehicle_facing = q.vehicle_facing && a.screenshot.is_none();
         // The enhanced sounds for what the game did since the last look (the
         // original is silent for them; nothing here runs unless Sound is Enhanced).
         if q.sound == SoundMode::Enhanced {
@@ -2298,6 +2321,33 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 st.actor_tile() as usize,
                 wrap,
             );
+            if st.vehicle_facing {
+                let at = st.actor_tile();
+                if st.craft_flip(at, st.player.x(), st.player.y(), true, false) {
+                    u2_assets::render::overlay_tile_flip(
+                        &mut fb,
+                        st.map.width,
+                        st.map.height,
+                        &tiles,
+                        &palette,
+                        left,
+                        top,
+                        a.cols,
+                        a.rows,
+                        st.player.x() as isize,
+                        st.player.y() as isize,
+                        at as usize,
+                        wrap,
+                        true,
+                    );
+                }
+                for (x, y) in st.parked_on_this_map() {
+                    let t = st.map.tile_at(x as usize, y as usize);
+                    if st.craft_flip(t, x, y, false, false) {
+                        u2_assets::render::overlay_tile_flip(&mut fb, st.map.width, st.map.height, &tiles, &palette, left, top, a.cols, a.rows, x as isize, y as isize, t as usize, wrap, true);
+                    }
+                }
+            }
             (left, top, fb)
         };
         if !st.in_dungeon() && st.space.is_none() && st.helm_view.is_none() && st.ending.is_none() {

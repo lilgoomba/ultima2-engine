@@ -364,6 +364,9 @@ pub struct Qol {
     pub smoothing: Smoothing,
     /// CRT scanlines and a slight horizontal glow, applied after smoothing.
     pub crt: bool,
+    /// Vehicles face the last east or west move (pictures mirrored). On
+    /// (the default) matches Ultima I; --screenshot never mirrors.
+    pub vehicle_facing: bool,
     /// Original 16×16 tiles, or the optional 32×32 enhanced pack.
     pub tileset: Tileset,
     /// Save slots (F2) and quicksave/quickload (F5/F9). Q still writes PLAYER.U2.
@@ -427,6 +430,7 @@ impl Default for Qol {
             aspect_4_3: false,
             smoothing: Smoothing::Off,
             crt: false,
+            vehicle_facing: true,
             tileset: Tileset::Original,
             // Extra keys only (F2/F5/F9); Q and P are unchanged.
             slots: true,
@@ -657,6 +661,7 @@ mod tests {
         assert!(!q.music && q.music_volume == 50 && q.footsteps);
         assert!(!q.confirm_quit, "Esc still quits immediately");
         assert!(q.thief_steal, "thieves still steal by default");
+        assert!(q.vehicle_facing, "vehicles turn by default, as in Ultima I");
         assert_eq!(q.sfx_gain(), 1.0);
         assert_eq!(q.music_gain(), 0.0);
         assert!(!q.faster());
