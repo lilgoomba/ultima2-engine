@@ -617,10 +617,6 @@ fn view_cell(left: isize, top: isize, x: u8, y: u8, cols: usize, rows: usize, wr
     None
 }
 
-fn fill_or_none(fill: Option<u8>) -> u8 {
-    fill.unwrap_or(255)
-}
-
 fn picture_has_transparency(pic: &Rgba) -> bool {
     pic.px.chunks(4).any(|c| c[3] < 255)
 }
@@ -628,10 +624,11 @@ fn picture_has_transparency(pic: &Rgba) -> bool {
 /// Frigate and sea monster always sit on water. A stale save may store
 /// grass (or nothing) under a coastal craft; the sprite still belongs at sea.
 const WATER_SPRITES: [u8; 2] = [11, 18];
-const GROUND: [u8; 9] = [0, 1, 2, 3, 4, 28, 29, 30, 31];
-/// Neighbour votes skip walls and counters so a town NPC on a floor next
-/// to a wall is not painted over brickwork or limestone.
-const OPEN_GROUND: [u8; 7] = [0, 1, 2, 3, 4, 28, 29];
+/// Swamp, grass, forest, mountain, road, and open floor. Water is not land:
+/// a coastal horse or a land feature must not inherit the sea from its neighbours.
+const OPEN_LAND: [u8; 6] = [1, 2, 3, 4, 28, 29];
+/// Open land plus walls and counters (used only after OPEN_LAND finds nothing).
+const LAND: [u8; 8] = [1, 2, 3, 4, 28, 29, 30, 31];
 
 fn known_under(under: &[(u8, u8, u8)], mx: isize, my: isize) -> Option<u8> {
     under.iter().find(|(x, y, _)| *x as isize == mx && *y as isize == my).map(|(_, _, t)| *t)
@@ -676,8 +673,10 @@ fn neighbour_vote(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, 
 /// Terrain painted under a transparent pack sprite.
 ///
 /// Order: ships and sea monsters always water (old and new saves); a known
-/// MON or time-door under-tile when it is ground; otherwise the most common
-/// open neighbouring ground tile, falling back to any ground and then grass.
+/// MON or time-door under-tile when it is land; otherwise the most common
+/// open neighbouring land tile, falling back to any land and then grass.
+/// Water is never chosen by the neighbour vote, so a horse X-ited on a
+/// coastal grass strip stays on grass.
 fn map_tile(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fill: Option<u8>) -> Option<u8> {
     if wrap && map.width > 0 && map.height > 0 {
         let x = mx.rem_euclid(map.width as isize) as usize;
@@ -697,15 +696,17 @@ fn backdrop_id(map: &crate::map::WorldMap, mx: isize, my: isize, wrap: bool, fil
         return 0;
     }
     if let Some(u) = known_under(under, mx, my) {
-        if GROUND.contains(&u) {
+        if LAND.contains(&u) {
             return u;
         }
     }
-    let default = fill.unwrap_or(2);
-    if let Some(id) = neighbour_vote(map, mx, my, wrap, fill, &OPEN_GROUND, default) {
+    // Grass, not the off-map fill: a world view's fill is unused, and a
+    // settlement fill must not put water or a wall under a land sprite.
+    let default = 2;
+    if let Some(id) = neighbour_vote(map, mx, my, wrap, fill, &OPEN_LAND, default) {
         return id;
     }
-    neighbour_vote(map, mx, my, wrap, fill, &GROUND, default).unwrap_or(default)
+    neighbour_vote(map, mx, my, wrap, fill, &LAND, default).unwrap_or(default)
 }
 
 /// Scale the original 320×200 (or current) frame to the pack's tile size
@@ -759,18 +760,10 @@ pub fn compose(c: Compose<'_>) -> Vec<u8> {
             if let Some((vx, vy)) = view_cell(c.left, c.top, x, y, c.cols, c.rows, c.wrap, c.map.width, c.map.height) {
                 let dx = (vx * tw) as isize;
                 let dy = (vy * tw) as isize;
-                // The first pass already painted the cell. Paint a backdrop
-                // only when the party sprite itself is transparent and the
-                // map cell is not already ground (a boarded ship leaves water).
-                let cell = if (x as usize) < c.map.width && (y as usize) < c.map.height { c.map.tile_at(x as usize, y as usize) } else { fill_or_none(c.fill) };
-                if picture_has_transparency(pic) && !GROUND.contains(&cell) {
-                    let under = backdrop_id(c.map, x as isize, y as isize, c.wrap, c.fill, tile, c.under);
-                    if let Some(ue) = c.pack.get(under) {
-                        let upic = ue.pick((x as u16, y as u16), phase);
-                        let uscroll = if under == 0 && ue.scroll && ue.frames.len() <= 1 { (c.water_scroll as usize) * k } else { 0 };
-                        blit_rgba(&mut out, dw, dh, dx, dy, upic, uscroll, false);
-                    }
-                }
+                // The first pass already painted this cell (and any backdrop
+                // the map tile needs). Do not cover a town, castle, signpost,
+                // or parked horse with a neighbour-voted fill — that painted
+                // sea under a coastal party and hid the feature.
                 blit_rgba(&mut out, dw, dh, dx, dy, pic, 0, c.actor_flip);
             }
         }
@@ -986,8 +979,17 @@ mod tests {
         pack.entries.insert(3, entry(solid([0, 80, 0], 255)));
         pack.entries.insert(29, entry(solid([180, 140, 80], 255)));
         pack.entries.insert(30, entry(solid([160, 160, 160], 255)));
+        pack.entries.insert(5, entry(solid([200, 80, 40], 255))); // village
+        pack.entries.insert(6, entry(solid([200, 40, 40], 255))); // town (opaque, like the pack)
+        pack.entries.insert(7, entry(solid([120, 80, 40], 255))); // tower
+        pack.entries.insert(8, entry(solid([100, 100, 140], 255))); // castle
+        pack.entries.insert(9, entry(solid([80, 40, 20], 255))); // dungeon
+        pack.entries.insert(10, entry(solid([180, 160, 60], 255))); // signpost
         pack.entries.insert(11, entry(sprite_with_clear_corner([0, 40, 80])));
+        pack.entries.insert(17, entry(sprite_with_clear_corner([160, 80, 20]))); // horse
         pack.entries.insert(18, entry(sprite_with_clear_corner([200, 160, 80])));
+        pack.entries.insert(19, entry(sprite_with_clear_corner([180, 180, 200]))); // plane
+        pack.entries.insert(20, entry(sprite_with_clear_corner([200, 200, 220]))); // rocket
         pack.entries.insert(12, entry(sprite_with_clear_corner([200, 0, 0])));
         pack.entries.insert(26, entry(sprite_with_clear_corner([80, 40, 20])));
         pack.entries.insert(48, entry(sprite_with_clear_corner([180, 0, 180]))); // time door
@@ -1111,6 +1113,85 @@ mod tests {
         let map = crate::map::WorldMap::parse(&bytes).unwrap();
         let out = compose_at(&pack, &map, &[], 0);
         assert_eq!(corner(&out), [180, 140, 80], "NPC next to a wall should sit on the floor, not the wall");
+    }
+
+    fn coastal_vehicle_map(id: u8) -> crate::map::WorldMap {
+        // Five water neighbours, three grass: the old vote picked water.
+        map_with(&[(1, 1, id), (0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (0, 2, 0)])
+    }
+
+    fn compose_actor_on(pack: &Pack, map: &crate::map::WorldMap, tile: u8) -> Vec<u8> {
+        let orig = vec![9u8; 16 * 16 * 3];
+        compose(Compose {
+            pack,
+            orig: &orig,
+            orig_w: 16,
+            orig_h: 16,
+            map,
+            left: 1,
+            top: 1,
+            cols: 1,
+            rows: 1,
+            wrap: false,
+            fill: None,
+            water_scroll: 0,
+            actor: Some((1, 1, tile)),
+            under: &[],
+            actor_flip: false,
+            parked_left: &[],
+        })
+    }
+
+    #[test]
+    fn coastal_horse_uses_land_not_neighbour_water() {
+        let pack = test_pack();
+        let out = compose_at(&pack, &coastal_vehicle_map(17), &[], 0);
+        assert_eq!(corner(&out), [0, 200, 0], "a coastal horse must sit on grass, not water");
+    }
+
+    #[test]
+    fn coastal_plane_and_rocket_use_land_not_neighbour_water() {
+        let pack = test_pack();
+        for id in [19u8, 20] {
+            let out = compose_at(&pack, &coastal_vehicle_map(id), &[], 0);
+            assert_eq!(corner(&out), [0, 200, 0], "tile {id} must sit on grass, not water");
+        }
+    }
+
+    #[test]
+    fn player_on_a_coastal_town_keeps_the_town() {
+        let pack = test_pack();
+        let mut bytes = vec![0u8; 4096];
+        bytes[1 * 64 + 1] = 6 * 4;
+        let map = crate::map::WorldMap::parse(&bytes).unwrap();
+        let out = compose_actor_on(&pack, &map, 62);
+        // The wizard's top-left is clear; overpainting the town with water
+        // made this corner sea. The opaque town must remain.
+        assert_eq!(corner(&out), [200, 40, 40], "standing on a town must not cover it with water");
+    }
+
+    #[test]
+    fn player_on_feature_cells_keeps_the_feature() {
+        let pack = test_pack();
+        // Village, town, tower, castle, dungeon, signpost — the pack art is opaque.
+        let want =
+            [(5u8, [200, 80, 40], "village"), (6, [200, 40, 40], "town"), (7, [120, 80, 40], "tower"), (8, [100, 100, 140], "castle"), (9, [80, 40, 20], "dungeon"), (10, [180, 160, 60], "signpost")];
+        for (id, rgb, name) in want {
+            let mut bytes = vec![0u8; 4096];
+            bytes[1 * 64 + 1] = id * 4;
+            let map = crate::map::WorldMap::parse(&bytes).unwrap();
+            let out = compose_actor_on(&pack, &map, 62);
+            assert_eq!(corner(&out), rgb, "standing on a {name} must keep the {name}, not paint water");
+        }
+    }
+
+    #[test]
+    fn player_on_a_parked_coastal_horse_sees_grass_not_water() {
+        let pack = test_pack();
+        let out = compose_actor_on(&pack, &coastal_vehicle_map(17), 62);
+        // First pass already put grass under the horse; the actor must not
+        // replace that (or the horse) with a water fill.
+        assert_eq!(corner(&out), [0, 200, 0], "standing on a parked coastal horse must show grass, not water");
     }
 
     #[test]

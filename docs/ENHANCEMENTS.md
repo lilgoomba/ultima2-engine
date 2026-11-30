@@ -125,7 +125,13 @@ The logical framebuffer stays 320×200, as the original's screen.
   when the engine knows it (MON under-tiles, an active time door's saved
   cell). Ships and sea monsters always sit on water, even if an old save
   stored grass under a coastal frigate or the craft has no MON slot.
-  Land creatures use the recorded under-tile; town NPCs prefer floor or
+  Land vehicles (horse, plane, rocket) and land creatures sit on land:
+  the recorded under-tile, else neighbouring grass, forest, road or
+  floor — never water, even on a coastal strip where most neighbours are
+  sea. The party sprite is drawn over the cell the first pass already
+  painted, so standing on a town, castle, dungeon, tower, signpost or
+  parked craft keeps that picture instead of replacing it with a
+  neighbour-voted backdrop. Town NPCs prefer floor or
   road over a neighbouring wall. Water still advances on the original
   0x4B02 clock, selecting the pack's four water frames. The first-person
   dungeon and tower view is textured over the original wireframe's own
