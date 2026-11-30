@@ -2169,6 +2169,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
         }
         st.god_mode = q.god_mode;
         st.food.mode = q.food_use;
+        st.thief_steal = q.thief_steal;
         // The enhanced sounds for what the game did since the last look (the
         // original is silent for them; nothing here runs unless Sound is Enhanced).
         if q.sound == SoundMode::Enhanced {

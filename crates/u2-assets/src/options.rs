@@ -41,6 +41,7 @@ pub enum Row {
     SpaceSpeed,
     Food,
     AutoSave,
+    ThiefSteal,
     Repeat,
     RepeatDelay,
     RepeatRate,
@@ -87,7 +88,7 @@ impl Page {
         match self {
             Page::Video => &[Row::Video, Row::Fullscreen, Row::Scaling, Row::Aspect, Row::Smoothing, Row::Crt],
             Page::Sound => &[Row::Sound, Row::MasterVol, Row::SfxVol, Row::Footsteps, Row::Music, Row::MusicVol],
-            Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food, Row::AutoSave],
+            Page::Gameplay => &[Row::Turbo, Row::Delay, Row::SpaceSpeed, Row::Food, Row::AutoSave, Row::ThiefSteal],
             Page::Controls => &[Row::Repeat, Row::RepeatDelay, Row::RepeatRate, Row::Gamepad, Row::Keys, Row::GodMode],
             Page::Interface => &[Row::Slots, Row::Log, Row::Automap, Row::Minimap, Row::CharSheet, Row::Help, Row::Hints, Row::ConfirmQuit],
         }
@@ -95,7 +96,7 @@ impl Page {
 }
 
 /// Every row, page by page.
-pub const ROWS: [Row; 31] = [
+pub const ROWS: [Row; 32] = [
     Row::Video,
     Row::Fullscreen,
     Row::Scaling,
@@ -113,6 +114,7 @@ pub const ROWS: [Row; 31] = [
     Row::SpaceSpeed,
     Row::Food,
     Row::AutoSave,
+    Row::ThiefSteal,
     Row::Repeat,
     Row::RepeatDelay,
     Row::RepeatRate,
@@ -160,6 +162,7 @@ impl Row {
             Row::SpaceSpeed => "Space speed",
             Row::Food => "Food use",
             Row::AutoSave => "Auto-save",
+            Row::ThiefSteal => "Thief steals",
             Row::Repeat => "Arrow repeat",
             Row::RepeatDelay => "Repeat delay",
             Row::RepeatRate => "Repeat rate",
@@ -197,6 +200,7 @@ impl Row {
             Row::SpaceSpeed => "Space frames wait half as long.",
             Row::Food => "How fast food runs out: full, half or none (a rule change).",
             Row::AutoSave => "Writes PLAYER.U2-auto after a time door or landing. Q is not touched.",
+            Row::ThiefSteal => "Off: thieves and gremlins take nothing. On is the original.",
             Row::Repeat => "Held arrows (and the pad) repeat at the rate below.",
             Row::RepeatDelay => "How long a held arrow waits before it repeats.",
             Row::RepeatRate => "Steps a second; 0 is one step per command-loop pass.",
@@ -304,6 +308,7 @@ impl OptionsMenu {
                 Row::SpaceSpeed => q.fast_space = d.fast_space,
                 Row::Food => q.food_use = d.food_use,
                 Row::AutoSave => q.auto_save = d.auto_save,
+                Row::ThiefSteal => q.thief_steal = d.thief_steal,
                 Row::Repeat => q.repeat = d.repeat,
                 Row::RepeatDelay => q.repeat_delay = d.repeat_delay,
                 Row::RepeatRate => q.repeat_rate = d.repeat_rate,
@@ -353,6 +358,7 @@ impl OptionsMenu {
             Row::SpaceSpeed => on_off(q.fast_space, "Fast", "Original"),
             Row::Food => q.food_use.label().into(),
             Row::AutoSave => on_off(q.auto_save, "On (doors/space)", "Off"),
+            Row::ThiefSteal => on_off(q.thief_steal, "On", "Off"),
             Row::Repeat => on_off(q.repeat, "On", "Off"),
             Row::RepeatDelay => format!("{} ms", q.repeat_delay),
             Row::RepeatRate if q.repeat_rate == 0 => "Original".into(),
@@ -448,6 +454,7 @@ impl OptionsMenu {
                     Row::SpaceSpeed => self.qol.fast_space ^= true,
                     Row::Food => self.qol.food_use = qol::cycle(&FoodUse::ALL, self.qol.food_use, back),
                     Row::AutoSave => self.qol.auto_save ^= true,
+                    Row::ThiefSteal => self.qol.thief_steal ^= true,
                     Row::Repeat => self.qol.repeat ^= true,
                     Row::RepeatDelay => self.qol.cycle_repeat_delay(back),
                     Row::RepeatRate => self.qol.cycle_repeat_rate(back),
@@ -653,7 +660,13 @@ mod tests {
         at(&mut m, Row::Food).key(keys::RIGHT);
         assert_eq!(m.qol.food_use, FoodUse::Half);
         m.key(b'r');
-        assert!(!m.qol.turbo && m.qol.message_delay == 100 && !m.qol.fast_space && m.qol.food_use == FoodUse::Original && !m.qol.auto_save, "R resets Gameplay");
+        assert!(!m.qol.turbo && m.qol.message_delay == 100 && !m.qol.fast_space && m.qol.food_use == FoodUse::Original && !m.qol.auto_save && m.qol.thief_steal, "R resets Gameplay");
+        at(&mut m, Row::ThiefSteal);
+        assert_eq!(m.value(Row::ThiefSteal), "On");
+        m.key(keys::RIGHT);
+        assert!(!m.qol.thief_steal && m.value(Row::ThiefSteal) == "Off");
+        m.key(b'r');
+        assert!(m.qol.thief_steal, "R restores Thief steals to On");
         assert_eq!(m.qol.sound, SoundMode::Mute, "other pages kept");
         m.key(b'4');
         assert_eq!(m.page(), Page::Controls);

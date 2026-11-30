@@ -4,7 +4,7 @@
 //! timing, draws the same random numbers and writes the same PLAYER bytes as
 //! without them. They live in the engine's own config file (`config.rs`),
 //! never in the save. The front end applies the timing ones; `PlayState`
-//! applies God mode and food use.
+//! applies God mode, food use and the thief-steal option.
 
 /// How fast food runs out (a rule change; the original rate by default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,7 +15,7 @@ pub enum FoodUse {
     /// Half of every cost the clock charges, exactly: odd hundredths are
     /// carried to the next charge (engine state only, never in PLAYER).
     Half,
-    /// The clock never eats; buying, stealing and gremlins still change food.
+    /// The clock never eats; buying, stealing and (when Thief steals is On) gremlins still change food.
     Off,
 }
 
@@ -371,6 +371,9 @@ pub struct Qol {
     /// After a time door or a landing from space, write PLAYER.U2-auto. The
     /// official Q save is not touched. Off by default.
     pub auto_save: bool,
+    /// Overhead thieves steal items and dungeon gremlins take food. On
+    /// (the default) is the original.
+    pub thief_steal: bool,
     /// The message log (PgUp).
     pub log: bool,
     /// Space waits run at half length.
@@ -428,6 +431,7 @@ impl Default for Qol {
             // Extra keys only (F2/F5/F9); Q and P are unchanged.
             slots: true,
             auto_save: false,
+            thief_steal: true,
             log: false,
             fast_space: false,
             automap: false,
@@ -652,6 +656,7 @@ mod tests {
         assert_eq!((q.master_volume, q.sfx_volume), (100, 100));
         assert!(!q.music && q.music_volume == 50 && q.footsteps);
         assert!(!q.confirm_quit, "Esc still quits immediately");
+        assert!(q.thief_steal, "thieves still steal by default");
         assert_eq!(q.sfx_gain(), 1.0);
         assert_eq!(q.music_gain(), 0.0);
         assert!(!q.faster());

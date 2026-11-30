@@ -173,6 +173,9 @@ pub struct PlayState {
     /// Set after a time-door arrival or a landing so the host can write
     /// PLAYER.U2-auto when that option is on. Never stored in PLAYER.
     pub want_autosave: bool,
+    /// Engine option: overhead thieves and dungeon gremlins take items or
+    /// food. On (the default) is the original. Never stored in PLAYER.
+    pub thief_steal: bool,
 }
 
 /// Historical name used by the first outdoor-movement milestone.
@@ -226,6 +229,7 @@ impl PlayState {
             god_mode: false,
             food: crate::qol::FoodMeter::default(),
             want_autosave: false,
+            thief_steal: true,
         }
     }
 
@@ -289,6 +293,7 @@ impl PlayState {
                 &mut self.combat_status,
                 rules,
                 &mut self.combat_rng,
+                self.thief_steal,
             );
             if self.god_mode {
                 if report.died {
@@ -782,6 +787,7 @@ impl PlayState {
                 crate::qol::FoodUse::Half => 0x05,
                 crate::qol::FoodUse::Off => 0x00,
             },
+            thief_steal: self.thief_steal,
         };
         let (end, out) = f(&mut c, &mut player, &mut self.combat_rng, &mut sleep, &mut freeze, &tables);
         self.crawl_tables = Some(tables);
@@ -1943,9 +1949,10 @@ mod tests {
         let (p, map) = grass_world();
         let st = PlayState::new(p, map, MapId { group: MapGroup::X, number: 20 });
         assert!(!st.god_mode);
+        assert!(st.thief_steal);
         assert_eq!(st.food, crate::qol::FoodMeter::default());
         assert_eq!(st.food.mode, crate::qol::FoodUse::Original);
-        assert_eq!(crate::crawl::CrawlOpts::default(), crate::crawl::CrawlOpts { god: false, food_cost: 0x10 });
+        assert_eq!(crate::crawl::CrawlOpts::default(), crate::crawl::CrawlOpts { god: false, food_cost: 0x10, thief_steal: true });
     }
 
     #[test]

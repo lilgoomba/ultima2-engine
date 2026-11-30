@@ -77,7 +77,8 @@ indices and monster hit bytes use their separately documented encodings.
   `--screenshot` ignores the config so a rendered frame stays original.
   Other engine options (sound, volumes, space speed, arrow repeat, gamepad,
   key remapping, save slots, the message log, maps, help, the character
-  sheet, hints and confirm quit) are also documented there; they are not
+  sheet, hints, confirm quit and a toggle that stops thieves and gremlins
+  taking items or food) are also documented there; they are not
   part of the original and, at their defaults, do not change screens,
   timing, random numbers or `PLAYER` bytes. Save slots add only F2 / F5 / F9
   (Q and P stay as specified below). Enhanced tiles (off by default; see

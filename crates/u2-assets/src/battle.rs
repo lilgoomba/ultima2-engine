@@ -274,7 +274,7 @@ fn special(cell: u8, p: &mut PlayerRecord, status: &mut CombatStatus, rng: &mut 
 
 /// Existing creatures act in descending slot order, then one spawn attempt,
 /// then one combined BCD damage roll. Does not tick doors or status counters.
-pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip_horse: bool, status: &mut CombatStatus, rules: &OverheadRules, rng: &mut CombatRng) -> MonsterTurn {
+pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip_horse: bool, status: &mut CombatStatus, rules: &OverheadRules, rng: &mut CombatRng, thief_steal: bool) -> MonsterTurn {
     let id = field.id;
     let player = &mut *field.player;
     let map = &mut *field.map;
@@ -328,7 +328,7 @@ pub fn monsters_turn(field: &mut Battlefield<'_>, transport: TransportKind, skip
                 }
                 if s.cell == 0xFC && rng.byte() < 64 {
                     let n = (rng.byte() & 15) as usize;
-                    if item(player, n) {
+                    if thief_steal && item(player, n) {
                         player.set_byte(off::ITEMS + n, crate::items::bcd_dec(player.byte(off::ITEMS + n)));
                         result.events.push("A thief stole an item".into());
                     }
@@ -465,7 +465,7 @@ mod tests {
         OverheadRules { spawns: [SpawnRule { terrain: 255, cell: 48, hits: 16 }; 9] }
     }
     fn turn(p: &mut PlayerRecord, map: &mut WorldMap, mon: &mut MapMonsters, ones: u8, rng: &mut CombatRng) -> MonsterTurn {
-        monsters_turn(&mut field(p, map, mon, ones), TransportKind::Foot, false, &mut CombatStatus::default(), &no_spawn(), rng)
+        monsters_turn(&mut field(p, map, mon, ones), TransportKind::Foot, false, &mut CombatStatus::default(), &no_spawn(), rng, true)
     }
     #[test]
     fn accuracy_is_raw_agility_compared_to_half_random_byte() {
@@ -600,7 +600,7 @@ mod tests {
         assert_eq!((mon.slot(31).x, mon.slot(31).y), (10, 9));
         assert_eq!(map.cell(10, 10), 8);
         let mut status = CombatStatus { freeze: 2, ..CombatStatus::default() };
-        monsters_turn(&mut field(&mut p, &mut map, &mut mon, 0), TransportKind::Foot, false, &mut status, &no_spawn(), &mut first(255));
+        monsters_turn(&mut field(&mut p, &mut map, &mut mon, 0), TransportKind::Foot, false, &mut status, &no_spawn(), &mut first(255), true);
         assert_eq!((mon.slot(31).x, mon.slot(31).y), (10, 9));
     }
     #[test]
@@ -609,7 +609,7 @@ mod tests {
         map.cells.fill(0);
         put(&mut map, &mut mon, 31, 12, 10, 64, 48);
         put(&mut map, &mut mon, 30, 10, 12, 64, 0x2c);
-        monsters_turn(&mut field(&mut p, &mut map, &mut mon, 0), TransportKind::Horse, true, &mut CombatStatus::default(), &no_spawn(), &mut first(255));
+        monsters_turn(&mut field(&mut p, &mut map, &mut mon, 0), TransportKind::Horse, true, &mut CombatStatus::default(), &no_spawn(), &mut first(255), true);
         assert_eq!((mon.slot(31).x, mon.slot(31).y), (12, 10));
         assert_eq!((mon.slot(30).x, mon.slot(30).y), (10, 11));
     }
@@ -641,7 +641,7 @@ mod tests {
                     p.set_byte(off::ITEMS + protection, 1);
                 }
                 let mut status = CombatStatus::default();
-                monsters_turn(&mut field(&mut p, &mut map, &mut mon, 0), TransportKind::Foot, false, &mut status, &no_spawn(), &mut first(0));
+                monsters_turn(&mut field(&mut p, &mut map, &mut mon, 0), TransportKind::Foot, false, &mut status, &no_spawn(), &mut first(0), true);
                 let duration = match cell {
                     0x34 => status.legs,
                     0x38 => status.arms,
@@ -724,5 +724,37 @@ mod tests {
     fn runtime_exe_spawn_reader_rejects_missing_parameters() {
         assert!(crate::exe::Exe::unchecked(vec![0; 32]).overhead_combat().is_err());
         assert!(crate::exe::Exe::new(vec![0; crate::exe::ULTIMAII_EXE_SIZE]).unwrap().overhead_combat().is_err());
+    }
+
+    fn turn_opt(p: &mut PlayerRecord, map: &mut WorldMap, mon: &mut MapMonsters, ones: u8, rng: &mut CombatRng, thief_steal: bool) -> MonsterTurn {
+        monsters_turn(&mut field(p, map, mon, ones), TransportKind::Foot, false, &mut CombatStatus::default(), &no_spawn(), rng, thief_steal)
+    }
+
+    #[test]
+    fn thief_steals_an_occupied_item_slot_when_the_option_is_on() {
+        // first() yields R, then R+1. R=32 skips the near-special; 33 succeeds the
+        // 1/4 steal roll; 34 & 15 selects item slot 2; then the armour roll.
+        let (mut p, mut map, mut mon) = setup();
+        p.set_byte(off::ITEMS + 2, 0x02);
+        p.set_ready_armor(0);
+        put(&mut map, &mut mon, 31, 11, 10, 20, 0xFC);
+        let r = turn_opt(&mut p, &mut map, &mut mon, 0, &mut first(32), true);
+        assert_eq!(p.byte(off::ITEMS + 2), 0x01);
+        assert!(r.events.iter().any(|e| e == "A thief stole an item"));
+        assert_eq!(r.engagements, 1);
+        assert!(r.damage != 0);
+    }
+
+    #[test]
+    fn thief_takes_nothing_when_the_option_is_off() {
+        let (mut p, mut map, mut mon) = setup();
+        p.set_byte(off::ITEMS + 2, 0x02);
+        p.set_ready_armor(0);
+        put(&mut map, &mut mon, 31, 11, 10, 20, 0xFC);
+        let r = turn_opt(&mut p, &mut map, &mut mon, 0, &mut first(32), false);
+        assert_eq!(p.byte(off::ITEMS + 2), 0x02, "inventory is untouched");
+        assert!(!r.events.iter().any(|e| e.contains("thief")), "no steal message");
+        assert_eq!(r.engagements, 1);
+        assert!(r.damage != 0, "the normal blow still lands");
     }
 }

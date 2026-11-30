@@ -160,6 +160,9 @@ impl Config {
         if q.auto_save != d.auto_save {
             s += &format!("auto_save = {}   # write PLAYER.U2-auto after a time door or landing\n", q.auto_save);
         }
+        if q.thief_steal != d.thief_steal {
+            s += &format!("thief_steal = {}   # thieves and gremlins take items or food\n", q.thief_steal);
+        }
         if q.log != d.log {
             s += &format!("message_log = {}   # PgUp (alias log)\n", q.log);
         }
@@ -277,6 +280,7 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "fast_space" => flag(v).map(|b| q.fast_space = b),
         "save_slots" | "slots" => flag(v).map(|b| q.slots = b),
         "auto_save" => flag(v).map(|b| q.auto_save = b),
+        "thief_steal" | "thieves_steal" => flag(v).map(|b| q.thief_steal = b),
         "message_log" | "log" => flag(v).map(|b| q.log = b),
         "automap" | "dungeon_map" => flag(v).map(|b| q.automap = b),
         "minimap" | "world_map" => flag(v).map(|b| q.minimap = b),
@@ -382,6 +386,7 @@ mod tests {
             "fast_space",
             "save_slots",
             "auto_save",
+            "thief_steal",
             "message_log",
             "automap",
             "minimap",
@@ -545,6 +550,7 @@ mod tests {
                 repeat_rate: 8,
                 gamepad: true,
                 confirm_quit: true,
+                thief_steal: false,
                 ..Qol::default()
             },
             ..Default::default()
@@ -572,6 +578,7 @@ mod tests {
             "repeat_rate = 8",
             "gamepad = true",
             "confirm_quit = true",
+            "thief_steal = false",
             "key_attack = \"j\"",
         ] {
             assert!(t.contains(needle), "missing {needle} in:\n{t}");

@@ -374,13 +374,17 @@ None is saved in `PLAYER`: they are kept in
 * **Space speed**: Fast halves the space-frame waits.
 * **Food use**: Full (the original's 0.19 a step, 0.10 a wait, ...), Half
   (every charge exactly halved; food lasts twice as long) or Off (the clock
-  never eats; buying, stealing and gremlins still change food).
+  never eats; buying, stealing and, when Thief steals is On, gremlins still
+  change food).
+* **Thief steals**: On (the original) lets overhead thieves take items and
+  dungeon gremlins eat food. Off leaves combat as it was but takes nothing
+  and prints no steal message.
 * **Arrow repeat / Gamepad / Keys**: optional held-arrow repeat, SDL
   controller input, and remapping of the original letters (F1 → Controls).
 * **God mode** (also `--god`): a testing cheat. Hits never fall, combat,
   traps and starvation never kill, and any blow that lands kills (Minax
   too). Story deaths (crash landing, the Sun, open space) still end the
-  game; thieves still steal.
+  game. Thieves still steal unless Thief steals is Off.
 * **Save slots** (on; F2 / F5 / F9): extra folders beside `PLAYER.U2`.
 * **Message log, dungeon map, world map, character, help, hints, confirm
   quit**: off until enabled under F1 → Interface (PgUp, Tab, F3, and Z/F6 when Character is on).

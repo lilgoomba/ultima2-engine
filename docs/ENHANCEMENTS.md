@@ -75,6 +75,7 @@ the original's.
 | Gameplay | Space speed | **Original**, Fast | `fast_space = false \| true` |
 | Gameplay | Auto-save | **Off**, On (doors/space) | `auto_save = false \| true` |
 | Gameplay | Food use | **Full**, Half, Off | `food_use = "original" \| "half" \| "off"` |
+| Gameplay | Thief steals | **On**, Off | `thief_steal = true \| false` (alias `thieves_steal`) |
 | Controls | Arrow repeat | **Off**, On | `arrow_repeat = false \| true` (alias `repeat`) |
 | Controls | Repeat delay | **250 ms**, 400, 600, 800 | `repeat_delay = 250 \| 400 \| 600 \| 800` |
 | Controls | Repeat rate | **Original**, 4/s, 8/s, 12/s, 16/s | `repeat_rate = 0 \| 4 \| 8 \| 12 \| 16` |
@@ -242,7 +243,7 @@ See CREDITS for titles, keys and which game states they follow. None of
 the scores copy Origin's or later Ultima soundtracks, and none reuse
 the Ultima I engine's melodies.
 
-### Turbo, Msg delay, Space speed and Food use (Gameplay)
+### Turbo, Msg delay, Space speed, Food use and Thief steals (Gameplay)
 
 * **Turbo** (also F4): every timed wait is four times shorter, as in
   Ultima I. In this engine the timed waits are the modal loops' pacing
@@ -280,12 +281,23 @@ the Ultima I engine's melodies.
     starting at zero each run; it is never written to `PLAYER`. Below
     ground the 0.10 turn halves to exactly 0.05.
   * **Off**: the food clock never eats. Food still changes the other
-    ways the game changes it: buying it, stealing it, gremlins eating it
-    below ground.
+    ways the game changes it: buying it, stealing it, and (when Thief
+    steals is On) gremlins eating it below ground.
 
 Starvation works as in the original in Full and Half: death comes on a
 charge that cannot be paid (a subtraction borrow), not when the display
 reaches zero.
+
+* **Thief steals** (on): the original behaviour. An overhead thief
+  (tile 0xFC) that steps onto the party may take one random Ztats item,
+  and a dungeon or tower gremlin that rolls its special may eat 100
+  food (and can starve the party). **Off** leaves the same attack and
+  turn flow, including the same random draws, but takes nothing and
+  prints no steal message. A gremlin's special still replaces its
+  normal blow, so it does not fall through to a hit. The player's S)teal
+  command, a ghost blowing out the torch, and strong magic sleep are
+  unchanged. Ultima I has no equivalent option; this is the sensible
+  skip of the theft only.
 
 ### Arrow repeat, gamepad, keys and God mode (Controls)
 
@@ -320,10 +332,10 @@ reaches zero.
     that lands instead of fleeing. Misses still miss (the hit roll is
     unchanged), and every random draw happens exactly as without God
     mode; kills still give their normal rewards.
-  * **Unchanged**, as in Ultima I: thieves still steal, gremlins still
-    eat food, monsters still move and attack (they just do no harm),
-    and story deaths still end the game: a crash landing, the rocket
-    exploding, the Sun, open space.
+  * **Unchanged**, as in Ultima I: monsters still move and attack (they
+    just do no harm), and story deaths still end the game: a crash
+    landing, the rocket exploding, the Sun, open space. Thieves still
+    steal and gremlins still eat food unless Thief steals is Off.
 
 ### Save slots, the log, maps, character, help, hints and confirm quit (Interface)
 

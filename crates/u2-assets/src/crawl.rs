@@ -147,11 +147,14 @@ pub struct CrawlOpts {
     /// The food a dungeon turn costs, in packed-BCD hundredths: 0x10 is the
     /// original 0.10; food use Half makes it 0x05 and Off 0x00.
     pub food_cost: u8,
+    /// Overhead thieves and dungeon gremlins take items or food. On (the
+    /// default) is the original.
+    pub thief_steal: bool,
 }
 
 impl Default for CrawlOpts {
     fn default() -> Self {
-        CrawlOpts { god: false, food_cost: 0x10 }
+        CrawlOpts { god: false, food_cost: 0x10, thief_steal: true }
     }
 }
 
@@ -849,6 +852,9 @@ impl Crawl {
                     return false;
                 }
                 5 => {
+                    if !self.opts.thief_steal {
+                        return false;
+                    }
                     o.say(msg::GREMLIN);
                     let (f, b) = sbb_das(player[p::FOOD], 1, false);
                     player[p::FOOD] = f;
@@ -1466,6 +1472,67 @@ mod tests {
         assert_eq!(god.key(&mut gp, &mut grng, &mut sleep, Key::Pass, &t).0, End::Turn);
         assert_eq!(gp[p::FOOD..p::FOOD + 3], [0, 0, 0]);
         assert_eq!(grng.state, rng.state, "same random draws");
+    }
+
+    /// Occupy every spawn slot so the 0x167F pass draws no random bytes.
+    fn occupy_slots(c: &mut Crawl) {
+        for slot in 1..=31u8 {
+            c.set_m(mon::TYPE, slot, 1);
+            c.set_m(mon::LEVEL, slot, 1);
+        }
+    }
+
+    fn gremlin_on_the_party(c: &mut Crawl) {
+        occupy_slots(c);
+        c.set_m(mon::TYPE, 31, 5);
+        c.set_m(mon::LEVEL, 31, 0);
+        c.set_m(mon::X, 31, 6);
+        c.set_m(mon::Y, 31, 5);
+        c.set_m(mon::HITS, 31, 0x20);
+    }
+
+    #[test]
+    fn gremlin_eats_a_hundred_food_when_thief_steal_is_on() {
+        let (mut c, mut player, mut rng, t) = quiet();
+        gremlin_on_the_party(&mut c);
+        player[p::FOOD..p::FOOD + 3].copy_from_slice(&[0x99, 0x00, 0x10]);
+        let mut sleep = 0;
+        let (end, out) = c.key(&mut player, &mut rng, &mut sleep, Key::Pass, &t);
+        assert_eq!(end, End::Turn);
+        assert!(out.out.contains(&crate::items::Out::Msg(msg::GREMLIN)));
+        assert_eq!(&player[p::FOOD..p::FOOD + 3], &[0x98, 0x00, 0x00], "gremlin takes 100; the turn still costs 0.10");
+    }
+
+    #[test]
+    fn gremlin_takes_no_food_when_thief_steal_is_off() {
+        let (mut c, mut player, mut rng, t) = quiet();
+        c.opts.thief_steal = false;
+        gremlin_on_the_party(&mut c);
+        player[p::FOOD..p::FOOD + 3].copy_from_slice(&[0x99, 0x00, 0x10]);
+        let mut sleep = 0;
+        let (end, out) = c.key(&mut player, &mut rng, &mut sleep, Key::Pass, &t);
+        assert_eq!(end, End::Turn);
+        assert!(!out.out.contains(&crate::items::Out::Msg(msg::GREMLIN)), "no steal message");
+        assert_eq!(&player[p::FOOD..p::FOOD + 3], &[0x99, 0x00, 0x00], "only the turn's 0.10 is eaten");
+        // The 1/4 special still replaces the normal blow, so hits are untouched.
+        assert_eq!(player[p::HITS], 0);
+    }
+
+    #[test]
+    fn gremlin_food_death_is_skipped_when_thief_steal_is_off() {
+        let (mut c, mut player, mut rng, t) = quiet();
+        gremlin_on_the_party(&mut c);
+        player[p::FOOD..p::FOOD + 3].copy_from_slice(&[0, 0, 0x10]);
+        let mut sleep = 0;
+        let mut off = c.clone();
+        let (mut op, mut orng) = (player.clone(), rng.clone());
+        assert_eq!(c.key(&mut player, &mut rng, &mut sleep, Key::Pass, &t).0, End::Death);
+        off.opts.thief_steal = false;
+        let (end, out) = off.key(&mut op, &mut orng, &mut sleep, Key::Pass, &t);
+        assert_eq!(end, End::Turn);
+        assert!(!out.out.contains(&crate::items::Out::Msg(msg::GREMLIN)));
+        assert_eq!(op[p::FOOD..p::FOOD + 3], [0, 0, 0], "only the turn's 0.10 is eaten");
+        assert_eq!(orng.state, rng.state, "same random draws");
     }
 
     #[test]

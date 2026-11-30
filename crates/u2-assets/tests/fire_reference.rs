@@ -54,7 +54,7 @@ fn independently_executed_original_fire_and_minax() {
                 (format!("Attack--{}{hit}{}", dir(dx, dy), o.text()), if o == AttackOutcome::MinaxSlain { "0x74a0" } else { "0xc33" }, false)
             }
             _ => {
-                let t = monsters_turn(&mut field, TransportKind::Foot, false, &mut status, &rules, &mut rng);
+                let t = monsters_turn(&mut field, TransportKind::Foot, false, &mut status, &rules, &mut rng, true);
                 let cries: String = t.events.iter().filter(|e| e.starts_with("Minax")).map(|e| format!("{e}\r")).collect();
                 (cries, if t.died { "0xe7f" } else { "0xe33" }, t.died)
             }

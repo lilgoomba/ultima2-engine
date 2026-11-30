@@ -47,7 +47,7 @@ fn independently_executed_original_overhead_routines() {
             attack(&mut Battlefield { player: &mut p, map: &mut map, monsters: &mut mon, id }, x, y, &mut rng);
             false
         } else {
-            monsters_turn(&mut Battlefield { player: &mut p, map: &mut map, monsters: &mut mon, id }, transport, f[3] == "1", &mut status, &rules, &mut rng).died
+            monsters_turn(&mut Battlefield { player: &mut p, map: &mut map, monsters: &mut mon, id }, transport, f[3] == "1", &mut status, &rules, &mut rng, true).died
         };
         for (name, got, want) in [
             ("PLAYER", p.raw.clone(), hex(f[11])),
