@@ -193,9 +193,6 @@ impl Config {
         if q.confirm_quit != d.confirm_quit {
             s += &format!("confirm_quit = {}   # ask before Esc or window close\n", q.confirm_quit);
         }
-        if q.classic_creator != d.classic_creator {
-            s += &format!("classic_creator = {}   # type stats as in the original; off is arrow keys\n", q.classic_creator);
-        }
         for a in Action::ALL {
             let name = self.bindings.get(a);
             if name != a.default_key() {
@@ -271,6 +268,8 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "footsteps" => flag(v).map(|b| q.footsteps = b),
         // Retired: Readable is tied to Enhanced video. Accept and ignore; dropped on save.
         "message_text" | "msg_text" => Ok(()),
+        // Retired: the cursor-key creator is the only generation screen.
+        "classic_creator" => Ok(()),
         "master_volume" => parse_step(v, &VOLUMES).map(|n| q.master_volume = n).ok_or("0, 25, 50, 75 or 100"),
         "sfx_volume" | "effects_volume" => parse_step(v, &VOLUMES).map(|n| q.sfx_volume = n).ok_or("0, 25, 50, 75 or 100"),
         "music" => flag(v).map(|b| q.music = b),
@@ -289,7 +288,6 @@ fn qol_key(q: &mut Qol, k: &str, v: &str) -> Option<Result<(), &'static str>> {
         "repeat_rate" => parse_step(v, &REPEAT_RATES).map(|n| q.repeat_rate = n).ok_or("0, 4, 8, 12 or 16"),
         "gamepad" => flag(v).map(|b| q.gamepad = b),
         "confirm_quit" => flag(v).map(|b| q.confirm_quit = b),
-        "classic_creator" => flag(v).map(|b| q.classic_creator = b),
         _ => return None,
     };
     Some(r)
@@ -547,7 +545,6 @@ mod tests {
                 repeat_rate: 8,
                 gamepad: true,
                 confirm_quit: true,
-                classic_creator: true,
                 ..Qol::default()
             },
             ..Default::default()
@@ -575,7 +572,6 @@ mod tests {
             "repeat_rate = 8",
             "gamepad = true",
             "confirm_quit = true",
-            "classic_creator = true",
             "key_attack = \"j\"",
         ] {
             assert!(t.contains(needle), "missing {needle} in:\n{t}");
@@ -638,5 +634,20 @@ mod tests {
         assert!(junk.warnings.is_empty(), "{:?}", junk.warnings);
         assert!(!junk.to_toml().contains("message_text"));
         assert!(!junk.kept.top.iter().any(|l| l.contains("message_text")));
+    }
+
+    #[test]
+    fn legacy_classic_creator_key_is_ignored_and_dropped() {
+        // Typed entry is no longer offered. A leftover key must not error,
+        // must not change settings, and must not be written back.
+        let c = Config::parse("classic_creator = true\nvideo = \"ega\"\n");
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        let t = c.to_toml();
+        assert!(!t.contains("classic_creator"), "{t}");
+        assert!(!c.kept.top.iter().any(|l| l.contains("classic_creator")), "{:?}", c.kept);
+        let junk = Config::parse("classic_creator = not-a-value\n");
+        assert!(junk.warnings.is_empty(), "{:?}", junk.warnings);
+        assert!(!junk.to_toml().contains("classic_creator"));
+        assert!(!junk.kept.top.iter().any(|l| l.contains("classic_creator")));
     }
 }

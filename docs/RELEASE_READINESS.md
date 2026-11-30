@@ -103,7 +103,7 @@ playable progression. Never publish a release or change visibility without appro
 - [x] Owned temporary-copy test: title C → Replace → generation → write and world
   reset → play at MAPX20 (20,20) → starvation death → save refused.
 - [x] Packaged SDL creation smoke (`tools/playtest_creation.py`): title P, no
-  character, generation with bell restart/ignored keys/race quirk/backspace, Q
+  character, generation with the cursor-key creator and name backspace, Q
   save, world reset, Alt-M, C/Replace N, staged starvation, keys ignored while
   dead, Alt-R reload, Alt-X; existing smokes now choose P at the title.
 - [x] Item commands: 7,600 original executions from the letter dispatch (2,400 G

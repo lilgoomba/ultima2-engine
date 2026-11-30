@@ -447,8 +447,10 @@ pub struct FrontEnd {
     template: [u8; RECORD],
     points: u8,
     phase: Phase,
-    /// When true, generation uses the cursor-key screen (the default in the host).
-    easy: bool,
+    /// When true, generation uses the original typed flow. Only
+    /// [`FrontEnd::reference_create`] sets this, for `U2_GENERATION_REFERENCE`.
+    /// The game always uses the cursor-key screen.
+    typed: bool,
     /// Statistic values as allocated, before sex/race/type bonuses.
     easy_base: [u8; 6],
 }
@@ -462,9 +464,54 @@ fn record(bytes: &[u8]) -> [u8; RECORD] {
 
 const STAT_BASE: usize = 0x15;
 
+/// The PLAYER record a successful original generation writes for these
+/// choices: pre-bonus BCD statistics, sex (`b'M'` or `b'F'`), race and type
+/// 0..=3 (Human..Hobbit, Fighter..Thief), and a name of at most twelve
+/// characters. Bytes the original does not touch are copied from `start`
+/// (the root template when replacing, otherwise the empty saved record).
+pub fn apply_creation_rules(start: &[u8], stats: [u8; 6], sex: u8, race: u8, typ: u8, name: &[u8]) -> [u8; RECORD] {
+    let mut r = record(start);
+    for b in &mut r[1..=14] {
+        *b = 0;
+    }
+    for (i, &b) in name.iter().take(12).enumerate() {
+        r[i] = b;
+    }
+    r[0x10] = sex;
+    r[0x11] = typ;
+    r[0x12] = race;
+    r[STAT_BASE..STAT_BASE + 6].copy_from_slice(&stats);
+    if sex == b'M' {
+        r[STAT_BASE] = add_daa(r[STAT_BASE], 0x05);
+    } else if sex == b'F' {
+        r[STAT_BASE + 3] = add_daa(r[STAT_BASE + 3], 0x10);
+    }
+    let (stat, add) = match race {
+        0 => (5, 0x05),
+        1 => (1, 0x05),
+        2 => (0, 0x05),
+        _ => (4, 0x10),
+    };
+    r[STAT_BASE + stat] = add_daa(r[STAT_BASE + stat], add);
+    let (stat, add) = match typ {
+        0 => (0, 0x15),
+        1 => (4, 0x10),
+        2 => (5, 0x10),
+        _ => (1, 0x10),
+    };
+    r[STAT_BASE + stat] = add_daa(r[STAT_BASE + stat], add);
+    r[0x24] = 0x14;
+    r[0x25] = 0x14;
+    r[0x13] = 2;
+    r[0x1B] = 4;
+    r[0x1D] = 4;
+    r[0x22] = 4;
+    r
+}
+
 impl FrontEnd {
     fn new(saved: &[u8], template: &[u8]) -> Self {
-        FrontEnd { screen: Screen::default(), record: record(saved), saved: record(saved), template: record(template), points: 0x90, phase: Phase::Title, easy: false, easy_base: [0; 6] }
+        FrontEnd { screen: Screen::default(), record: record(saved), saved: record(saved), template: record(template), points: 0x90, phase: Phase::Title, typed: false, easy_base: [0; 6] }
     }
 
     /// The title menu (after the intro, SPEC §23).
@@ -487,34 +534,29 @@ impl FrontEnd {
         Some(f)
     }
 
-    /// The C choice: check for an existing character, then generate.
-    ///
-    /// This starts the original typed flow. The host uses [`FrontEnd::create_easy`]
-    /// (or [`FrontEnd::set_easy`]) for the default cursor-key screen.
+    /// Like [`FrontEnd::play_check`], but a Y at the create prompt starts the
+    /// original typed routine. For `U2_GENERATION_REFERENCE` only.
+    pub fn reference_play_check(t: &Texts, saved: &[u8], template: &[u8]) -> Option<Self> {
+        let mut f = FrontEnd::play_check(t, saved, template)?;
+        f.typed = true;
+        Some(f)
+    }
+
+    /// The C choice: check for an existing character, then generate on the
+    /// cursor-key screen (the only creator in the game).
     pub fn create(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
         let mut f = FrontEnd::new(saved, template);
         f.begin_create(t);
         f
     }
 
-    /// Like [`FrontEnd::create`], using the cursor-key screen.
-    pub fn create_easy(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
+    /// Original typed generation, kept only so `U2_GENERATION_REFERENCE` can
+    /// compare executions of the Upgrade routine. The game never starts this.
+    pub fn reference_create(t: &Texts, saved: &[u8], template: &[u8]) -> Self {
         let mut f = FrontEnd::new(saved, template);
-        f.easy = true;
+        f.typed = true;
         f.begin_create(t);
         f
-    }
-
-    /// Choose the cursor-key screen (`true`) or the original typed flow (`false`).
-    /// Has an effect the next time generation starts (title or confirm).
-    pub fn set_easy(&mut self, easy: bool) {
-        self.easy = easy;
-    }
-
-    /// True on the title menu or the Y/N create/replace prompt, where F1 can
-    /// still switch between the cursor-key screen and typed entry.
-    pub fn is_prompting(&self) -> bool {
-        matches!(self.phase, Phase::Title | Phase::Confirm { .. })
     }
 
     pub fn finished(&self) -> bool {
@@ -583,13 +625,13 @@ impl FrontEnd {
     }
 
     fn begin_generation(&mut self, t: &Texts) {
-        if self.easy {
-            self.begin_easy(t);
+        if self.typed {
+            self.paint_generation_form(t, 0x90);
+            self.screen.at(4, 0x1A);
+            self.phase = Phase::Stat { index: 0, first: None };
             return;
         }
-        self.paint_generation_form(t, 0x90);
-        self.screen.at(4, 0x1A);
-        self.phase = Phase::Stat { index: 0, first: None };
+        self.begin_cursor(t);
     }
 
     fn paint_generation_form(&mut self, t: &Texts, points: u8) {
@@ -816,12 +858,12 @@ impl FrontEnd {
 
     fn satisfactory(&mut self) {
         self.screen.at(0x10, 0x1D);
-        if self.easy {
+        if self.typed {
+            self.phase = Phase::Satisfactory;
+        } else {
             self.paint_yes_no(0);
             self.paint_easy_hint(b"LEFT/RIGHT  Y/N or ENTER");
             self.phase = Phase::Easy(Easy::Satisfactory { sel: 0 });
-        } else {
-            self.phase = Phase::Satisfactory;
         }
     }
 
@@ -836,7 +878,7 @@ impl FrontEnd {
         Outcome::Created
     }
 
-    fn begin_easy(&mut self, t: &Texts) {
+    fn begin_cursor(&mut self, t: &Texts) {
         self.paint_generation_form(t, 0x30);
         for i in 0..6 {
             self.record[STAT_BASE + i] = 0x10;
@@ -844,7 +886,7 @@ impl FrontEnd {
             self.reprint_stat(i);
         }
         self.mark_stat(0, true);
-        self.paint_easy_hint(b"UP/DN  LEFT/RIGHT  SPACE next  TAB type");
+        self.paint_easy_hint(b"UP/DN  LEFT/RIGHT  SPACE next");
         self.phase = Phase::Easy(Easy::Stat { index: 0 });
     }
 
@@ -1041,14 +1083,8 @@ impl FrontEnd {
                     self.paint_sex_choices(t, 0);
                     self.paint_easy_hint(b"LEFT/RIGHT  ENTER to choose  ESC back");
                     self.phase = Phase::Easy(Easy::Sex { sel: 0 });
-                } else if al == 0x09 {
-                    // Stay on typed entry for the rest of this attempt, so a
-                    // restart (over-spend, or N at Satisfactory) does not
-                    // jump back to the cursor screen mid-test.
-                    self.easy = false;
-                    self.begin_generation(t);
                 } else {
-                    // ignored
+                    // ignored (Tab no longer switches to typed entry)
                 }
             }
             Phase::Easy(Easy::Sex { sel }) => {
@@ -1056,7 +1092,7 @@ impl FrontEnd {
                     self.fill_row(0x0B, 0x14, 14);
                     self.screen.at(0x0B, 0x14);
                     self.mark_stat(0, true);
-                    self.paint_easy_hint(b"UP/DN  LEFT/RIGHT  SPACE next  TAB type");
+                    self.paint_easy_hint(b"UP/DN  LEFT/RIGHT  SPACE next");
                     self.phase = Phase::Easy(Easy::Stat { index: 0 });
                 } else if (arrow && (k.scan == 0x4B || k.scan == 0x4D || k.scan == 0x48 || k.scan == 0x50)) || al == b' ' {
                     if al != b' ' {
@@ -1221,7 +1257,10 @@ mod tests {
     fn generation_applies_bonuses_and_start_record() {
         let t = Texts::from_exe_bytes(&exe()).unwrap();
         let mut f = FrontEnd::create(&t, &[0; 256], &[0; 256]);
-        assert_eq!(feed(&mut f, &t, "151515151515m11Tali\ry"), Outcome::Created);
+        easy_allocate(&mut f, &t, [0x15, 0x15, 0x15, 0x15, 0x15, 0x15]);
+        assert_eq!(feed(&mut f, &t, "m11Tali\ry"), Outcome::Created);
+        let expected = apply_creation_rules(&[0; 256], [0x15, 0x15, 0x15, 0x15, 0x15, 0x15], b'M', 0, 0, b"Tali");
+        assert_eq!(f.record, expected, "cursor path must match the original rules");
         let r = f.record;
         assert_eq!(&r[0..4], b"Tali");
         assert_eq!(r[0x10], b'M');
@@ -1233,7 +1272,7 @@ mod tests {
     #[test]
     fn invalid_type_keys_corrupt_race_and_stats_wrap() {
         let t = Texts::from_exe_bytes(&exe()).unwrap();
-        let mut f = FrontEnd::create(&t, &[0; 256], &[0; 256]);
+        let mut f = FrontEnd::reference_create(&t, &[0; 256], &[0; 256]);
         feed(&mut f, &t, "909");
         // 90 then '9' starts the second stat: 90 used, any further stat beeps.
         assert_eq!(feed(&mut f, &t, "0"), Outcome::Continue);
@@ -1250,12 +1289,14 @@ mod tests {
     fn name_backspace_restarts_but_keeps_first_byte() {
         let t = Texts::from_exe_bytes(&exe()).unwrap();
         let mut f = FrontEnd::create(&t, &[0; 256], &[0; 256]);
-        feed(&mut f, &t, "151515151515m11ab\x08\r");
+        easy_allocate(&mut f, &t, [0x15, 0x15, 0x15, 0x15, 0x15, 0x15]);
+        feed(&mut f, &t, "m11ab\x08\r");
         assert_eq!(&f.record[0..2], b"a\0");
         assert_eq!(feed(&mut f, &t, "n"), Outcome::Continue);
-        feed(&mut f, &t, "151515151515f24abcdefghijklm");
+        easy_allocate(&mut f, &t, [0x15, 0x15, 0x15, 0x15, 0x15, 0x15]);
+        feed(&mut f, &t, "f24abcdefghijklm");
         assert_eq!(&f.record[0..13], b"abcdefghijkl\0");
-        assert_eq!(f.phase, Phase::Satisfactory, "twelve characters end the name");
+        assert!(matches!(f.phase, Phase::Easy(Easy::Satisfactory { .. })), "twelve characters end the name");
     }
 
     #[test]
@@ -1318,79 +1359,57 @@ mod tests {
     }
 
     #[test]
-    fn easy_creator_matches_typed_flow() {
+    fn creator_matches_original_rules() {
         let t = Texts::from_exe_bytes(&exe()).unwrap();
         let mut template = [0u8; 256];
         template[0x3E] = 0xFF;
         template[0x40] = 7;
         template[0x7F] = 0xAB;
 
-        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
-        assert_eq!(feed(&mut typed, &t, "201515151010f22Tali\ry"), Outcome::Created);
-
-        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
-        assert!(matches!(easy.phase, Phase::Easy(Easy::Stat { index: 0 })));
-        assert_eq!(easy.points, 0x30);
-        assert_eq!(&easy.record[STAT_BASE..STAT_BASE + 6], &[0x10, 0x10, 0x10, 0x10, 0x10, 0x10]);
-        easy_allocate(&mut easy, &t, [0x20, 0x15, 0x15, 0x15, 0x10, 0x10]);
-        // Female, Elf, Cleric, name, Yes — the same choices as the typed keys.
-        assert_eq!(feed_keys(&mut easy, &t, &[Key::new(b'f', 0x21), Key::new(b'2', 3), Key::new(b'2', 3)]), Outcome::Continue);
-        assert_eq!(feed(&mut easy, &t, "Tali\ry"), Outcome::Created);
-        assert_eq!(easy.record, typed.record, "the cursor screen must write the same PLAYER.U2 as typed entry");
+        let mut f = FrontEnd::create(&t, &[0; 256], &template);
+        assert!(matches!(f.phase, Phase::Easy(Easy::Stat { index: 0 })));
+        assert_eq!(f.points, 0x30);
+        assert_eq!(&f.record[STAT_BASE..STAT_BASE + 6], &[0x10, 0x10, 0x10, 0x10, 0x10, 0x10]);
+        easy_allocate(&mut f, &t, [0x20, 0x15, 0x15, 0x15, 0x10, 0x10]);
+        // Female, Elf, Cleric, name, Yes.
+        assert_eq!(feed_keys(&mut f, &t, &[Key::new(b'f', 0x21), Key::new(b'2', 3), Key::new(b'2', 3)]), Outcome::Continue);
+        assert_eq!(feed(&mut f, &t, "Tali\ry"), Outcome::Created);
+        let expected = apply_creation_rules(&[0; 256], [0x20, 0x15, 0x15, 0x15, 0x10, 0x10], b'F', 1, 1, b"Tali");
+        assert_eq!(f.record, expected, "the cursor screen must write the same PLAYER.U2 as the original rules");
 
         // Replacing an existing character starts from the root template, so
         // bytes the original never touches must still match.
         let mut saved = [0u8; 256];
         saved[0] = b'X';
-        let mut typed = FrontEnd::create(&t, &saved, &template);
-        assert_eq!(feed(&mut typed, &t, "y201515151010f22Tali\ry"), Outcome::Created);
-        let mut easy = FrontEnd::create_easy(&t, &saved, &template);
-        assert_eq!(easy.key(&t, Key::new(b'y', 0x15)), Outcome::Continue);
-        easy_allocate(&mut easy, &t, [0x20, 0x15, 0x15, 0x15, 0x10, 0x10]);
-        assert_eq!(feed_keys(&mut easy, &t, &[Key::new(b'f', 0x21), Key::new(b'2', 3), Key::new(b'2', 3)]), Outcome::Continue);
-        assert_eq!(feed(&mut easy, &t, "Tali\ry"), Outcome::Created);
-        assert_eq!(easy.record, typed.record, "replace path must also match, including template bytes");
-        assert_eq!(easy.record[0x3E], 0xFF);
-        assert_eq!(easy.record[0x40], 7);
+        let mut f = FrontEnd::create(&t, &saved, &template);
+        assert_eq!(f.key(&t, Key::new(b'y', 0x15)), Outcome::Continue);
+        easy_allocate(&mut f, &t, [0x20, 0x15, 0x15, 0x15, 0x10, 0x10]);
+        assert_eq!(feed_keys(&mut f, &t, &[Key::new(b'f', 0x21), Key::new(b'2', 3), Key::new(b'2', 3)]), Outcome::Continue);
+        assert_eq!(feed(&mut f, &t, "Tali\ry"), Outcome::Created);
+        let expected = apply_creation_rules(&template, [0x20, 0x15, 0x15, 0x15, 0x10, 0x10], b'F', 1, 1, b"Tali");
+        assert_eq!(f.record, expected, "replace path must also match, including template bytes");
+        assert_eq!(f.record[0x3E], 0xFF);
+        assert_eq!(f.record[0x40], 7);
 
-        // Same path with leftover points and the male/human/fighter bonuses.
-        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
-        assert_eq!(feed(&mut typed, &t, "101010101010m11Hero\ry"), Outcome::Created);
-        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
-        easy_allocate(&mut easy, &t, [0x10, 0x10, 0x10, 0x10, 0x10, 0x10]);
-        assert_eq!(feed(&mut easy, &t, "m11Hero\ry"), Outcome::Created);
-        assert_eq!(easy.record, typed.record);
+        // Leftover points and the male/human/fighter bonuses.
+        let mut f = FrontEnd::create(&t, &[0; 256], &template);
+        easy_allocate(&mut f, &t, [0x10, 0x10, 0x10, 0x10, 0x10, 0x10]);
+        assert_eq!(feed(&mut f, &t, "m11Hero\ry"), Outcome::Created);
+        assert_eq!(f.record, apply_creation_rules(&[0; 256], [0x10, 0x10, 0x10, 0x10, 0x10, 0x10], b'M', 0, 0, b"Hero"));
 
-        // Highlight + Enter (not letters) still matches typed M / race 3 / type 1.
-        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
-        assert_eq!(feed(&mut typed, &t, "401010101010m31Ulf\ry"), Outcome::Created);
-        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
-        easy_allocate(&mut easy, &t, [0x40, 0x10, 0x10, 0x10, 0x10, 0x10]);
-        // Sex starts on Male; Enter confirms. Race: Down, Down to Dwarf (index 2), Enter. Type starts on Fighter; Enter.
-        assert_eq!(feed_keys(&mut easy, &t, &[Key::new(0x0D, 0x1C), arrow(0x50), arrow(0x50), Key::new(0x0D, 0x1C), Key::new(0x0D, 0x1C),],), Outcome::Continue);
-        assert_eq!(feed(&mut easy, &t, "Ulf\ry"), Outcome::Created);
-        assert_eq!(easy.record, typed.record);
-
-        // Tab switches to the original typed flow for this attempt; points reset to 90.
-        let mut easy = FrontEnd::create_easy(&t, &[0; 256], &template);
-        easy.key(&t, arrow(0x4D));
-        assert_eq!(easy.record[STAT_BASE], 0x11);
-        assert_eq!(easy.key(&t, Key::new(0x09, 0x0F)), Outcome::Continue);
-        assert_eq!(easy.phase, Phase::Stat { index: 0, first: None });
-        assert_eq!(easy.points, 0x90);
-        assert_eq!(feed(&mut easy, &t, "05"), Outcome::Continue);
-        assert_eq!(easy.phase, Phase::Stat { index: 0, first: None }, "over-spend after Tab stays on typed entry");
-        assert_eq!(easy.points, 0x90);
-        assert_eq!(feed(&mut easy, &t, "151515151515m11Tali\ry"), Outcome::Created);
-        let mut typed = FrontEnd::create(&t, &[0; 256], &template);
-        feed(&mut typed, &t, "151515151515m11Tali\ry");
-        assert_eq!(easy.record, typed.record);
+        // Highlight + Enter (not letters) still matches the same rules.
+        let mut f = FrontEnd::create(&t, &[0; 256], &template);
+        easy_allocate(&mut f, &t, [0x40, 0x10, 0x10, 0x10, 0x10, 0x10]);
+        // Sex starts on Male; Enter confirms. Race: Down, Down to Dwarf, Enter. Type starts on Fighter; Enter.
+        assert_eq!(feed_keys(&mut f, &t, &[Key::new(0x0D, 0x1C), arrow(0x50), arrow(0x50), Key::new(0x0D, 0x1C), Key::new(0x0D, 0x1C),],), Outcome::Continue);
+        assert_eq!(feed(&mut f, &t, "Ulf\ry"), Outcome::Created);
+        assert_eq!(f.record, apply_creation_rules(&[0; 256], [0x40, 0x10, 0x10, 0x10, 0x10, 0x10], b'M', 2, 0, b"Ulf"));
     }
 
     #[test]
-    fn easy_creator_enforces_min_max_and_pool() {
+    fn creator_enforces_min_max_and_pool() {
         let t = Texts::from_exe_bytes(&exe()).unwrap();
-        let mut f = FrontEnd::create_easy(&t, &[0; 256], &[0; 256]);
+        let mut f = FrontEnd::create(&t, &[0; 256], &[0; 256]);
         f.key(&t, arrow(0x4B));
         assert_eq!(f.record[STAT_BASE], 0x10, "cannot go below 10");
         assert_eq!(f.points, 0x30);

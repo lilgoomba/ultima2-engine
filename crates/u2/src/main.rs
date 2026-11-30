@@ -1285,9 +1285,6 @@ fn front_end(
     let mut slot: PresentSlot = None;
     let mut menu: Option<OptionsMenu> = None;
     loop {
-        if fe.is_prompting() {
-            fe.set_easy(!settings.qol.classic_creator);
-        }
         let text: Vec<String> = fe.screen.lines().into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         pulse_music(&mut ui.speaker, &settings.qol, Some(Track::Title), menu.is_some());
         let shown = if menu.is_some() { "Options (F1)".to_string() } else { text.join(" | ") };
@@ -4688,9 +4685,21 @@ mod tests {
         let (saved, template) = g.player_records().unwrap();
         assert!(FrontEnd::play_check(&t, &saved, &template).is_none(), "an existing character plays directly");
         let mut fe = FrontEnd::title(&t, &saved, &template);
+        fe.key(&t, Key::new(b'c', 0));
+        fe.key(&t, Key::new(b'y', 0));
         let mut out = Outcome::Continue;
-        for b in "cy151515151515f24Iolo\ry".bytes() {
-            out = fe.key(&t, Key::new(b, 0));
+        // Cursor creator: 15 in each statistic, then Female / Elf / Thief, Iolo, Y.
+        for i in 0..6u8 {
+            if i > 0 {
+                fe.key(&t, Key::new(0, 0x50));
+            }
+            for _ in 0..5 {
+                fe.key(&t, Key::new(0, 0x4D));
+            }
+        }
+        fe.key(&t, Key::new(b' ', 0x39));
+        for b in b"f24Iolo\ry" {
+            out = fe.key(&t, Key::new(*b, 0));
         }
         assert_eq!(out, Outcome::Created);
         g.write_new_character(&fe.record).unwrap();

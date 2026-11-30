@@ -74,16 +74,19 @@ def run(app, original):
         keys('p')
         until(lambda: 'Create a new character? (Y/N)' in title())
         keys('y')
-        until(lambda: 'Points left to distribute' in title())
-        keys('Tab')                            # original typed entry (default is the cursor screen)
-        until(lambda: 'Points left to distribute : 90' in title())
-        keys('0', '5')                         # under ten: bell, start again
-        until(lambda: 'Strength.......' in title() and 'Strength.......05' not in title())
-        keys(*'202015151010')
-        until(lambda: 'distribute : 00' in title())
-        keys('x', 'f')                         # ignored, then female
+        until(lambda: 'Points left to distribute : 30' in title())
+        # STR 20, AGI 15, STA 15, CHA 15, WIS 10, INT 10 (25 of 30 spent).
+        keys(*(['Right'] * 10))
+        keys('Down', *(['Right'] * 5))
+        keys('Down', *(['Right'] * 5))
+        keys('Down', *(['Right'] * 5))
+        until(lambda: 'distribute : 05' in title())
+        keys('space')
+        until(lambda: 'Male' in title())
+        keys('f')
         until(lambda: 'Female' in title())
-        keys('2', '9', '2')                    # elf; one bad type key; cleric
+        keys('2')                              # elf
+        keys('2')                              # cleric
         until(lambda: 'Cleric' in title())
         keys('shift+i', 'o', 'l', 'o', 'BackSpace', 'shift+a', 'r', 'i', 'Return')
         until(lambda: 'Satisfactory' in title())
@@ -95,11 +98,11 @@ def run(app, original):
         keys('q')
         until(lambda: 'One moment please!' in title())
         p = (save / 'PLAYER').read_bytes()
-        # Backspace restarts the name but keeps the first byte; one bad type
-        # key subtracted '1' from the race byte once more.
+        # Backspace restarts the name but keeps the first byte (retyped as Ari).
+        # Female +10 CHA, Elf +5 AGI, Cleric +10 WIS on 20/15/15/15/10/10.
         assert p[:4] == b'Ari\0', p[:16]
-        assert p[0x10] == ord('F') and p[0x11] == 1 and p[0x12] == (1 - 0x31) & 0xFF, p[0x10:0x13].hex()
-        assert p[0x15:0x1B] == bytes([0x20, 0x25, 0x15, 0x25, 0x20, 0x10]), p[0x15:0x1B].hex()
+        assert p[0x10] == ord('F') and p[0x11] == 1 and p[0x12] == 1, p[0x10:0x13].hex()
+        assert p[0x15:0x1B] == bytes([0x20, 0x20, 0x15, 0x25, 0x20, 0x10]), p[0x15:0x1B].hex()
         assert p[0x3E:0x40] == bytes([0xFF, 0]), p[0x3E:0x40].hex()
         for name in ['MAPX30', 'MONG90']:
             assert (save / name).read_bytes() == (game / name).read_bytes()[:len((save / name).read_bytes())], name
@@ -135,7 +138,7 @@ def run(app, original):
         quit_alt_x()
         assert hashes(original) == before_original, 'original files changed'
         report.update(artifact=str(app), temporary_game=str(game),
-                      result='SDL title P/C, no-character prompt, generation (bell restart, ignored keys, race quirk, name backspace), start record, Q save, world reset, Alt-M/C/N, starvation death, ignored keys, Alt-R reload, Alt-X passed',
+                      result='SDL title P/C, no-character prompt, cursor-key generation (name backspace), start record, Q save, world reset, Alt-M/C/N, starvation death, ignored keys, Alt-R reload, Alt-X passed',
                       scope='Staged regression under Xvfb; NOT natural progression or desktop visual parity')
         print(json.dumps(report, indent=2))
     finally:

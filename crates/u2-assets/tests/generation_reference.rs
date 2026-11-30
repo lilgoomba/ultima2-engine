@@ -1,4 +1,6 @@
 //! Optional comparison with executions of the original title/creation code.
+//! Creation rows use [`FrontEnd::reference_create`] (the original typed
+//! routine); the game itself only offers the cursor-key creator.
 //! Fixtures live outside the repository (U2_GENERATION_REFERENCE, with
 //! U2_GAME_DIR for the owned EXE). Each row: id, entry (create/play), saved
 //! and template PLAYER hex, keystrokes (ascii:scan), outcome, screen
@@ -43,8 +45,8 @@ fn generation_matches_original_executions() {
             .collect();
         let screens: Vec<u64> = f[6].split(',').map(|h| u64::from_str_radix(h, 16).unwrap()).collect();
         let mut fe = match entry {
-            "create" => FrontEnd::create(&t, &saved, &template),
-            _ => FrontEnd::play_check(&t, &saved, &template).unwrap_or_else(|| panic!("{id}: character unexpectedly exists")),
+            "create" => FrontEnd::reference_create(&t, &saved, &template),
+            _ => FrontEnd::reference_play_check(&t, &saved, &template).unwrap_or_else(|| panic!("{id}: character unexpectedly exists")),
         };
         let mut outcome = Outcome::Continue;
         for (i, &k) in keys.iter().enumerate() {

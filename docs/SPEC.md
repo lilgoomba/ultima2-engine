@@ -1741,26 +1741,29 @@ Replace/N, starvation death, ignored keys, Alt-R, Alt-M and Alt-X.
 
 ### Engine cursor creator
 
-The original flow types two digits for each statistic, then M or F, a race
-digit, a type digit, the name, and Y or N. The engine's default creator uses
-the same rules and writes the same `PLAYER.U2` for the same choices, but the
-keys follow Ultima I's generation: Up/Down select a statistic (10–40 in this
-game, starting at 10), Left/Right change it, and the remaining points from
-the original 90-point pool are shown at the top. Space or Enter leaves the
+The original flow, documented above, types two digits for each statistic,
+then M or F, a race digit, a type digit, the name, and Y or N. That typed
+entry is not offered in the engine. The only creator uses the same rules
+and writes the same `PLAYER.U2` for the same choices, but the keys follow
+Ultima I's generation: Up/Down select a statistic (10–40 in this game,
+starting at 10), Left/Right change it, and the remaining points from the
+original 90-point pool are shown at the top. Space or Enter leaves the
 statistics (leftover points are allowed, as in the original). Sex, race and
 type are picked by highlighting a list (Left/Right or Up/Down, then Enter or
 Space; M/F and 1–4 still work). The name is typed as in the original, then
-Yes/No confirms. Esc steps back; Tab on the statistics screen switches to
-the original typed flow for that attempt.
+Yes/No confirms. Esc steps back.
 
-F1 Interface "Typed stats" (off by default, `classic_creator` in the
-config) starts the typed flow instead. The point pool, the minimum of 10,
-the per-statistic maximum (points left), the sex/race/type bonuses
-(`add_daa`) and the Y start record (position 20, 20, map tens 2, 400
-hits/food/gold) are those of the original, described above. A successful
-character from the cursor screen matches one from typed entry with the same
-allocation, sex, race, type and name. The original Type-prompt race quirk is
-not used on the highlight path (it is still present in typed entry).
+The point pool, the minimum of 10, the per-statistic maximum (points left),
+the sex/race/type bonuses (`add_daa`) and the Y start record (position 20,
+20, map tens 2, 400 hits/food/gold) are those of the original, described
+above. A successful character from this screen matches the record the
+original rules produce for the same allocation, sex, race, type and name.
+The original Type-prompt race quirk is not used (an invalid highlight is
+ignored). A leftover `classic_creator` config key, from when typed entry
+was optional, is accepted and ignored, and is dropped the next time the
+file is saved. The original typed routine is still compared against
+`U2_GENERATION_REFERENCE` executions (`FrontEnd::reference_create`); it is
+not reachable in the game.
 
 **Not reproduced.** These remain open:
 * (the intro, title banner and demonstration are in §10);

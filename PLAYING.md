@@ -95,21 +95,26 @@ demonstration are not reproduced). The menu text appears in the window title.
 * **C** generates a character. If one exists it shows its summary and asks
   "Replace with new character (Y/N)?".
 
-Player generation follows the original exactly:
+Player generation uses the original rules (90-point pool, minimum 10 in each
+statistic, and the same sex/race/class bonuses and start record) with
+Ultima I-style keys:
 
-* You have 90 points. Type two digits per attribute. A value under 10, or one
-  that overspends, rings the bell and starts the whole screen again.
-* Male adds 5 strength, female 10 charisma. Race 1–4 (human +5 intelligence,
-  elf +5 agility, dwarf +5 strength, hobbit +10 wisdom). Type 1–4 (fighter +15
+* All six attributes start at 10, leaving 30 points. Up/Down select a
+  statistic, Left/Right raise or lower it (you cannot go below 10 or spend
+  more than you have left). Space or Enter continues; leftover points are
+  allowed, as in the original.
+* Sex, race and type are chosen by highlighting a list (Left/Right or
+  Up/Down, then Enter or Space). M/F and the digits 1–4 still work. Male
+  adds 5 strength, female 10 charisma. Race 1–4 (human +5 intelligence, elf
+  +5 agility, dwarf +5 strength, hobbit +10 wisdom). Type 1–4 (fighter +15
   strength, cleric +10 wisdom, wizard +10 intelligence, thief +10 agility).
 * Name: up to 12 characters, case kept; the twelfth ends entry. Backspace
   erases the whole name so you retype it (original quirk: pressing Enter
   without retyping keeps the old first letter). Enter finishes.
-* Satisfactory: N starts again, Y saves. The character begins in 1990 A.D. at
-  (20,20) with 400 hits, food and gold. All saved worlds are reset to the
-  master maps, as the original does.
-* Original quirk: a wrong key at the Type prompt also subtracts one from the
-  stored race, so press only 1–4 there.
+* Satisfactory: highlight Yes/No or press Y/N. N starts again, Y saves. The
+  character begins in 1990 A.D. at (20,20) with 400 hits, food and gold. All
+  saved worlds are reset to the master maps, as the original does. Esc on
+  the lists steps back one screen.
 
 `--map MAPX10` explicitly overrides the saved map for testing and, like
 `--start` and `--screenshot`, skips the title menu. Missing maps and

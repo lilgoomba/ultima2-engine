@@ -155,7 +155,8 @@ The logical framebuffer stays 320×200, as the original's screen.
   underneath and keep their palettes; CGA text is folded onto the
   4-colour CGA palette. A leftover `message_text` / `msg_text` config
   key is accepted and ignored, and is dropped the next time the file is
-  saved.
+  saved. A leftover `classic_creator` key (from when typed character
+  creation was optional) is ignored the same way.
   `tiles = "enhanced"` remains an alias when reading a config file; the
   written key is `video = "enhanced"`. R on this row turns Enhanced off
   but keeps CGA or EGA; O restores EGA. Credit and licence:
