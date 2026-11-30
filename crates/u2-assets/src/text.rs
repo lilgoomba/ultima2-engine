@@ -352,7 +352,7 @@ pub fn render_into_with(ops: &[TextOp], colours: &[u8; 8], px: &mut [u8], font: 
                 let (fg, bg) = if invert { (0, c) } else { (c, 0) };
                 for (dy, bits) in glyph.iter().enumerate() {
                     for dx in 0..8 {
-                        px[(y0 + dy) * W + x0 + dx] = if bits >> dx & 1 != 0 { fg } else { bg };
+                        px[(y0 + dy) * W + x0 + dx] = if (bits >> dx) & 1 != 0 { fg } else { bg };
                     }
                 }
             }
@@ -466,7 +466,7 @@ mod tests {
         let mut off = None;
         for (dy, bits) in glyph.iter().enumerate() {
             for dx in 0..8 {
-                if bits >> dx & 1 != 0 {
+                if (bits >> dx) & 1 != 0 {
                     on = Some(dy * 320 + dx);
                 } else {
                     off = Some(dy * 320 + dx);

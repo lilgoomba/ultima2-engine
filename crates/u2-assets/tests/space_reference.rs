@@ -1,3 +1,4 @@
+#![allow(clippy::format_collect)]
 //! Optional fixtures generated outside the repo by executing the owned Upgrade
 //! rocket/space routines end to end (launch, frames, keys, landing scan).
 use u2_assets::{

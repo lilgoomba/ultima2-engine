@@ -1,3 +1,4 @@
+#![allow(clippy::format_collect)]
 //! Opt-in comparison with original C)ast handler executions (0x330B, SPEC §26):
 //! overhead from the letter dispatch and below ground from the dungeon loop's
 //! dispatch, to 0x0C30/0x0C33 or the surface exit. Set U2_GAME_DIR and

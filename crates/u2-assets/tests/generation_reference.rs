@@ -1,3 +1,4 @@
+#![allow(clippy::format_collect)]
 //! Optional comparison with executions of the original title/creation code.
 //! Creation rows use [`FrontEnd::reference_create`] (the original typed
 //! routine); the game itself only offers the cursor-key creator.

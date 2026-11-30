@@ -902,7 +902,7 @@ fn find_sounds_dir(explicit: Option<&Path>) -> Option<PathBuf> {
     let exe = exe_dir();
     let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
     let has = |d: &Path| d.join("sounds").is_dir().then(|| u2_assets::sfx::sounds_dir(d));
-    explicit.and_then(&has).or_else(|| enhanced::find_pack_dir(None, exe.as_deref(), appdir.as_deref()).and_then(|d| has(&d)))
+    explicit.and_then(has).or_else(|| enhanced::find_pack_dir(None, exe.as_deref(), appdir.as_deref()).and_then(|d| has(&d)))
 }
 
 fn play_track(st: &PlayState) -> Option<Track> {

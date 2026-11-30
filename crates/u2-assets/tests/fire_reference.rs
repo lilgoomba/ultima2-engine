@@ -1,3 +1,4 @@
+#![allow(clippy::format_collect)]
 //! Optional comparisons with locally generated original-routine executions of
 //! F)ire (0x37C1), A)ttack on Minax and the castle monster phase with Minax.
 //! No executable bytes, tables or reference outputs are stored here. Opt in

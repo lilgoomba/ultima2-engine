@@ -1,3 +1,4 @@
+#![allow(clippy::format_collect)]
 //! Optional comparison with executions of the original G/S/V/I/N/H/J/Y
 //! handlers, from the letter dispatch to the shared end-of-command. Fixtures
 //! live outside the repository (U2_ITEMS_REFERENCE, with U2_GAME_DIR for the

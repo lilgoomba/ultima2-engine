@@ -1,3 +1,4 @@
+#![allow(clippy::format_collect)]
 //! Opt-in comparison with original executions of one dungeon/tower turn
 //! (SPEC §25). Fixtures stay outside the repository: set U2_GAME_DIR and
 //! U2_DUNGEON_REFERENCE.
