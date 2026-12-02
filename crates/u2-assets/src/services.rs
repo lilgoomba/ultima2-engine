@@ -169,14 +169,11 @@ impl ServiceSession {
     /// Overlay list for Pub and hotel attribute menus.
     pub fn choice_menu(&self) -> Option<ChoiceMenu> {
         match self.phase {
-            Phase::PubMenu => Some(ChoiceMenu::new(
-                "Pub",
-                "Digit or Enter. Esc ignored.",
-                vec![ChoiceRow { key: b'1', label: format!("1  Drink ({} gold)", self.rules.drink_cost) }, ChoiceRow { key: b'2', label: "2  Tip".into() }],
-                Some(b'1'),
-            )),
+            Phase::PubMenu => {
+                Some(ChoiceMenu::new("Pub", "Digit or Enter. Esc ignored.", vec![ChoiceRow::priced(b'1', "1  Drink", self.rules.drink_cost), ChoiceRow::new(b'2', "2  Tip")], Some(b'1')))
+            }
             Phase::Attribute(_) => {
-                let rows = ["Str", "Agi", "Sta", "Cha", "Wis", "Int"].iter().enumerate().map(|(i, n)| ChoiceRow { key: b'1' + i as u8, label: format!("{}  {n}", i + 1) }).collect();
+                let rows = ["Str", "Agi", "Sta", "Cha", "Wis", "Int"].iter().enumerate().map(|(i, n)| ChoiceRow::new(b'1' + i as u8, format!("{}  {n}", i + 1))).collect();
                 Some(ChoiceMenu::new("Train attribute", "Digit or Enter. Already paid.", rows, Some(b'1')))
             }
             _ => None,

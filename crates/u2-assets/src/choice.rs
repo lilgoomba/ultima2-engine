@@ -25,6 +25,29 @@ const SELECTED: u8 = 4;
 pub struct ChoiceRow {
     pub key: u8,
     pub label: String,
+    pub price: Option<u16>,
+}
+
+impl ChoiceRow {
+    pub fn new(key: u8, label: impl Into<String>) -> Self {
+        Self { key, label: label.into(), price: None }
+    }
+
+    pub fn priced(key: u8, label: impl Into<String>, gold: u16) -> Self {
+        Self { key, label: label.into(), price: Some(gold) }
+    }
+}
+
+/// Compact gold amount used in vendor lists, e.g. `123g`.
+pub fn gold_label(gold: u16) -> String {
+    format!("{gold}g")
+}
+
+fn row_inner_width(row: &ChoiceRow) -> usize {
+    match row.price {
+        Some(gold) => row.label.len() + 2 + gold_label(gold).len(),
+        None => row.label.len(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +86,7 @@ impl ChoiceMenu {
         for i in 0..=last {
             if i == 0 || owned(kind, player, i) {
                 let name = kind.name(exe, i);
-                rows.push(ChoiceRow { key: b'0' + i, label: format!("{i}  {name}") });
+                rows.push(ChoiceRow::new(b'0' + i, format!("{i}  {name}")));
             }
         }
         let current = match kind {
@@ -76,8 +99,8 @@ impl ChoiceMenu {
     }
 
     /// Shop catalog (Weapons, Armour, spells). Food / horse go straight to Y/N.
-    pub fn shop(session: &ShopSession, exe: &Exe) -> Option<Self> {
-        session.choice_menu(exe)
+    pub fn shop(session: &ShopSession, exe: &Exe, player: &PlayerRecord) -> Option<Self> {
+        session.choice_menu(exe, player)
     }
 
     /// Pub and hotel attribute menus. Amount prompts stay in the message band.
@@ -162,7 +185,7 @@ impl ChoiceMenu {
         let more_up = self.more_above();
         let more_down = self.more_below();
         let hint = if more_up || more_down { format!("{}  PgUp/PgDn.", self.hint) } else { self.hint.clone() };
-        let inner = self.rows.iter().map(|r| r.label.len()).chain([self.title.len(), hint.len(), 7]).max().unwrap_or(0).clamp(22, 34);
+        let inner = self.rows.iter().map(row_inner_width).chain([self.title.len(), hint.len(), 7]).max().unwrap_or(0).clamp(22, 34);
         let width = inner + 4;
         let visible = self.window().len();
         let height = (1 + usize::from(more_up) + visible + usize::from(more_down) + 1).min(MAP_ROWS as usize);
@@ -200,7 +223,18 @@ impl ChoiceMenu {
             if sel {
                 put(&mut w, left + 1, y, ">", SELECTED);
             }
-            put(&mut w, text_col, y, &row.label, if sel { SELECTED } else { LABEL });
+            let attr = if sel { SELECTED } else { LABEL };
+            put(&mut w, text_col, y, &row.label, attr);
+            if let Some(gold) = row.price {
+                let tag = gold_label(gold);
+                let col = right.saturating_sub(2 + tag.len() as u8);
+                if col > text_col + row.label.len() as u8 {
+                    put(&mut w, col, y, &tag, attr);
+                } else {
+                    // Tight row: keep the price, even if it sits closer to the name.
+                    put(&mut w, text_col.saturating_add(row.label.len() as u8).saturating_add(1), y, &tag, attr);
+                }
+            }
             y = y.saturating_add(1);
         }
         if more_down && y < MAP_ROWS {
@@ -286,7 +320,7 @@ mod tests {
 
     #[test]
     fn digits_and_enter_return_the_original_selector_key() {
-        let mut m = ChoiceMenu::new("Ready weapon", "Digit?", vec![ChoiceRow { key: b'0', label: "0  Hands".into() }, ChoiceRow { key: b'5', label: "5  Sword".into() }], Some(b'5'));
+        let mut m = ChoiceMenu::new("Ready weapon", "Digit?", vec![ChoiceRow::new(b'0', "0  Hands"), ChoiceRow::new(b'5', "5  Sword")], Some(b'5'));
         assert_eq!(m.input(ChoiceKey::Digit(b'9')), Some(b'9'), "unowned digits still finish the command");
         assert_eq!(m.input(ChoiceKey::Confirm), Some(b'5'));
         assert_eq!(m.input(ChoiceKey::Up), None);
@@ -298,7 +332,7 @@ mod tests {
 
     #[test]
     fn draw_puts_every_row_on_its_own_line_inside_the_map() {
-        let rows: Vec<_> = (0..=9).map(|i| ChoiceRow { key: b'0' + i, label: format!("{i}  Weapon{i}") }).collect();
+        let rows: Vec<_> = (0..=9).map(|i| ChoiceRow::new(b'0' + i, format!("{i}  Weapon{i}"))).collect();
         let m = ChoiceMenu::new("Ready weapon", "Digit or Enter. Esc ignored.", rows, Some(b'0'));
         let lines = screen(&m.draw());
         assert!(lines.iter().any(|l| l.contains("Ready weapon")));
@@ -315,7 +349,7 @@ mod tests {
 
     #[test]
     fn paging_keeps_the_highlight_visible() {
-        let rows: Vec<_> = (0..20).map(|i| ChoiceRow { key: b'a' + i as u8, label: format!("item{i}") }).collect();
+        let rows: Vec<_> = (0..20).map(|i| ChoiceRow::new(b'a' + i as u8, format!("item{i}"))).collect();
         let mut m = ChoiceMenu::new("Many", "hint", rows, None);
         assert_eq!(m.scroll, 0);
         assert!(!m.more_above());
@@ -339,5 +373,23 @@ mod tests {
         let back = screen(&m.draw());
         assert!(back.iter().any(|l| l.contains("item0")), "{back:?}");
         assert!(back.iter().any(|l| l.contains("v more")), "{back:?}");
+    }
+
+    #[test]
+    fn vendor_prices_are_right_aligned_on_the_same_line() {
+        let rows = vec![ChoiceRow::new(b'0', "0  Leave"), ChoiceRow::priced(b'1', "1  Dagger", 91), ChoiceRow::priced(b'6', "6  Great Sword", 1234)];
+        let m = ChoiceMenu::new("Weapons", "Digit or Enter. 0 leaves.", rows, Some(b'0'));
+        let lines = screen(&m.draw());
+        let dagger = lines.iter().find(|l| l.contains("1  Dagger")).unwrap_or_else(|| panic!("{lines:?}"));
+        let sword = lines.iter().find(|l| l.contains("6  Great Sword")).unwrap_or_else(|| panic!("{lines:?}"));
+        assert!(dagger.contains("91g"), "{dagger:?}");
+        assert!(sword.contains("1234g"), "{sword:?}");
+        assert!(dagger.trim_end().ends_with("91g"), "price should sit on the right: {dagger:?}");
+        assert!(sword.trim_end().ends_with("1234g"), "price should sit on the right: {sword:?}");
+        let d_at = dagger.rfind("91g").unwrap();
+        let s_at = sword.rfind("1234g").unwrap();
+        assert_eq!(d_at + "91g".len(), s_at + "1234g".len(), "prices must share a right edge: {dagger:?} / {sword:?}");
+        assert!(lines.iter().all(|l| l.len() <= 40), "{lines:?}");
+        assert!(lines[..20].iter().filter(|l| !l.is_empty()).all(|l| l.len() < 40), "{lines:?}");
     }
 }

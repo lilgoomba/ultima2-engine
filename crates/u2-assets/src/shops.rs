@@ -193,16 +193,17 @@ impl ShopSession {
     }
 
     /// Overlay list for a digit catalog. Food / horse quotes have no list.
-    pub fn choice_menu(&self, exe: &Exe) -> Option<ChoiceMenu> {
+    pub fn choice_menu(&self, exe: &Exe, player: &PlayerRecord) -> Option<ChoiceMenu> {
         if self.quote.is_some() {
             return None;
         }
         let max = if self.kind == ShopKind::Weapons { 8 } else { 6 };
-        let mut rows = vec![ChoiceRow { key: b'0', label: "0  Leave".into() }];
+        let mut rows = vec![ChoiceRow::new(b'0', "0  Leave")];
         for d in 1..=max {
             let index = self.kind.index(d)?;
             let name = self.kind.item_name(exe, index);
-            rows.push(ChoiceRow { key: b'0' + d, label: format!("{d}  {name}") });
+            let gold = self.rules.price(player, self.kind, index);
+            rows.push(ChoiceRow::priced(b'0' + d, format!("{d}  {name}"), gold));
         }
         Some(ChoiceMenu::new(self.kind.label(), "Digit or Enter. 0 leaves.", rows, Some(b'0')))
     }
@@ -363,5 +364,49 @@ mod tests {
     fn runtime_reader_rejects_truncated_or_invalid_parameters() {
         assert!(Exe::unchecked(vec![]).shop_rules().is_err());
         assert!(Exe::unchecked(vec![0; crate::exe::ULTIMAII_EXE_SIZE]).shop_rules().is_err());
+    }
+
+    #[test]
+    fn overlay_price_equals_the_quoted_transaction_price() {
+        let exe = Exe::unchecked(vec![]);
+        let catalogs = [ShopKind::Weapons, ShopKind::Armour, ShopKind::Cleric, ShopKind::Wizard];
+        let quotes = [ShopKind::Food, ShopKind::Transport];
+        let characters = [(0x00, 0x00, 1), (0x10, 0x10, 1), (0x11, 0x00, 1), (0x25, 0x25, 1), (0x50, 0x49, 1), (0x99, 0x99, 1), (0x12, 0x34, 2), (0x01, 0x99, 2), (0x30, 0x05, 2)];
+        for (cha, int, class) in characters {
+            let mut p = player();
+            p.set_byte(off::CHA, cha);
+            p.set_byte(off::INT, int);
+            p.set_byte(off::CLASS, class);
+            for kind in catalogs {
+                let ok = ShopSession::new(kind, &p, rules());
+                if (kind == ShopKind::Cleric && class != 1) || (kind == ShopKind::Wizard && class != 2) {
+                    assert!(ok.is_err(), "{kind:?} class {class}");
+                    continue;
+                }
+                let session = ok.unwrap();
+                let menu = session.choice_menu(&exe, &p).expect("catalog should have a list");
+                let mut seen = 0;
+                for row in &menu.rows {
+                    if row.key == b'0' {
+                        assert_eq!(row.price, None, "Leave has no price");
+                        continue;
+                    }
+                    let index = kind.index(row.key - b'0').unwrap();
+                    let expected = rules().price(&p, kind, index);
+                    assert_eq!(row.price, Some(expected), "{kind:?} digit {} cha={cha:02x} int={int:02x}", row.key - b'0');
+                    let mut buy = ShopSession::new(kind, &p, rules()).unwrap();
+                    assert_eq!(buy.input(&mut p, row.key), None);
+                    assert_eq!(buy.quote.unwrap().cost, expected, "Y/N quote must match the list");
+                    seen += 1;
+                }
+                let max = if kind == ShopKind::Weapons { 8 } else { 6 };
+                assert_eq!(seen, max);
+            }
+            for kind in quotes {
+                let session = ShopSession::new(kind, &p, rules()).unwrap();
+                assert!(session.choice_menu(&exe, &p).is_none(), "{kind:?} has no list");
+                assert_eq!(session.quote.unwrap().cost, rules().price(&p, kind, 0));
+            }
+        }
     }
 }

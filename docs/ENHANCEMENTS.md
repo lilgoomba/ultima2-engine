@@ -161,7 +161,9 @@ The logical framebuffer stays 320×200, as the original's screen.
   and commas). Ready, Wear, Magic-ready, shop catalogs, and short Pub /
   hotel menus open as a compact list over the map: one owned or offered
   item per line, a highlight cursor, the original digit keys, and
-  "^ more" / "v more" when the list is longer than the window.
+  "^ more" / "v more" when the list is longer than the window. Shop
+  catalogs (and the pub drink) show this character's price for each
+  item, right-aligned, matching the Y/N quote.
   `--screenshot` keeps the original run-on prompt in the message band.
   Full-screen
   text is a 40×25 grid that fills 640×400 exactly, so no line is dropped

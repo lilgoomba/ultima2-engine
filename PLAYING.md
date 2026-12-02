@@ -288,11 +288,16 @@ not a retail counter. A king immediately takes tribute if affordable.
 
 Weapons offer 1–8, armour 1–6; spell shops offer 1–6 and require the matching
 class. In normal play the catalog is a compact list over the map, like Ready
-and Wear (digit keys still work; 0 leaves). Choose a digit to see the exact
-quote, then Y to buy; any other key at confirmation declines. The list hides
-for the short Y/N prompt. At numeric selection, Escape/non-digits are
-ignored and 0 or an out-of-stock digit ends the transaction. Food and horse
-shops go directly to Y/N. Purchases give one weapon/armour, five spells,
+and Wear (digit keys still work; 0 leaves). Each item shows the gold this
+character would be charged at this shop, right-aligned as e.g. 123g; that
+figure is the same price as the Y/N quote (charisma, intelligence, and the
+verified shop formula). Choose a digit to see the exact quote, then Y to
+buy; any other key at confirmation declines. The list hides for the short
+Y/N prompt. At numeric selection, Escape/non-digits are ignored and 0 or
+an out-of-stock digit ends the transaction. The pub list shows the drink
+price the same way; tip and hotel training have no fixed item price (you
+pick an amount, or have already paid). Food and horse shops go directly
+to a Y/N quote that already includes the price. Purchases give one weapon/armour, five spells,
 100 food, or a mounted horse. Counts wrap at 100 and food at 10,000, as in
 the original. Bought gear is not automatically readied; use R/W/M.
 

@@ -2,6 +2,17 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Shop lists show this character's prices (2026-12-02)
+
+### Added (engine options, not original behaviour)
+- Weapons, armour, cleric and wizard shop catalogs now show the gold
+  this character would be charged next to each item, right-aligned as
+  e.g. 123g. The figure uses the verified shop formula (charisma,
+  intelligence, and shop-specific ranks) and always matches the Y/N
+  quote. The pub list shows the drink price the same way. Tip, hotel
+  attribute, food and horse prompts have no extra list (food and horse
+  already quote a price). `--screenshot` is unchanged.
+
 ## Ready and Wear lists stay on screen (2026-12-02)
 
 ### Fixed (engine options, not original behaviour)

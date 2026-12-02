@@ -2793,7 +2793,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                                 finish_shop(&mut st, &exe, outcome);
                             } else {
                                 st.show(session.prompt(&exe));
-                                choice = session.choice_menu(&exe);
+                                choice = session.choice_menu(&exe, &st.player);
                             }
                         }
                         continue;
@@ -2830,7 +2830,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                                 }
                                 if u2_assets::readable::active(a.screenshot.is_some()) {
                                     if let Some(s) = shop.as_ref() {
-                                        choice = s.choice_menu(&exe);
+                                        choice = s.choice_menu(&exe, &st.player);
                                     } else if let Some(s) = service.as_ref() {
                                         choice = s.choice_menu();
                                     }
