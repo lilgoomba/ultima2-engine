@@ -177,7 +177,7 @@ impl ServiceSession {
             )),
             Phase::Attribute(_) => {
                 let rows = ["Str", "Agi", "Sta", "Cha", "Wis", "Int"].iter().enumerate().map(|(i, n)| ChoiceRow { key: b'1' + i as u8, label: format!("{}  {n}", i + 1) }).collect();
-                Some(ChoiceMenu::new("Train attribute", "Digit or Enter. Already paid. Esc ignored.", rows, Some(b'1')))
+                Some(ChoiceMenu::new("Train attribute", "Digit or Enter. Already paid.", rows, Some(b'1')))
             }
             _ => None,
         }

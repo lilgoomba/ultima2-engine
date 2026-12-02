@@ -204,7 +204,7 @@ impl ShopSession {
             let name = self.kind.item_name(exe, index);
             rows.push(ChoiceRow { key: b'0' + d, label: format!("{d}  {name}") });
         }
-        Some(ChoiceMenu::new(self.kind.label(), "Digit or Enter. 0 leaves. Esc ignored.", rows, Some(b'0')))
+        Some(ChoiceMenu::new(self.kind.label(), "Digit or Enter. 0 leaves.", rows, Some(b'0')))
     }
     /// None is an unfinished modal interaction. A finished rejection also ends
     /// this command; callers must not reopen it or charge a separate turn.

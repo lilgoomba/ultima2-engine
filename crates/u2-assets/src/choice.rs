@@ -71,7 +71,7 @@ impl ChoiceMenu {
             EquipmentKind::Armor => player.ready_armor(),
             EquipmentKind::Spell => player.ready_spell(),
         };
-        let hint = "Digit or Enter. 0 selects. Esc ignored.";
+        let hint = "Digit or Enter. Esc ignored.";
         Self::new(kind.label(), hint, rows, Some(b'0' + current))
     }
 
@@ -162,7 +162,7 @@ impl ChoiceMenu {
         let more_up = self.more_above();
         let more_down = self.more_below();
         let hint = if more_up || more_down { format!("{}  PgUp/PgDn.", self.hint) } else { self.hint.clone() };
-        let inner = self.rows.iter().map(|r| r.label.len()).chain([self.title.len(), hint.len(), 7]).max().unwrap_or(0).clamp(22, 36);
+        let inner = self.rows.iter().map(|r| r.label.len()).chain([self.title.len(), hint.len(), 7]).max().unwrap_or(0).clamp(22, 34);
         let width = inner + 4;
         let visible = self.window().len();
         let height = (1 + usize::from(more_up) + visible + usize::from(more_down) + 1).min(MAP_ROWS as usize);
@@ -170,13 +170,14 @@ impl ChoiceMenu {
         let top = ((MAP_ROWS as usize).saturating_sub(height) / 2).max(1) as u8;
         let mut w = TextWriter::new();
         w.right = 0x27;
+        let right = left.saturating_add(width as u8);
         let put = |w: &mut TextWriter, col: u8, row: u8, s: &str, attr: u8| {
             if row >= MAP_ROWS {
                 return;
             }
             w.at(col, row);
             w.attr = attr;
-            let max = (COLS.saturating_sub(col)) as usize;
+            let max = (right.min(COLS).saturating_sub(col)) as usize;
             let bytes = if s.len() > max { s.as_bytes()[..max].to_vec() } else { s.as_bytes().to_vec() };
             w.text(&bytes);
         };
@@ -298,15 +299,18 @@ mod tests {
     #[test]
     fn draw_puts_every_row_on_its_own_line_inside_the_map() {
         let rows: Vec<_> = (0..=9).map(|i| ChoiceRow { key: b'0' + i, label: format!("{i}  Weapon{i}") }).collect();
-        let m = ChoiceMenu::new("Ready weapon", "Digit or Enter. 0 selects. Esc ignored.", rows, Some(b'0'));
+        let m = ChoiceMenu::new("Ready weapon", "Digit or Enter. Esc ignored.", rows, Some(b'0'));
         let lines = screen(&m.draw());
         assert!(lines.iter().any(|l| l.contains("Ready weapon")));
         for i in 0..=9 {
             let hits: Vec<_> = lines.iter().filter(|l| l.contains(&format!("{i}  Weapon{i}"))).collect();
             assert_eq!(hits.len(), 1, "item {i} must appear on exactly one line: {lines:?}");
         }
-        assert!(lines.iter().any(|l| l.contains("Digit or Enter")));
+        assert!(lines.iter().any(|l| l.contains("Digit or Enter. Esc ignored.")), "{lines:?}");
         assert!(lines[20..].iter().all(|l| l.is_empty()), "the message band must stay free");
+        // Compact: the panel is narrower than the 40-column screen.
+        let painted: Vec<&String> = lines[..20].iter().filter(|l| !l.is_empty()).collect();
+        assert!(painted.iter().all(|l| l.len() < 40), "panel must leave a map margin: {painted:?}");
     }
 
     #[test]
