@@ -148,9 +148,9 @@ From a source checkout you can also run a demo that needs no game files
 | T then a direction | Transact across a counter; select stock, then Y confirms |
 | O then a direction, then a digit | Offer 0–900 gold to an adjacent NPC; hotel may ask attribute |
 | A then a direction | Attack |
-| R then 0–9 | Ready weapon (0 = hands) |
-| W then 0–9 | Wear armour (0 or 7–9 = skin); W no longer moves west |
-| M then 0–9 | Ready a spell |
+| R then 0–9 | Ready weapon (0 = hands). A list of owned weapons opens over the map |
+| W then 0–9 | Wear armour (0 or 7–9 = skin); W no longer moves west. Owned list as for R |
+| M then 0–9 | Ready a spell. Owned spells are listed the same way |
 | C | Cast the ready spell (needs a wand or staff; only works below ground) |
 | F then a direction | Fire a ship's cannons at an adjacent creature (only aboard a ship) |
 | Z | Z)tats: the character screen; any key returns (a turn passes) |
@@ -255,18 +255,27 @@ The starfield picture is a simple stand-in for the original graphics.
 
 ### Equipment selection
 
-Use R/W/M, then a digit from the number row or numeric keypad. Other keys,
-including Escape, are ignored at these prompts; the original has no cancel
-key. **0 selects hands/skin/no spell; it does not keep the old equipment.**
-Armour digits 7–9 also select skin. A successful or rejected digit takes one
-turn: enemies act and the Earth door clock advances, but no food is charged.
-Waiting at a prompt does not advance a turn.
+Use R/W/M, then a digit from the number row or numeric keypad. In normal
+play a compact list opens over the map: only 0 (hands, skin, or no spell)
+and the items you own, one per line, with a highlight on the currently
+readied choice. Up/Down (and PgUp/PgDn) move the highlight; Enter selects
+it. Digit keys still choose by their original number, including items that
+are not listed — unowned weapons and armour then fail as they always did.
+When the list is longer than the window it scrolls and shows "^ more" /
+"v more". Other keys, including Escape, are ignored; the original has no
+cancel key. `--screenshot` keeps the original run-on prompt in the message
+window and does not open the list.
+
+**0 selects hands/skin/no spell; it does not keep the old equipment.**
+Armour digits 7–9 also select skin (they are not listed, but still work if
+typed). A successful or rejected digit takes one turn: enemies act and the
+Earth door clock advances, but no food is charged. Waiting at a prompt
+does not advance a turn.
 
 Weapons/armour must be owned (except hands/skin), and agility/strength must
 pass the original strict raw-byte threshold. A failure leaves the previous
 choice equipped. Inventory is not consumed. Magic-ready checks neither
-ownership nor class; it prepares a spell but does not cast one. Menus and
-results use the existing window-title interface, not the original text panel.
+ownership nor class; it prepares a spell but does not cast one.
 
 ### Retail shops
 
@@ -278,8 +287,10 @@ Directly adjacent NPCs use their verified behavior-indexed TLK or EXE response,
 not a retail counter. A king immediately takes tribute if affordable.
 
 Weapons offer 1–8, armour 1–6; spell shops offer 1–6 and require the matching
-class. Choose a digit to see the exact quote, then Y to buy; any other key
-at confirmation declines. At numeric selection, Escape/non-digits are
+class. In normal play the catalog is a compact list over the map, like Ready
+and Wear (digit keys still work; 0 leaves). Choose a digit to see the exact
+quote, then Y to buy; any other key at confirmation declines. The list hides
+for the short Y/N prompt. At numeric selection, Escape/non-digits are
 ignored and 0 or an out-of-stock digit ends the transaction. Food and horse
 shops go directly to Y/N. Purchases give one weapon/armour, five spells,
 100 food, or a mounted horse. Counts wrap at 100 and food at 10,000, as in
@@ -328,9 +339,13 @@ None is saved in `PLAYER`: they are kept in
   [ENHANCEMENTS.md](docs/ENHANCEMENTS.md) for modes that are not offered.
 * **Text**: in every video mode the engine uses a readable unscii-8 font
   at 16×16 on a 640×400 composite (menus, overlays, intro, creation,
-  Ztats, shops, and the play message window). CGA text uses the CGA
-  palette. `--screenshot` is the exception and stays on the original 8×8
-  glyphs for reference comparison.
+  Ztats, shops, and the play message window). Long messages wrap at
+  spaces and commas, not mid-word. Ready, Wear, Magic-ready, shop
+  catalogs, and short Pub / hotel menus open as a compact list over the
+  map (owned or offered items, one per line, with a highlight; see
+  Equipment selection). CGA text uses the CGA palette. `--screenshot`
+  is the exception and stays on the original 8×8 glyphs and the original
+  run-on prompts, for reference comparison.
 * **Fullscreen** (also Alt+Enter, `--fullscreen`): borderless desktop.
 * **Scaling**: Whole pixels (default), Fill window, or Stretch. The window
   is resizable; `--scale N` is the starting size multiplier (default 3).

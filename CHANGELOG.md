@@ -2,6 +2,20 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Ready and Wear lists stay on screen (2026-12-02)
+
+### Fixed (engine options, not original behaviour)
+- Ready weapon, Wear armour, Magic-ready, shop catalogs, and short Pub /
+  hotel menus no longer dump a run-on list into the four-line message
+  band, where it wrapped mid-word and scrolled the first items off the
+  screen. In normal play a compact list opens over the map: only 0 and
+  the items you own (or the shop's offered stock), one per line, with a
+  highlight on the current choice. Digit keys and Esc still finish the
+  command as they always did; Up/Down, PgUp/PgDn and Enter move or
+  confirm the highlight. When the list is longer than the window it
+  scrolls and shows "^ more" / "v more". The message wrapper now breaks
+  at spaces and commas, not mid-word. `--screenshot` is unchanged.
+
 ## Message log line scrolling (2026-11-29)
 
 ### Changed (engine options, not original behaviour)

@@ -1,5 +1,6 @@
 //! Independently implemented retail rules from SPEC §17. Names and numeric
 //! pricing parameters are read from the owned EXE; no original tables here.
+use crate::choice::{ChoiceMenu, ChoiceRow};
 use crate::equipment::EquipmentKind;
 use crate::exe::Exe;
 use crate::map::{MapId, WorldMap};
@@ -189,6 +190,21 @@ impl ShopSession {
         let max = if self.kind == ShopKind::Weapons { 8 } else { 6 };
         let choices: Vec<_> = (1..=max).map(|i| format!("{i}={}", self.kind.item_name(exe, self.kind.index(i).unwrap()))).collect();
         format!("{}: {}. Digit? (0 leaves; Esc ignored)", self.kind.label(), choices.join(", "))
+    }
+
+    /// Overlay list for a digit catalog. Food / horse quotes have no list.
+    pub fn choice_menu(&self, exe: &Exe) -> Option<ChoiceMenu> {
+        if self.quote.is_some() {
+            return None;
+        }
+        let max = if self.kind == ShopKind::Weapons { 8 } else { 6 };
+        let mut rows = vec![ChoiceRow { key: b'0', label: "0  Leave".into() }];
+        for d in 1..=max {
+            let index = self.kind.index(d)?;
+            let name = self.kind.item_name(exe, index);
+            rows.push(ChoiceRow { key: b'0' + d, label: format!("{d}  {name}") });
+        }
+        Some(ChoiceMenu::new(self.kind.label(), "Digit or Enter. 0 leaves. Esc ignored.", rows, Some(b'0')))
     }
     /// None is an unfinished modal interaction. A finished rejection also ends
     /// this command; callers must not reopen it or charge a separate turn.

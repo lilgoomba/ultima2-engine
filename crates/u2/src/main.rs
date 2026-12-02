@@ -15,6 +15,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use u2_assets::aids;
 use u2_assets::bindings::Bindings;
+use u2_assets::choice::{ChoiceKey, ChoiceMenu};
 use u2_assets::config::{self, Config};
 use u2_assets::enhanced::{self, Pack};
 use u2_assets::equipment::{EquipmentKind, Selection};
@@ -1675,6 +1676,20 @@ fn equipment_digit(key: Keycode) -> Option<u8> {
         _ => None,
     }
 }
+fn choice_key(k: Keycode) -> Option<ChoiceKey> {
+    if let Some(d) = equipment_digit(k) {
+        return Some(ChoiceKey::Digit(d));
+    }
+    match k {
+        Keycode::Up => Some(ChoiceKey::Up),
+        Keycode::Down => Some(ChoiceKey::Down),
+        Keycode::PageUp => Some(ChoiceKey::PageUp),
+        Keycode::PageDown => Some(ChoiceKey::PageDown),
+        Keycode::Return | Keycode::KpEnter => Some(ChoiceKey::Confirm),
+        _ => None,
+    }
+}
+
 fn complete_equipment(st: &mut PlayState, exe: &Exe, kind: EquipmentKind, key: u8) -> bool {
     let Some(selection) = st.select_equipment(kind, key) else {
         return false;
@@ -2137,6 +2152,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
     let mut shop: Option<ShopSession> = None;
     let mut service: Option<ServiceSession> = None;
     let mut equipment: Option<EquipmentKind> = None;
+    let mut choice: Option<ChoiceMenu> = None;
     let mut yelling = false;
     let mut dir_deadline: Option<std::time::Instant> = None;
     let mut ztats_screen: Option<u2_assets::aids::ZtatsView> = None;
@@ -2412,6 +2428,10 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                 pw = w;
                 ph = h;
                 frame = out;
+                if let Some(menu) = choice.as_ref() {
+                    let (_, _, out) = u2_assets::readable::apply_full(&frame, pw as usize, ph as usize, &menu.draw(), &text_colours, &text_pal);
+                    frame = out;
+                }
             }
             blit_smoothed(canvas, &tc, &mut slot, &frame, pw, ph, &settings.qol)?;
         }
@@ -2723,28 +2743,58 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                     }
 
                     if let Some(kind) = equipment {
-                        if let Some(key) = equipment_digit(k) {
-                            if complete_equipment(&mut st, &exe, kind, key) {
-                                equipment = None;
+                        if let Some(ck) = choice_key(k) {
+                            let digit = match choice.as_mut() {
+                                Some(menu) => menu.input(ck),
+                                None => match ck {
+                                    ChoiceKey::Digit(d) => Some(d),
+                                    _ => None,
+                                },
+                            };
+                            if let Some(digit) = digit {
+                                if complete_equipment(&mut st, &exe, kind, digit) {
+                                    equipment = None;
+                                    choice = None;
+                                }
                             }
                         }
                         continue;
                     }
                     if let Some(session) = service.as_mut() {
-                        if let Some(outcome) = session.input(&mut st.player, equipment_digit(k).unwrap_or(0), &mut st.combat_rng) {
-                            service = None;
-                            finish_service(&mut st, &exe, outcome);
+                        let key = if let Some(menu) = choice.as_mut() {
+                            choice_key(k).and_then(|ck| menu.input(ck))
                         } else {
-                            st.show(session.prompt());
+                            // Amount prompts, or digits when the overlay is off (--screenshot).
+                            Some(equipment_digit(k).unwrap_or(0))
+                        };
+                        if let Some(key) = key {
+                            if let Some(outcome) = session.input(&mut st.player, key, &mut st.combat_rng) {
+                                service = None;
+                                choice = None;
+                                finish_service(&mut st, &exe, outcome);
+                            } else {
+                                st.show(session.prompt());
+                                choice = session.choice_menu();
+                            }
                         }
                         continue;
                     }
                     if let Some(session) = shop.as_mut() {
-                        if let Some(outcome) = session.input(&mut st.player, shop_key(k)) {
-                            shop = None;
-                            finish_shop(&mut st, &exe, outcome);
+                        let key = if let Some(menu) = choice.as_mut() {
+                            choice_key(k).and_then(|ck| menu.input(ck))
                         } else {
-                            st.show(session.prompt(&exe));
+                            // Y/N confirm, or the original catalog keys when the overlay is off.
+                            Some(shop_key(k))
+                        };
+                        if let Some(key) = key {
+                            if let Some(outcome) = session.input(&mut st.player, key) {
+                                shop = None;
+                                choice = None;
+                                finish_shop(&mut st, &exe, outcome);
+                            } else {
+                                st.show(session.prompt(&exe));
+                                choice = session.choice_menu(&exe);
+                            }
                         }
                         continue;
                     }
@@ -2778,8 +2828,18 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                                     u2_assets::shops::ShopKind::Oracle => service = open_service(&mut st, &exe, service_rules, ServiceKind::Oracle),
                                     _ => shop = open_shop(&mut st, &exe, shop_rules, kind),
                                 }
+                                if u2_assets::readable::active(a.screenshot.is_some()) {
+                                    if let Some(s) = shop.as_ref() {
+                                        choice = s.choice_menu(&exe);
+                                    } else if let Some(s) = service.as_ref() {
+                                        choice = s.choice_menu();
+                                    }
+                                }
                             } else if let TurnResult::Service { kind } = r {
                                 service = open_service(&mut st, &exe, service_rules, kind);
+                                if u2_assets::readable::active(a.screenshot.is_some()) {
+                                    choice = service.as_ref().and_then(|s| s.choice_menu());
+                                }
                             } else {
                                 apply_play(speaker, g, &mut st, r);
                             }
@@ -2798,6 +2858,9 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                                 st.pending = None;
                                 st.show(kind.prompt(&exe));
                                 equipment = Some(kind);
+                                if u2_assets::readable::active(a.screenshot.is_some()) {
+                                    choice = Some(ChoiceMenu::equipment(kind, &exe, &st.player));
+                                }
                             }
                         }
                         Keycode::P => {

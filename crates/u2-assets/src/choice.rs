@@ -1,0 +1,339 @@
+//! Overlay choice lists for Ready, Wear, Magic-ready, shops, and short
+//! service menus. The original printed a single run-on line in the four-row
+//! message window, which wrapped mid-word and scrolled the first items off
+//! the screen. These lists sit over the map, one owned (or offered) item
+//! per line. Digit keys (and Esc) still finish the command exactly as they
+//! did; arrows and Enter only move a highlight. When the list is longer
+//! than the window it scrolls and shows "^ more" / "v more".
+//! `--screenshot` never opens this overlay.
+
+use crate::equipment::EquipmentKind;
+use crate::exe::Exe;
+use crate::save::PlayerRecord;
+use crate::services::ServiceSession;
+use crate::shops::ShopSession;
+use crate::text::{TextOp, TextWriter};
+
+const COLS: u8 = 40;
+const MAP_ROWS: u8 = 20;
+const PAGE: usize = 12;
+const HEAD: u8 = 2;
+const LABEL: u8 = 0;
+const SELECTED: u8 = 4;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChoiceRow {
+    pub key: u8,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceKey {
+    Digit(u8),
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Confirm,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChoiceMenu {
+    pub title: String,
+    pub hint: String,
+    pub rows: Vec<ChoiceRow>,
+    pub selected: usize,
+    /// Index of the first visible row (a sliding window, not a page jump).
+    pub scroll: usize,
+}
+
+impl ChoiceMenu {
+    pub fn new(title: impl Into<String>, hint: impl Into<String>, rows: Vec<ChoiceRow>, current: Option<u8>) -> Self {
+        let selected = current.and_then(|k| rows.iter().position(|r| r.key == k)).unwrap_or(0);
+        let mut m = ChoiceMenu { title: title.into(), hint: hint.into(), rows, selected, scroll: 0 };
+        m.reveal();
+        m
+    }
+
+    /// Ready weapon / Wear armour / Magic-ready: 0 and every owned slot.
+    /// Unowned digits are omitted from the list but still work if typed.
+    pub fn equipment(kind: EquipmentKind, exe: &Exe, player: &PlayerRecord) -> Self {
+        let last = if kind == EquipmentKind::Armor { 6 } else { 9 };
+        let mut rows = Vec::new();
+        for i in 0..=last {
+            if i == 0 || owned(kind, player, i) {
+                let name = kind.name(exe, i);
+                rows.push(ChoiceRow { key: b'0' + i, label: format!("{i}  {name}") });
+            }
+        }
+        let current = match kind {
+            EquipmentKind::Weapon => player.ready_weapon(),
+            EquipmentKind::Armor => player.ready_armor(),
+            EquipmentKind::Spell => player.ready_spell(),
+        };
+        let hint = "Digit or Enter. 0 selects. Esc ignored.";
+        Self::new(kind.label(), hint, rows, Some(b'0' + current))
+    }
+
+    /// Shop catalog (Weapons, Armour, spells). Food / horse go straight to Y/N.
+    pub fn shop(session: &ShopSession, exe: &Exe) -> Option<Self> {
+        session.choice_menu(exe)
+    }
+
+    /// Pub and hotel attribute menus. Amount prompts stay in the message band.
+    pub fn service(session: &ServiceSession) -> Option<Self> {
+        session.choice_menu()
+    }
+
+    pub fn current_key(&self) -> Option<u8> {
+        self.rows.get(self.selected).map(|r| r.key)
+    }
+
+    /// Digit / Enter yield the key to feed the original selector. Movement
+    /// keys only change the highlight. Anything else is ignored (including Esc).
+    pub fn input(&mut self, key: ChoiceKey) -> Option<u8> {
+        if self.rows.is_empty() {
+            return match key {
+                ChoiceKey::Digit(d) => Some(d),
+                _ => None,
+            };
+        }
+        match key {
+            ChoiceKey::Digit(d) => Some(d),
+            ChoiceKey::Confirm => self.current_key(),
+            ChoiceKey::Up => {
+                if self.selected > 0 {
+                    self.selected -= 1;
+                    self.reveal();
+                }
+                None
+            }
+            ChoiceKey::Down => {
+                if self.selected + 1 < self.rows.len() {
+                    self.selected += 1;
+                    self.reveal();
+                }
+                None
+            }
+            ChoiceKey::PageUp => {
+                self.selected = self.selected.saturating_sub(PAGE);
+                self.reveal();
+                None
+            }
+            ChoiceKey::PageDown => {
+                self.selected = (self.selected + PAGE).min(self.rows.len() - 1);
+                self.reveal();
+                None
+            }
+        }
+    }
+
+    fn reveal(&mut self) {
+        if self.rows.is_empty() {
+            self.scroll = 0;
+            return;
+        }
+        let vis = PAGE.min(self.rows.len());
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        } else if self.selected >= self.scroll + vis {
+            self.scroll = self.selected + 1 - vis;
+        }
+        let max_scroll = self.rows.len().saturating_sub(vis);
+        self.scroll = self.scroll.min(max_scroll);
+    }
+
+    fn window(&self) -> &[ChoiceRow] {
+        let end = (self.scroll + PAGE).min(self.rows.len());
+        &self.rows[self.scroll..end]
+    }
+
+    fn more_above(&self) -> bool {
+        self.scroll > 0
+    }
+
+    fn more_below(&self) -> bool {
+        self.scroll + self.window().len() < self.rows.len()
+    }
+
+    /// A compact panel of text ops over the map (rows 0..20). The message
+    /// band is left alone.
+    pub fn draw(&self) -> Vec<TextOp> {
+        let more_up = self.more_above();
+        let more_down = self.more_below();
+        let hint = if more_up || more_down { format!("{}  PgUp/PgDn.", self.hint) } else { self.hint.clone() };
+        let inner = self.rows.iter().map(|r| r.label.len()).chain([self.title.len(), hint.len(), 7]).max().unwrap_or(0).clamp(22, 36);
+        let width = inner + 4;
+        let visible = self.window().len();
+        let height = (1 + usize::from(more_up) + visible + usize::from(more_down) + 1).min(MAP_ROWS as usize);
+        let left = ((COLS as usize).saturating_sub(width) / 2) as u8;
+        let top = ((MAP_ROWS as usize).saturating_sub(height) / 2).max(1) as u8;
+        let mut w = TextWriter::new();
+        w.right = 0x27;
+        let put = |w: &mut TextWriter, col: u8, row: u8, s: &str, attr: u8| {
+            if row >= MAP_ROWS {
+                return;
+            }
+            w.at(col, row);
+            w.attr = attr;
+            let max = (COLS.saturating_sub(col)) as usize;
+            let bytes = if s.len() > max { s.as_bytes()[..max].to_vec() } else { s.as_bytes().to_vec() };
+            w.text(&bytes);
+        };
+        // Solid panel so the map does not show through.
+        for r in 0..height {
+            put(&mut w, left, top + r as u8, &" ".repeat(width), LABEL);
+        }
+        let text_col = left + 2;
+        put(&mut w, text_col, top, &self.title, HEAD);
+        let mut y = top + 1;
+        if more_up {
+            put(&mut w, text_col, y, "^ more", HEAD);
+            y = y.saturating_add(1);
+        }
+        for (i, row) in self.window().iter().enumerate() {
+            if y >= MAP_ROWS {
+                break;
+            }
+            let sel = self.scroll + i == self.selected;
+            if sel {
+                put(&mut w, left + 1, y, ">", SELECTED);
+            }
+            put(&mut w, text_col, y, &row.label, if sel { SELECTED } else { LABEL });
+            y = y.saturating_add(1);
+        }
+        if more_down && y < MAP_ROWS {
+            put(&mut w, text_col, y, "v more", HEAD);
+            y = y.saturating_add(1);
+        }
+        if y < MAP_ROWS {
+            put(&mut w, text_col, y, &hint, HEAD);
+        }
+        w.ops
+    }
+}
+
+fn owned(kind: EquipmentKind, player: &PlayerRecord, index: u8) -> bool {
+    if index == 0 {
+        return true;
+    }
+    match kind {
+        EquipmentKind::Weapon => player.weapon(index as usize - 1) != 0,
+        EquipmentKind::Armor => index < 7 && player.armor(index as usize - 1) != 0,
+        EquipmentKind::Spell => player.spell(index as usize - 1) != 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::save::off;
+
+    fn player() -> PlayerRecord {
+        let mut p = PlayerRecord::parse(&[0; 256]).unwrap();
+        p.set_byte(off::STR, 0x99);
+        p.set_byte(off::AGI, 0x99);
+        p
+    }
+
+    fn keys(m: &ChoiceMenu) -> Vec<u8> {
+        m.rows.iter().map(|r| r.key).collect()
+    }
+
+    fn screen(ops: &[TextOp]) -> Vec<String> {
+        let mut rows = vec![vec![b' '; 40]; 25];
+        for op in ops {
+            if let TextOp::Put { col, row, ch, .. } = *op {
+                if (row as usize) < 25 && (col as usize) < 40 {
+                    rows[row as usize][col as usize] = ch;
+                }
+            }
+        }
+        rows.into_iter().map(|r| String::from_utf8(r).unwrap().trim_end().to_string()).collect()
+    }
+
+    #[test]
+    fn equipment_lists_zero_and_only_owned_items() {
+        let exe = Exe::unchecked(vec![]);
+        let mut p = player();
+        p.set_weapon(0, 1); // dagger
+        p.set_weapon(4, 1); // sword
+        p.set_ready_weapon(1);
+        let m = ChoiceMenu::equipment(EquipmentKind::Weapon, &exe, &p);
+        assert_eq!(keys(&m), vec![b'0', b'1', b'5']);
+        assert_eq!(m.current_key(), Some(b'1'), "highlight starts on the ready weapon");
+        assert!(m.rows.iter().all(|r| !r.label.contains("Mace") || r.key == b'2'));
+        assert!(!keys(&m).contains(&b'2'));
+    }
+
+    #[test]
+    fn armour_and_spell_lists_follow_ownership() {
+        let exe = Exe::unchecked(vec![]);
+        let mut p = player();
+        p.set_armor(0, 1);
+        p.set_ready_armor(1);
+        let a = ChoiceMenu::equipment(EquipmentKind::Armor, &exe, &p);
+        assert_eq!(keys(&a), vec![b'0', b'1']);
+        // spell(0) is Light, ready index 1.
+        p.set_byte(off::SPELLS, 0x01);
+        p.set_ready_spell(1);
+        let s = ChoiceMenu::equipment(EquipmentKind::Spell, &exe, &p);
+        assert_eq!(s.rows[0].key, b'0');
+        assert!(keys(&s).contains(&b'1'));
+        assert!(!keys(&s).contains(&b'9'));
+    }
+
+    #[test]
+    fn digits_and_enter_return_the_original_selector_key() {
+        let mut m = ChoiceMenu::new("Ready weapon", "Digit?", vec![ChoiceRow { key: b'0', label: "0  Hands".into() }, ChoiceRow { key: b'5', label: "5  Sword".into() }], Some(b'5'));
+        assert_eq!(m.input(ChoiceKey::Digit(b'9')), Some(b'9'), "unowned digits still finish the command");
+        assert_eq!(m.input(ChoiceKey::Confirm), Some(b'5'));
+        assert_eq!(m.input(ChoiceKey::Up), None);
+        assert_eq!(m.current_key(), Some(b'0'));
+        assert_eq!(m.input(ChoiceKey::Confirm), Some(b'0'));
+        assert_eq!(m.input(ChoiceKey::Down), None);
+        assert_eq!(m.current_key(), Some(b'5'));
+    }
+
+    #[test]
+    fn draw_puts_every_row_on_its_own_line_inside_the_map() {
+        let rows: Vec<_> = (0..=9).map(|i| ChoiceRow { key: b'0' + i, label: format!("{i}  Weapon{i}") }).collect();
+        let m = ChoiceMenu::new("Ready weapon", "Digit or Enter. 0 selects. Esc ignored.", rows, Some(b'0'));
+        let lines = screen(&m.draw());
+        assert!(lines.iter().any(|l| l.contains("Ready weapon")));
+        for i in 0..=9 {
+            let hits: Vec<_> = lines.iter().filter(|l| l.contains(&format!("{i}  Weapon{i}"))).collect();
+            assert_eq!(hits.len(), 1, "item {i} must appear on exactly one line: {lines:?}");
+        }
+        assert!(lines.iter().any(|l| l.contains("Digit or Enter")));
+        assert!(lines[20..].iter().all(|l| l.is_empty()), "the message band must stay free");
+    }
+
+    #[test]
+    fn paging_keeps_the_highlight_visible() {
+        let rows: Vec<_> = (0..20).map(|i| ChoiceRow { key: b'a' + i as u8, label: format!("item{i}") }).collect();
+        let mut m = ChoiceMenu::new("Many", "hint", rows, None);
+        assert_eq!(m.scroll, 0);
+        assert!(!m.more_above());
+        assert!(m.more_below(), "20 rows do not fit in one window");
+        let first = screen(&m.draw());
+        assert!(first.iter().any(|l| l.contains("v more")), "{first:?}");
+        assert!(first.iter().all(|l| !l.contains("^ more")), "{first:?}");
+        for _ in 0..12 {
+            m.input(ChoiceKey::Down);
+        }
+        assert_eq!(m.selected, 12);
+        assert!(m.scroll > 0, "the window must follow the highlight");
+        let lines = screen(&m.draw());
+        assert!(lines.iter().any(|l| l.contains("item12")), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("item0")), "scrolled-off rows must leave the window: {lines:?}");
+        assert!(lines.iter().any(|l| l.contains("^ more")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("v more")), "{lines:?}");
+        m.input(ChoiceKey::PageUp);
+        assert_eq!(m.selected, 0);
+        assert_eq!(m.scroll, 0);
+        let back = screen(&m.draw());
+        assert!(back.iter().any(|l| l.contains("item0")), "{back:?}");
+        assert!(back.iter().any(|l| l.contains("v more")), "{back:?}");
+    }
+}

@@ -1,5 +1,6 @@
 //! Fresh implementation of overhead service/quest transactions, SPEC §18.
 use crate::battle::CombatRng;
+use crate::choice::{ChoiceMenu, ChoiceRow};
 use crate::exe::Exe;
 use crate::map::MapId;
 use crate::save::{off, PlayerRecord};
@@ -165,6 +166,23 @@ impl ServiceSession {
             Phase::Attribute(_) => "1=Str, 2=Agi, 3=Sta, 4=Cha, 5=Wis, 6=Int. Digit? (already paid; Esc ignored)".into(),
         }
     }
+    /// Overlay list for Pub and hotel attribute menus.
+    pub fn choice_menu(&self) -> Option<ChoiceMenu> {
+        match self.phase {
+            Phase::PubMenu => Some(ChoiceMenu::new(
+                "Pub",
+                "Digit or Enter. Esc ignored.",
+                vec![ChoiceRow { key: b'1', label: format!("1  Drink ({} gold)", self.rules.drink_cost) }, ChoiceRow { key: b'2', label: "2  Tip".into() }],
+                Some(b'1'),
+            )),
+            Phase::Attribute(_) => {
+                let rows = ["Str", "Agi", "Sta", "Cha", "Wis", "Int"].iter().enumerate().map(|(i, n)| ChoiceRow { key: b'1' + i as u8, label: format!("{}  {n}", i + 1) }).collect();
+                Some(ChoiceMenu::new("Train attribute", "Digit or Enter. Already paid. Esc ignored.", rows, Some(b'1')))
+            }
+            _ => None,
+        }
+    }
+
     pub fn input(&mut self, p: &mut PlayerRecord, key: u8, rng: &mut CombatRng) -> Option<ServiceOutcome> {
         if !key.is_ascii_digit() {
             return None;

@@ -102,28 +102,17 @@ fn row_text(cells: &[[(u8, u8); COLS]; ROWS], row: usize, lo: usize, hi: usize) 
     s.trim_end().to_string()
 }
 
-/// Wrap `s` at `width` on spaces; a word longer than `width` is still split.
+/// Wrap `s` at `width` on spaces and after commas; a token longer than
+/// `width` is still split. Commas stay with the token they end.
 pub fn wrap_words(s: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return vec![s.to_string()];
     }
     let mut lines = Vec::new();
     let mut cur = String::new();
-    for word in s.split(' ') {
-        if word.is_empty() {
-            continue;
-        }
+    for word in wrap_tokens(s) {
         if cur.is_empty() {
-            if word.len() <= width {
-                cur = word.to_string();
-            } else {
-                let mut rest = word;
-                while rest.len() > width {
-                    lines.push(rest[..width].to_string());
-                    rest = &rest[width..];
-                }
-                cur = rest.to_string();
-            }
+            push_long(&mut lines, &mut cur, word, width);
             continue;
         }
         if cur.len() + 1 + word.len() <= width {
@@ -131,16 +120,7 @@ pub fn wrap_words(s: &str, width: usize) -> Vec<String> {
             cur.push_str(word);
         } else {
             lines.push(std::mem::take(&mut cur));
-            if word.len() <= width {
-                cur = word.to_string();
-            } else {
-                let mut rest = word;
-                while rest.len() > width {
-                    lines.push(rest[..width].to_string());
-                    rest = &rest[width..];
-                }
-                cur = rest.to_string();
-            }
+            push_long(&mut lines, &mut cur, word, width);
         }
     }
     if !cur.is_empty() {
@@ -150,6 +130,72 @@ pub fn wrap_words(s: &str, width: usize) -> Vec<String> {
         lines.push(String::new());
     }
     lines
+}
+
+fn wrap_tokens(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for word in s.split(' ') {
+        if word.is_empty() {
+            continue;
+        }
+        let mut start = 0;
+        for (i, c) in word.char_indices() {
+            if c == ',' && i + 1 < word.len() {
+                out.push(&word[start..=i]);
+                start = i + 1;
+            }
+        }
+        if start < word.len() {
+            out.push(&word[start..]);
+        }
+    }
+    out
+}
+
+fn push_long(lines: &mut Vec<String>, cur: &mut String, word: &str, width: usize) {
+    if word.len() <= width {
+        *cur = word.to_string();
+        return;
+    }
+    let mut rest = word;
+    while rest.len() > width {
+        lines.push(rest[..width].to_string());
+        rest = &rest[width..];
+    }
+    *cur = rest.to_string();
+}
+
+/// Join lines the original 30-column writer split mid-word (or at a trailing
+/// space) and wrap them again at spaces and commas. A shorter line is a
+/// hard CR and starts a new paragraph.
+pub fn reflow_message(lines: &[&str], width: usize) -> Vec<String> {
+    let mut paras: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut prev: Option<&str> = None;
+    for line in lines {
+        let line = line.trim_end();
+        if let Some(p) = prev {
+            let full = p.len() >= width;
+            if full && !p.ends_with(' ') && !line.starts_with(' ') {
+                // mid-word wrap: glue the two halves back together
+            } else if full && p.ends_with(' ') {
+                if !cur.ends_with(' ') {
+                    cur.push(' ');
+                }
+            } else if !cur.is_empty() {
+                paras.push(std::mem::take(&mut cur));
+            }
+        }
+        cur.push_str(line);
+        prev = Some(line);
+    }
+    if !cur.is_empty() {
+        paras.push(cur);
+    }
+    if paras.is_empty() {
+        return vec![String::new()];
+    }
+    paras.into_iter().flat_map(|p| wrap_words(&p, width)).collect()
 }
 
 fn put_glyph(out: &mut [u8], w: usize, h: usize, x: usize, y: usize, ch: u8, colour: [u8; 3], glyphs: &[[u8; 8]; 128], scale: usize) {
@@ -284,23 +330,15 @@ pub fn apply(rgb: &[u8], w: usize, h: usize, ops: &[TextOp], colours: &[u8; 8], 
     let cells = cells_from_ops(ops);
     // Four message rows, reflowed at word boundaries into the left 30
     // columns; the status column (30..=39) is drawn as it is.
-    let mut body = String::new();
-    for row in MSG_TOP..=23 {
-        let line = row_text(&cells, row as usize, 0, MSG_RIGHT as usize);
-        if !body.is_empty() && !body.ends_with('\n') {
-            body.push('\n');
-        }
-        body.push_str(&line);
+    let raw: Vec<String> = (MSG_TOP..=23).map(|row| row_text(&cells, row as usize, 0, MSG_RIGHT as usize)).collect();
+    let attr = cells[MSG_TOP as usize][0].1; // message attr is 0 in play
+    let refs: Vec<&str> = raw.iter().map(String::as_str).collect();
+    let mut display: Vec<(String, u8)> = reflow_message(&refs, (MSG_RIGHT + 1) as usize).into_iter().map(|l| (l, attr)).collect();
+    // Drop a lone empty line produced from a blank band.
+    if display.len() == 1 && display[0].0.is_empty() {
+        display.clear();
     }
-    // Reflow preserving existing line breaks when they already fall on a
-    // space or are short; wrap any leftover mid-word line at spaces.
-    let mut display: Vec<(String, u8)> = Vec::new();
-    for line in body.split('\n') {
-        let attr = cells[MSG_TOP as usize][0].1; // message attr is 0 in play
-        for wline in wrap_words(line, (MSG_RIGHT + 1) as usize) {
-            display.push((wline, attr));
-        }
-    }
+
     // Keep as many trailing lines as fit (the latest scrollback), so a
     // wrap that adds a line does not drop the newest text.
     let pad = 4;
@@ -426,8 +464,30 @@ mod tests {
 
     #[test]
     fn wrap_breaks_on_spaces_not_mid_word() {
-        assert_eq!(wrap_words("A jester sings: HO HO HO!", 16), ["A jester sings:", "HO HO HO!"]);
-        assert_eq!(wrap_words("Transact-East", 20), ["Transact-East"]);
+        assert_eq!(wrap_words("A jester sings: HO HO HO!", 16), vec!["A jester sings:".to_string(), "HO HO HO!".to_string()]);
+        assert_eq!(wrap_words("Transact-East", 20), vec!["Transact-East".to_string()]);
+    }
+
+    #[test]
+    fn wrap_breaks_after_commas() {
+        let lines = wrap_words("5=Sword, 6=Great Sword, 7=Light Sword, 8=Phaser", 30);
+        assert!(lines.iter().all(|l| l.len() <= 30), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.ends_with("Ligh") || l.starts_with("t Sword")), "must not split Light: {lines:?}");
+        assert!(lines.iter().any(|l| l.contains("Light Sword")), "{lines:?}");
+    }
+
+    #[test]
+    fn reflow_glues_mid_word_wraps_then_breaks_on_spaces_and_commas() {
+        // What the original 30-column writer does to the Ready prompt:
+        let mid = ["5=Sword, 6=Great Sword, 7=Ligh", "t Sword, 8=Phaser, 9=Quick Swo", "rd. Digit? (0 selects, Esc ign", "ored)"];
+        let lines = reflow_message(&mid, 30);
+        assert!(lines.iter().all(|l| l.len() <= 30), "{lines:?}");
+        let joined = lines.join("|");
+        assert!(!joined.contains("Ligh|t "), "{lines:?}");
+        assert!(!joined.contains("Swo|rd"), "{lines:?}");
+        assert!(joined.contains("Light Sword"), "{lines:?}");
+        assert!(joined.contains("Quick Sword"), "{lines:?}");
+        assert!(joined.contains("Digit?"), "{lines:?}");
     }
 
     #[test]

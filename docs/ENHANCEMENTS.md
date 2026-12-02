@@ -157,7 +157,13 @@ The logical framebuffer stays 320×200, as the original's screen.
   not the IBM BIOS / VGA ROM font, which is not in this repository) at
   16×16 on a 640×400 composite: menus, overlays, intro and title slides,
   character creation, Ztats, shops, prompts, and the play-screen message
-  band (which also has a quiet panel, padding and word-wrap). Full-screen
+  band (which also has a quiet panel, padding, and word-wrap at spaces
+  and commas). Ready, Wear, Magic-ready, shop catalogs, and short Pub /
+  hotel menus open as a compact list over the map: one owned or offered
+  item per line, a highlight cursor, the original digit keys, and
+  "^ more" / "v more" when the list is longer than the window.
+  `--screenshot` keeps the original run-on prompt in the message band.
+  Full-screen
   text is a 40×25 grid that fills 640×400 exactly, so no line is dropped
   or overflows. CGA and EGA graphics are nearest-neighbour scaled
   underneath and keep their palettes; CGA text is folded onto the

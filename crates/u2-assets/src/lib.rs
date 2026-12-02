@@ -6,6 +6,7 @@
 //! a legally owned original copy. No original code or game data is embedded;
 //! tests use synthetic data built from the spec.
 
+pub mod choice;
 pub mod demo;
 pub mod equipment;
 pub mod error;
