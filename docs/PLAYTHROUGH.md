@@ -28,3 +28,21 @@ driver live outside the repository (`/workspace/u2-reference/playthrough/`,
 | 10 | Minax slain | Force fields in her castle cost 1000 hits per step without the ring; each hit she survives moves her to the other throne room; she costs 100 hits per turn within three squares | ending screenshots, final save |
 
 Status and evidence are kept in `RELEASE_READINESS.md`.
+
+## 0.1.0-beta.1 validation (2026-12-04, America/Los_Angeles)
+
+Evidence lives outside this repository, under
+`/workspace/u2-reference/playthrough/runs/beta/`. A packaged AppImage
+run (`ultima2-engine-d556fa3-x86_64.AppImage`) on a private Xvfb and an
+isolated XDG (turbo, 0% message delay, God mode off) did the following:
+
+- Created a new character with the cursor-key creator and verified
+  Q / quit / relaunch / P (`fresh/checkpoints/01-fresh-created`).
+- Copied official checkpoint 11 (hash unchanged on the official FILE),
+  verified the same resume, taxied a time door to the Pangea castle
+  grass, and attempted an uncheated Minax fight: two of five Phaser
+  blows landed; the harness then aborted alive. There is no ending
+  screenshot from this run.
+
+A full fresh-character-to-Minax grind was not repeated; checkpoints
+01–11 above remain the official record of that path.

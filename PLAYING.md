@@ -5,7 +5,7 @@ copy** of the game: the CD-ROM *Ultima 1-3* collection or the GOG.com
 edition. The AppImage contains the engine and SDL2, but **no game
 files**.
 
-**Status: incomplete gameplay prototype, not a complete faithful game.**
+**Status: 0.1.0-beta.1 (Linux AppImage prerelease), not a final release.** See [docs/BETA.md](docs/BETA.md) for known limitations. The uncheated packaged ending is still unverified.
 With a named original character, outdoor exploration now resumes the map,
 position and transport recorded in PLAYER (including Upgrade galactic
 saves). Resource values and counts use the original packed-decimal encoding,

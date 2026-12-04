@@ -5,7 +5,19 @@ The Revenge of the Enchantress* (the MS-DOS port, as sold on the
 *Ultima 1-3* CD-ROM and by GOG.com). It is written independently in Rust
 with SDL2, from a written specification. Linux first.
 
-**Status: early.** Today it has:
+**0.1.0-beta.1 — a Linux desktop beta, not a final release.** Play with
+your own original DOS game files. No original game files are included
+in the repository or the AppImage. This is an independent, unofficial
+project, not affiliated with or endorsed by Origin Systems, Electronic
+Arts, Richard Garriott, or GOG. Testing scope and known limitations:
+[docs/BETA.md](docs/BETA.md). Publication boundaries:
+[docs/PUBLICATION-AUDIT.md](docs/PUBLICATION-AUDIT.md). Quality-of-life
+roadmap: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+Build the Linux AppImage with
+`VERSION=0.1.0-beta.1 packaging/build-appimage.sh`.
+
+Today it has:
 
 * `u2-assets`: a library that parses the DOS data formats, verified
   against an original copy:
@@ -57,6 +69,9 @@ with SDL2, from a written specification. Linux first.
 * [`docs/SPEC.md`](docs/SPEC.md): the format spec, with sources. Each
   item is marked as verified against original data, documented publicly,
   in conflict, or unknown.
+* [`docs/BETA.md`](docs/BETA.md): 0.1.0-beta.1 scope, how to try the AppImage, and known limitations.
+* [`docs/PUBLICATION-AUDIT.md`](docs/PUBLICATION-AUDIT.md): pre-publication review (no original game data, disassembly or IBM font in the repository).
+* [`docs/ROADMAP.md`](docs/ROADMAP.md): remaining quality-of-life work.
 * [`docs/RELEASE_READINESS.md`](docs/RELEASE_READINESS.md): release gates,
   tested/untested/stand-in inventory and the required uncheated full playthrough.
 
@@ -203,11 +218,14 @@ U2_GAME_DIR="/path/to/Ultima2" cargo test --workspace
 packaging/build-appimage.sh
 ```
 
-builds `build/ultima2-engine-<version>-x86_64.AppImage`. It contains the
-`u2` binary and SDL2, but **no game files**. See [PLAYING.md](PLAYING.md).
+builds `build/ultima2-engine-<version>-x86_64.AppImage`. Pass
+`VERSION=0.1.0-beta.1` for the beta artifact. It contains the `u2`
+binary, SDL2 and the enhanced pack, but **no game files**. See
+[PLAYING.md](PLAYING.md) and [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [CREDITS](CREDITS).
-Ultima II is copyright Origin Systems / Electronic Arts; this engine
-contains none of the original game's files.
+GPL-3.0-or-later. See [LICENSE](LICENSE), [CREDITS](CREDITS) and
+[THIRD_PARTY.md](THIRD_PARTY.md). Ultima II is copyright Origin
+Systems / Electronic Arts; this engine contains none of the original
+game's files.

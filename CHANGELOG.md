@@ -1,6 +1,25 @@
 # Changelog
 
-No tagged releases yet; entries are by milestone.
+## 0.1.0-beta.1
+
+First Linux x86-64 beta of ultima2-engine. This is a prerelease, not a
+final release. Beta work should focus on bugs and regressions.
+
+- Faithful outdoor, town, castle, dungeon/tower, space, combat, shops,
+  services, transport, time doors, character generation, death/restart,
+  Ztats, Ready/Wear/Magic, Cast, Fire, Minax and ending logic as
+  documented in docs/SPEC.md and verified against original traces
+  where those fixtures exist.
+- Engine options (F1), readable unscii-8 text, Enhanced video/sound
+  packs, and original music, all off-default except save slots (on).
+  Shop and Ready/Wear lists show this character's price and the
+  agility or strength needed to ready a weapon or armour.
+- Linux AppImage only. Your own Ultima II files are required; none
+  are distributed. See docs/BETA.md and docs/PUBLICATION-AUDIT.md.
+
+Testing scope and caveats: see docs/BETA.md. Historical milestone
+entries below.
+
 
 ## Shop and Ready lists show use requirements (2026-12-02)
 
