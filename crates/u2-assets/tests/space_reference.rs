@@ -113,7 +113,12 @@ fn original_rocket_trips_match_end_to_end() {
         };
         assert_eq!(outcome, boundary, "{name}: outcome");
         assert_eq!(idx, reads.len(), "{name}: keyboard reads");
-        assert_eq!(got_msgs, msgs, "{name}: messages");
+        // Fuel/Xeno/Yako/Zabo are stamped in the column-30 status block, not
+        // the message window (SPEC §21). The original-trace fixture records
+        // those four string IDs at launch because it hooked every print;
+        // compare the message-window sequence only.
+        let window = |ids: Vec<u16>| ids.into_iter().filter(|m| !matches!(*m, rocket::msg::FUEL | rocket::msg::XENO | rocket::msg::YAKO | rocket::msg::ZABO)).collect::<Vec<_>>();
+        assert_eq!(window(got_msgs), window(msgs), "{name}: messages");
         if boundary == "0xe62" {
             // The comparison stops on entry to the death routine, which then
             // zeroes hits, food (with fraction), experience and gold.
