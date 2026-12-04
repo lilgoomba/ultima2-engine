@@ -273,9 +273,13 @@ Earth door clock advances, but no food is charged. Waiting at a prompt
 does not advance a turn.
 
 Weapons/armour must be owned (except hands/skin), and agility/strength must
-pass the original strict raw-byte threshold. A failure leaves the previous
-choice equipped. Inventory is not consumed. Magic-ready checks neither
-ownership nor class; it prepares a spell but does not cast one.
+pass the original strict raw-byte threshold (`8 × index` less than the
+packed attribute byte). A failure leaves the previous choice equipped.
+The Ready and Wear lists show that threshold next to each item (e.g. Agi
+29, Str 21) and mark anything this character cannot use with a `*` (and a
+dimmer colour). Inventory is not consumed. Magic-ready checks neither
+ownership nor class; it prepares a spell but does not cast one, so those
+lists have no requirement column.
 
 ### Retail shops
 
@@ -291,7 +295,9 @@ class. In normal play the catalog is a compact list over the map, like Ready
 and Wear (digit keys still work; 0 leaves). Each item shows the gold this
 character would be charged at this shop, right-aligned as e.g. 123g; that
 figure is the same price as the Y/N quote (charisma, intelligence, and the
-verified shop formula). Choose a digit to see the exact quote, then Y to
+verified shop formula). Weapons and armour also show the Ready/Wear
+requirement (Agi or Str) and a `*` if this character cannot use the item
+yet; buying it is still allowed, as in the original. Choose a digit to see the exact quote, then Y to
 buy; any other key at confirmation declines. The list hides for the short
 Y/N prompt. At numeric selection, Escape/non-digits are ignored and 0 or
 an out-of-stock digit ends the transaction. The pub list shows the drink

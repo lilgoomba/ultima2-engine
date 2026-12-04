@@ -203,7 +203,16 @@ impl ShopSession {
             let index = self.kind.index(d)?;
             let name = self.kind.item_name(exe, index);
             let gold = self.rules.price(player, self.kind, index);
-            rows.push(ChoiceRow::priced(b'0' + d, format!("{d}  {name}"), gold));
+            let mut row = ChoiceRow::priced(b'0' + d, format!("{d}  {name}"), gold);
+            let kind = match self.kind {
+                ShopKind::Weapons => Some(EquipmentKind::Weapon),
+                ShopKind::Armour => Some(EquipmentKind::Armor),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                row = row.with_use(kind, index, player);
+            }
+            rows.push(row);
         }
         Some(ChoiceMenu::new(self.kind.label(), "Digit or Enter. 0 leaves.", rows, Some(b'0')))
     }
@@ -408,5 +417,41 @@ mod tests {
                 assert_eq!(session.quote.unwrap().cost, rules().price(&p, kind, 0));
             }
         }
+    }
+
+    #[test]
+    fn catalog_requirements_match_ready_wear_and_unusable_items_can_still_be_bought() {
+        let exe = Exe::unchecked(vec![]);
+        let mut p = player();
+        p.set_byte(off::CLASS, 0);
+        p.set_byte(off::AGI, 0x20); // displayed 20
+        p.set_byte(off::STR, 0x20);
+        p.set_gold(9999);
+        let weapons = ShopSession::new(ShopKind::Weapons, &p, rules()).unwrap().choice_menu(&exe, &p).unwrap();
+        let armour = ShopSession::new(ShopKind::Armour, &p, rules()).unwrap().choice_menu(&exe, &p).unwrap();
+        let sword = weapons.rows.iter().find(|r| r.key == b'5').unwrap();
+        let dagger = weapons.rows.iter().find(|r| r.key == b'1').unwrap();
+        let plate = armour.rows.iter().find(|r| r.key == b'4').unwrap();
+        let cloth = armour.rows.iter().find(|r| r.key == b'1').unwrap();
+        assert_eq!(sword.requirement.unwrap().label(), "Agi 29");
+        assert!(!sword.usable);
+        assert_eq!(dagger.requirement.unwrap().label(), "Agi 9");
+        assert!(dagger.usable);
+        assert_eq!(plate.requirement.unwrap().label(), "Str 21");
+        assert!(!plate.usable);
+        assert!(cloth.usable);
+        // Buying is still allowed, as in the original.
+        let before = (p.weapon(4), p.gold());
+        let mut buy = ShopSession::new(ShopKind::Weapons, &p, rules()).unwrap();
+        assert_eq!(buy.input(&mut p, b'5'), None);
+        let cost = buy.quote.unwrap().cost;
+        assert_eq!(cost, sword.price.unwrap());
+        assert!(matches!(buy.input(&mut p, b'Y'), Some(Outcome::Bought(_))));
+        assert_eq!(p.weapon(4), before.0 + 1);
+        assert_eq!(p.gold(), before.1 - cost);
+        // Spell catalogs have no Ready/Wear/Cast per-item requirement.
+        p.set_byte(off::CLASS, 2);
+        let wizard = ShopSession::new(ShopKind::Wizard, &p, rules()).unwrap().choice_menu(&exe, &p).unwrap();
+        assert!(wizard.rows.iter().all(|r| r.requirement.is_none() && r.usable));
     }
 }

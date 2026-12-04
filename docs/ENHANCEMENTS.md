@@ -163,7 +163,10 @@ The logical framebuffer stays 320×200, as the original's screen.
   item per line, a highlight cursor, the original digit keys, and
   "^ more" / "v more" when the list is longer than the window. Shop
   catalogs (and the pub drink) show this character's price for each
-  item, right-aligned, matching the Y/N quote.
+  item, right-aligned, matching the Y/N quote. Weapons and armour
+  lists (shops, Ready, and Wear) also show the agility or strength
+  needed to ready the item and mark anything this character cannot
+  use with a `*`. Buying an unusable item is still allowed.
   `--screenshot` keeps the original run-on prompt in the message band.
   Full-screen
   text is a 40×25 grid that fills 640×400 exactly, so no line is dropped

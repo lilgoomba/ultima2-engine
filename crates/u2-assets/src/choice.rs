@@ -7,7 +7,7 @@
 //! than the window it scrolls and shows "^ more" / "v more".
 //! `--screenshot` never opens this overlay.
 
-use crate::equipment::EquipmentKind;
+use crate::equipment::{can_use, use_requirement, EquipmentKind, UseRequirement};
 use crate::exe::Exe;
 use crate::save::PlayerRecord;
 use crate::services::ServiceSession;
@@ -20,21 +20,33 @@ const PAGE: usize = 12;
 const HEAD: u8 = 2;
 const LABEL: u8 = 0;
 const SELECTED: u8 = 4;
+/// Dimmer than LABEL (colour 9 vs 11) so unusable rows read as weaker in EGA
+/// and Enhanced; CGA also gets the `*` marker, which survives the 4-colour fold.
+const DIM: u8 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChoiceRow {
     pub key: u8,
     pub label: String,
     pub price: Option<u16>,
+    pub requirement: Option<UseRequirement>,
+    pub usable: bool,
 }
 
 impl ChoiceRow {
     pub fn new(key: u8, label: impl Into<String>) -> Self {
-        Self { key, label: label.into(), price: None }
+        Self { key, label: label.into(), price: None, requirement: None, usable: true }
     }
 
     pub fn priced(key: u8, label: impl Into<String>, gold: u16) -> Self {
-        Self { key, label: label.into(), price: Some(gold) }
+        Self { key, label: label.into(), price: Some(gold), requirement: None, usable: true }
+    }
+
+    /// Attach the Ready/Wear requirement (and whether this character meets it).
+    pub fn with_use(mut self, kind: EquipmentKind, index: u8, player: &PlayerRecord) -> Self {
+        self.requirement = use_requirement(kind, index);
+        self.usable = can_use(player, kind, index);
+        self
     }
 }
 
@@ -43,11 +55,23 @@ pub fn gold_label(gold: u16) -> String {
     format!("{gold}g")
 }
 
-fn row_inner_width(row: &ChoiceRow) -> usize {
-    match row.price {
-        Some(gold) => row.label.len() + 2 + gold_label(gold).len(),
-        None => row.label.len(),
+fn req_label(req: UseRequirement) -> String {
+    req.label()
+}
+
+fn row_suffix_width(row: &ChoiceRow) -> usize {
+    let mut n = 0;
+    if let Some(req) = row.requirement {
+        n += 2 + req_label(req).len();
     }
+    if let Some(gold) = row.price {
+        n += 2 + gold_label(gold).len();
+    }
+    n
+}
+
+fn row_inner_width(row: &ChoiceRow) -> usize {
+    row.label.len() + row_suffix_width(row)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +110,7 @@ impl ChoiceMenu {
         for i in 0..=last {
             if i == 0 || owned(kind, player, i) {
                 let name = kind.name(exe, i);
-                rows.push(ChoiceRow::new(b'0' + i, format!("{i}  {name}")));
+                rows.push(ChoiceRow::new(b'0' + i, format!("{i}  {name}")).with_use(kind, i, player));
             }
         }
         let current = match kind {
@@ -185,10 +209,30 @@ impl ChoiceMenu {
         let more_up = self.more_above();
         let more_down = self.more_below();
         let hint = if more_up || more_down { format!("{}  PgUp/PgDn.", self.hint) } else { self.hint.clone() };
-        let inner = self.rows.iter().map(row_inner_width).chain([self.title.len(), hint.len(), 7]).max().unwrap_or(0).clamp(22, 34);
-        let width = inner + 4;
+        let inner = self.rows.iter().map(row_inner_width).chain([self.title.len(), hint.len(), 7]).max().unwrap_or(0).clamp(22, 36);
+        let width = (inner + 4).min(COLS as usize);
+        let text_w = width.saturating_sub(4);
+        let selected = self.rows.get(self.selected);
+        let detail = selected.and_then(|row| {
+            if row_inner_width(row) <= text_w {
+                return None;
+            }
+            let mut parts = Vec::new();
+            if let Some(r) = row.requirement {
+                parts.push(r.label());
+                parts.push(if row.usable { "ok".into() } else { "can't use".into() });
+            }
+            if let Some(gold) = row.price {
+                parts.push(gold_label(gold));
+            }
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join("  ") + ".")
+            }
+        });
         let visible = self.window().len();
-        let height = (1 + usize::from(more_up) + visible + usize::from(more_down) + 1).min(MAP_ROWS as usize);
+        let height = (1 + usize::from(more_up) + visible + usize::from(more_down) + usize::from(detail.is_some()) + 1).min(MAP_ROWS as usize);
         let left = ((COLS as usize).saturating_sub(width) / 2) as u8;
         let top = ((MAP_ROWS as usize).saturating_sub(height) / 2).max(1) as u8;
         let mut w = TextWriter::new();
@@ -209,6 +253,7 @@ impl ChoiceMenu {
             put(&mut w, left, top + r as u8, &" ".repeat(width), LABEL);
         }
         let text_col = left + 2;
+        let price_w = self.rows.iter().filter_map(|r| r.price.map(gold_label)).map(|s| s.len()).max().unwrap_or(0);
         put(&mut w, text_col, top, &self.title, HEAD);
         let mut y = top + 1;
         if more_up {
@@ -220,19 +265,38 @@ impl ChoiceMenu {
                 break;
             }
             let sel = self.scroll + i == self.selected;
-            if sel {
+            let unusable = row.requirement.is_some() && !row.usable;
+            let attr = if unusable {
+                DIM
+            } else if sel {
+                SELECTED
+            } else {
+                LABEL
+            };
+            if sel && unusable {
+                put(&mut w, left, y, ">", SELECTED);
+                put(&mut w, left + 1, y, "*", SELECTED);
+            } else if sel {
                 put(&mut w, left + 1, y, ">", SELECTED);
+            } else if unusable {
+                put(&mut w, left + 1, y, "*", DIM);
             }
-            let attr = if sel { SELECTED } else { LABEL };
             put(&mut w, text_col, y, &row.label, attr);
-            if let Some(gold) = row.price {
-                let tag = gold_label(gold);
-                let col = right.saturating_sub(2 + tag.len() as u8);
-                if col > text_col + row.label.len() as u8 {
-                    put(&mut w, col, y, &tag, attr);
-                } else {
-                    // Tight row: keep the price, even if it sits closer to the name.
-                    put(&mut w, text_col.saturating_add(row.label.len() as u8).saturating_add(1), y, &tag, attr);
+            if row_inner_width(row) <= text_w {
+                if let Some(gold) = row.price {
+                    let tag = gold_label(gold);
+                    let col = right.saturating_sub(2 + tag.len() as u8);
+                    if col > text_col + row.label.len() as u8 {
+                        put(&mut w, col, y, &tag, attr);
+                    }
+                }
+                if let Some(req) = row.requirement {
+                    let tag = req_label(req);
+                    let req_end = if price_w > 0 { right.saturating_sub(2 + price_w as u8 + 2) } else { right.saturating_sub(2) };
+                    let col = req_end.saturating_sub(tag.len() as u8);
+                    if col > text_col + row.label.len() as u8 {
+                        put(&mut w, col, y, &tag, attr);
+                    }
                 }
             }
             y = y.saturating_add(1);
@@ -240,6 +304,12 @@ impl ChoiceMenu {
         if more_down && y < MAP_ROWS {
             put(&mut w, text_col, y, "v more", HEAD);
             y = y.saturating_add(1);
+        }
+        if let Some(text) = detail.as_ref() {
+            if y < MAP_ROWS {
+                put(&mut w, text_col, y, text, HEAD);
+                y = y.saturating_add(1);
+            }
         }
         if y < MAP_ROWS {
             put(&mut w, text_col, y, &hint, HEAD);
@@ -391,5 +461,46 @@ mod tests {
         assert_eq!(d_at + "91g".len(), s_at + "1234g".len(), "prices must share a right edge: {dagger:?} / {sword:?}");
         assert!(lines.iter().all(|l| l.len() <= 40), "{lines:?}");
         assert!(lines[..20].iter().filter(|l| !l.is_empty()).all(|l| l.len() < 40), "{lines:?}");
+    }
+
+    #[test]
+    fn requirements_and_star_match_ready_wear_usability() {
+        let exe = Exe::unchecked(vec![]);
+        let mut p = player();
+        p.set_byte(off::AGI, 0x20); // displayed 20: axe (19) works, bow (21) does not
+        p.set_weapon(0, 1);
+        p.set_weapon(2, 1);
+        p.set_weapon(3, 1);
+        p.set_ready_weapon(1);
+        let m = ChoiceMenu::equipment(EquipmentKind::Weapon, &exe, &p);
+        let dagger = m.rows.iter().find(|r| r.key == b'1').unwrap();
+        let axe = m.rows.iter().find(|r| r.key == b'3').unwrap();
+        let bow = m.rows.iter().find(|r| r.key == b'4').unwrap();
+        assert_eq!(dagger.requirement.unwrap().label(), "Agi 9");
+        assert!(dagger.usable);
+        assert_eq!(axe.requirement.unwrap().label(), "Agi 19");
+        assert!(axe.usable);
+        assert_eq!(bow.requirement.unwrap().label(), "Agi 21");
+        assert!(!bow.usable);
+        let lines = screen(&m.draw());
+        let bow_line = lines.iter().find(|l| l.contains(&bow.label)).unwrap_or_else(|| panic!("{lines:?}"));
+        let axe_line = lines.iter().find(|l| l.contains(&axe.label)).unwrap_or_else(|| panic!("{lines:?}"));
+        assert!(bow_line.contains('*'), "unusable bow must be starred: {bow_line:?}");
+        assert!(bow_line.contains("Agi 21"), "{bow_line:?}");
+        assert!(!axe_line.contains('*'), "usable axe must not be starred: {axe_line:?}");
+        assert!(axe_line.contains("Agi 19"), "{axe_line:?}");
+        assert!(lines.iter().all(|l| l.len() <= 40), "{lines:?}");
+    }
+
+    #[test]
+    fn tight_rows_put_the_highlighted_requirement_on_a_detail_line() {
+        let req = crate::equipment::use_requirement(EquipmentKind::Weapon, 5).unwrap();
+        let rows = vec![ChoiceRow { key: b'5', label: "5  A Very Extremely Long Sword Name".into(), price: Some(1234), requirement: Some(req), usable: false }];
+        let m = ChoiceMenu::new("Weapons", "Digit or Enter. 0 leaves.", rows, Some(b'5'));
+        let lines = screen(&m.draw());
+        assert!(lines.iter().any(|l| l.contains("A Very Extremely Long Sword Name")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("1234g")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("Agi 29") && l.contains("can't use")), "{lines:?}");
+        assert!(lines.iter().all(|l| l.len() <= 40), "{lines:?}");
     }
 }

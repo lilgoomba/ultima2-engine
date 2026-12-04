@@ -71,6 +71,60 @@ pub fn select(player: &mut PlayerRecord, kind: EquipmentKind, key: u8) -> Option
     Some(Selection::Equipped(index))
 }
 
+/// The Ready/Wear check in SPEC §16: `8 × index` must be strictly less than
+/// the raw packed-decimal attribute byte (agility for weapons, strength for
+/// armour). This is the lowest **displayed** decimal (0..=99) that passes.
+pub fn min_displayed_attribute(index: u8) -> u8 {
+    let need = 8u16 * u16::from(index);
+    for d in 0..=99u8 {
+        if need < u16::from(packed_decimal(d)) {
+            return d;
+        }
+    }
+    99
+}
+
+fn packed_decimal(d: u8) -> u8 {
+    (d / 10) * 16 + d % 10
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UseRequirement {
+    /// `"Agi"` or `"Str"`, the compact attribute label.
+    pub attr: &'static str,
+    /// Minimum displayed decimal that would pass Ready or Wear.
+    pub min: u8,
+}
+
+impl UseRequirement {
+    pub fn label(self) -> String {
+        format!("{} {}", self.attr, self.min)
+    }
+}
+
+/// Weapons need agility, armour needs strength. Magic-ready has no check;
+/// Cast's wand/staff and dungeon rules are not per-item.
+pub fn use_requirement(kind: EquipmentKind, index: u8) -> Option<UseRequirement> {
+    let index = if kind == EquipmentKind::Armor && index >= 7 { 0 } else { index };
+    let attr = match kind {
+        EquipmentKind::Weapon => "Agi",
+        EquipmentKind::Armor => "Str",
+        EquipmentKind::Spell => return None,
+    };
+    Some(UseRequirement { attr, min: min_displayed_attribute(index) })
+}
+
+/// Same predicate as [`select`] after ownership: `8 * index < raw attribute`.
+/// Spells are always usable at the Magic-ready step.
+pub fn can_use(player: &PlayerRecord, kind: EquipmentKind, index: u8) -> bool {
+    let index = if kind == EquipmentKind::Armor && index >= 7 { 0 } else { index };
+    match kind {
+        EquipmentKind::Spell => true,
+        EquipmentKind::Weapon => 8 * index < player.byte(off::AGI),
+        EquipmentKind::Armor => 8 * index < player.byte(off::STR),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +212,46 @@ mod tests {
                 assert_eq!(p, expected);
             }
         }
+    }
+
+    #[test]
+    fn displayed_requirement_and_usability_match_ready_and_wear() {
+        // A few sheet values, including BCD that is not equal to the raw byte
+        // (decimal 19 is packed 0x19 = 25, which is what an axe needs).
+        let sheets = [0u8, 1, 9, 10, 11, 19, 20, 21, 25, 29, 30, 31, 40, 49, 50, 99];
+        for (kind, attr, max) in [(EquipmentKind::Weapon, off::AGI, 9), (EquipmentKind::Armor, off::STR, 6)] {
+            for index in 0..=max {
+                let req = use_requirement(kind, index).expect("weapons and armour have a threshold");
+                assert_eq!(req.attr, if kind == EquipmentKind::Weapon { "Agi" } else { "Str" });
+                assert_eq!(req.min, min_displayed_attribute(index));
+                let mut p = player();
+                p.raw[off::WEAPONS..off::WEAPONS + 9].fill(1);
+                p.raw[off::ARMOR..off::ARMOR + 6].fill(1);
+                for d in sheets {
+                    p.set_byte(attr, packed_decimal(d));
+                    p.set_byte(if kind == EquipmentKind::Weapon { off::STR } else { off::AGI }, 0x99);
+                    let usable = can_use(&p, kind, index);
+                    assert_eq!(usable, d >= req.min, "{kind:?} index {index} sheet {d} min {}", req.min);
+                    let mut q = p.clone();
+                    match select(&mut q, kind, b'0' + index) {
+                        Some(Selection::Equipped(i)) => {
+                            assert_eq!(i, index);
+                            assert!(usable, "select equipped a too-weak item: {kind:?} {index} sheet {d}");
+                        }
+                        Some(Selection::AttributeTooLow(i)) => {
+                            assert_eq!(i, index);
+                            assert!(!usable, "select rejected a usable item: {kind:?} {index} sheet {d}");
+                        }
+                        other => panic!("unexpected {other:?} for {kind:?} {index} sheet {d}"),
+                    }
+                }
+            }
+        }
+        assert!(use_requirement(EquipmentKind::Spell, 5).is_none());
+        let mut p = player();
+        p.set_byte(off::STR, 0);
+        p.set_byte(off::AGI, 0);
+        assert!(can_use(&p, EquipmentKind::Spell, 5));
+        assert_eq!(select(&mut p, EquipmentKind::Spell, b'5'), Some(Selection::Equipped(5)));
     }
 }

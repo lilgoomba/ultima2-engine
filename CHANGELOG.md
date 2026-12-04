@@ -2,6 +2,18 @@
 
 No tagged releases yet; entries are by milestone.
 
+## Shop and Ready lists show use requirements (2026-12-02)
+
+### Added (engine options, not original behaviour)
+- Weapons and armour in shop catalogs, and in the Ready and Wear
+  lists, now show the agility or strength needed to use the item
+  (the original `8 × index` raw-byte check, written as e.g. Agi 29
+  or Str 21). Items this character cannot currently ready are marked
+  with a `*` (and a dimmer colour). Prices stay on the shop list.
+  Buying an unusable item is still allowed, as in the original.
+  Magic-ready and spell shops have no per-item use check. `--screenshot`
+  is unchanged.
+
 ## Shop lists show this character's prices (2026-12-02)
 
 ### Added (engine options, not original behaviour)
