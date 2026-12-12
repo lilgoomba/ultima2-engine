@@ -79,6 +79,7 @@ pub mod facing;
 pub mod msglog;
 pub mod music;
 pub mod options;
+pub mod portable;
 pub mod qol;
 pub mod readable;
 pub mod slots;

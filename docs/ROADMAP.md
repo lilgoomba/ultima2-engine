@@ -35,8 +35,10 @@ that any item will ship in a given release.
 
 ## Platforms
 
-- A portable Windows ZIP, along the lines of ultima1-engine's
-  0.1.0-beta.1, is not part of this Linux-only beta.
+- A portable Windows ZIP, as for ultima1-engine's 0.1.0-beta.1, is
+  built by `.github/workflows/windows-portable.yml`. Still to do: play
+  it through on a real Windows machine, and code signing.
+- A per-user config location on Windows without HOME (%APPDATA%).
 - macOS is not a beta target.
 
 ## Future ideas (not built)

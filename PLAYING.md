@@ -345,6 +345,17 @@ Q and P are unchanged; confirm quit stays off so Esc still quits at once).
 None is saved in `PLAYER`: they are kept in
 `~/.config/ultima2-engine/config.toml` (`$XDG_CONFIG_HOME` is honoured).
 
+**Portable mode** (the Windows portable ZIP, or `--portable`): when a
+`portable.txt` file sits beside the program (beside the AppImage, when run
+from one), the settings are `config.toml` in the program's own folder (not
+the current folder), F12 pictures go to its `screenshots` folder, the
+enhanced assets are its `assets/enhanced`, and the game files are looked for
+only in that folder or its `ULTIMA2` folder (`--game-dir` and `$U2_GAME_DIR`
+still work). The game files are only read; Q and the save slots write
+`PLAYER.U2` and its siblings beside them, as always. Without the marker every
+path is the usual one. On Windows outside portable mode the settings need
+`HOME` or `XDG_CONFIG_HOME` to be set.
+
 * **Video** (`--mode` / `--video cga|ega|enhanced`): cycles EGA (default),
   CGA, and Enhanced (the 32×32 pack drawn over EGA). See
   [ENHANCEMENTS.md](docs/ENHANCEMENTS.md) for modes that are not offered.

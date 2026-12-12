@@ -2,6 +2,10 @@
 //! title menu, generates characters and plays outdoor and town maps, shops,
 //! boarding, combat and dungeon crawling. `--preview` is the map viewer.
 
+// The Windows portable build opens no console window; errors still show in
+// a message box (see `main`). Other builds are unchanged.
+#![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
+
 mod audio;
 mod enh;
 
@@ -27,6 +31,7 @@ use u2_assets::music::{self, Track};
 use u2_assets::options::{MenuKey, OptionsMenu};
 use u2_assets::overworld::{PlayState, TurnResult};
 use u2_assets::palette::{cga_as_16, CGA_PALETTE_1_LOW, EGA_PALETTE};
+use u2_assets::portable::Portable;
 use u2_assets::qol::SoundMode;
 use u2_assets::qol::{self, Qol, Smoothing, Tileset, VideoChoice, Wait};
 use u2_assets::render::{render_dungeon_atlas, render_world};
@@ -55,8 +60,8 @@ struct Args {
     crt: bool,
     /// `--sound` / `--mute` for this run (F1 → Sound). `None` leaves the file.
     sound: Option<SoundMode>,
-    /// `--portable`: keep the config next to the AppImage or binary.
-    portable: bool,
+    /// Portable mode (`portable.txt` beside the program, or `--portable`).
+    portable: Option<Portable>,
     /// `--tiles original|enhanced` for this run (F1 → Video). `None` leaves the file.
     tiles: Option<Tileset>,
     /// `--pack`: directory of an enhanced-tile pack (manifest.toml).
@@ -92,7 +97,7 @@ none of them original behaviour and every default the original game). F4
 toggles turbo; Alt+Enter toggles fullscreen. F2/F5/F9 are save slots when
 enabled; F3 help, F12 screenshot, PgUp the message log, Tab
 the maps. They are kept in ~/.config/ultima2-engine/config.toml (or next to
-the AppImage with --portable), never in PLAYER (see ENHANCEMENTS.md).
+the AppImage with --portable, or in the Windows portable ZIP), never in PLAYER (see ENHANCEMENTS.md).
 Earth time doors support era travel; L launches a boarded rocket
 (arrows view, H hyperwarp + 3 digits, L land, any key sets down). Start-up
 shows the intro and the title menu: P plays the saved game, C generates a
@@ -122,7 +127,11 @@ OPTIONS:
     --sound-demo <dir>    Write every enhanced sound and a review reel (WAV) and exit
     --music               Enable the engine's area music for this run (also F1 → Sound)
     --music-demo <path>   Write each track and a short medley as WAV and exit
-    --portable            Keep config next to the AppImage or binary
+    --portable            Portable mode (as with portable.txt beside the program): config.toml,
+                          screenshots/ and assets/enhanced beside the program; game files
+                          looked for only there (or in its ULTIMA2 folder), unless --game-dir
+                          or $U2_GAME_DIR
+    --version, -V         Print the version and exit
     --cols <n>            Visible columns (default 20)
     --rows <n>            Visible rows (default 10)
     --start <x,y>         Initial top-left cell
@@ -153,13 +162,14 @@ fn parse_args() -> Result<Args, String> {
         smoothing: Smoothing::Off,
         crt: false,
         sound: None,
-        portable: false,
+        portable: None,
         tiles: None,
         pack: None,
         music: false,
         music_demo: None,
         sound_demo: None,
     };
+    let mut forced_portable = false;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -195,7 +205,7 @@ fn parse_args() -> Result<Args, String> {
                 a.sound = Some(SoundMode::parse(&v).ok_or("--sound wants original, enhanced or mute")?);
             }
             "--sound-demo" => a.sound_demo = Some(val("--sound-demo")?.into()),
-            "--portable" => a.portable = true,
+            "--portable" => forced_portable = true,
             "--enhanced" => a.tiles = Some(Tileset::Enhanced),
             "--tiles" => {
                 let v = val("--tiles")?;
@@ -214,7 +224,13 @@ fn parse_args() -> Result<Args, String> {
     if a.scale == 0 || a.cols == 0 || a.rows == 0 {
         return Err("--scale/--cols/--rows must be positive".into());
     }
+    a.portable = Portable::for_this_program(forced_portable);
     Ok(a)
+}
+
+/// The pack folder to try first: `--pack`, else the portable copy's own.
+fn pack_hint(a: &Args) -> Option<PathBuf> {
+    a.pack.clone().or_else(|| a.portable.as_ref().map(Portable::pack_dir))
 }
 
 fn exe_dir() -> Option<PathBuf> {
@@ -236,7 +252,15 @@ fn write_png(path: &PathBuf, w: u32, h: u32, rgb: &[u8]) -> Result<(), String> {
 }
 
 fn run(a: Args) -> Result<(), String> {
-    let candidates = gamedir::game_dir_candidates(a.game_dir.clone(), exe_dir());
+    let candidates = match &a.portable {
+        // Portable: only the program's own folder (and U2_GAME_DIR), never the
+        // current folder or the per-user data folder.
+        Some(p) => {
+            let env_dir = std::env::var_os("U2_GAME_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+            a.game_dir.clone().into_iter().chain(p.game_dir_candidates(env_dir)).collect()
+        }
+        None => gamedir::game_dir_candidates(a.game_dir.clone(), exe_dir()),
+    };
     let root = gamedir::locate(&candidates)?;
     let g = GameDir::new(&root).map_err(|e| e.to_string())?;
     if !a.preview && g.find("PLAYER").is_some() {
@@ -643,14 +667,16 @@ struct Settings {
     pack: Option<Pack>,
     /// `--screenshot` stays on the original 8×8 glyphs for reference comparison.
     screenshot: bool,
+    /// Portable mode: where F12 pictures go (`None`: the user's Pictures folder).
+    shots_dir: Option<PathBuf>,
 }
 
 impl Settings {
     fn load(a: &Args, g: &GameDir) -> Result<Self, String> {
         let path = if a.screenshot.is_some() {
             None
-        } else if a.portable {
-            exe_dir().map(|d| config::portable_path(&d))
+        } else if let Some(p) = &a.portable {
+            Some(p.config_path())
         } else {
             config::default_path()
         };
@@ -717,7 +743,8 @@ impl Settings {
             geom_moved: false,
             avail: VideoMode::ALL.map(|m| g.has_video(m)),
             bindings: if a.screenshot.is_some() { Bindings::default() } else { cfg.bindings },
-            pack: if a.screenshot.is_some() { None } else { load_pack(a.pack.as_deref()) },
+            pack: if a.screenshot.is_some() { None } else { load_pack(pack_hint(a).as_deref()) },
+            shots_dir: a.portable.as_ref().map(Portable::screenshots_dir),
             screenshot: a.screenshot.is_some(),
         })
     }
@@ -990,8 +1017,8 @@ fn credit_pause(opened: std::time::Instant, next_flight: &mut std::time::Instant
     *next_water += paused;
 }
 
-fn engine_screenshot(canvas: &mut sdl2::render::Canvas<sdl2::video::Window>, fallback_w: u32, fallback_h: u32, fallback: &[u8]) -> Result<PathBuf, String> {
-    let path = enh::next_screenshot_path();
+fn engine_screenshot(canvas: &mut sdl2::render::Canvas<sdl2::video::Window>, fallback_w: u32, fallback_h: u32, fallback: &[u8], dir: Option<&Path>) -> Result<PathBuf, String> {
+    let path = enh::next_screenshot_path(dir);
     let (w, h) = canvas.output_size()?;
     let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap_or_else(|_| Vec::new());
     if pixels.len() == (w * h * 3) as usize {
@@ -1371,7 +1398,7 @@ fn run_game(g: &GameDir, a: &Args) -> Result<(), String> {
     let mut ui = open_ui((a.cols * tiles.width) as u32, (a.rows * tiles.height) as u32 + 40, a.scale, &settings)?;
     ui.speaker.set_interactive(a.screenshot.is_none());
     // --screenshot never plays anything, and ignores the sound setting.
-    ui.speaker.set_sounds_dir(if a.screenshot.is_none() { find_sounds_dir(a.pack.as_deref()) } else { None });
+    ui.speaker.set_sounds_dir(if a.screenshot.is_none() { find_sounds_dir(pack_hint(a).as_deref()) } else { None });
     apply_sound(&mut ui.speaker, &settings.qol);
     // Testing overrides (--map, --start, --screenshot) go straight to play.
     let mut play = a.map.is_some() || a.start.is_some() || a.screenshot.is_some();
@@ -2637,7 +2664,7 @@ fn run_outdoor(g: &GameDir, a: &Args, mut player: PlayerRecord, ui: &mut Ui, set
                         st.message = "No quicksave".into();
                     }
                 }
-                Event::KeyDown { keycode: Some(Keycode::F12), .. } => match engine_screenshot(canvas, 320, 200, &fb) {
+                Event::KeyDown { keycode: Some(Keycode::F12), .. } => match engine_screenshot(canvas, 320, 200, &fb, settings.shots_dir.as_deref()) {
                     Ok(path) => st.message = format!("Saved {}", path.display()),
                     Err(e) => st.message = e,
                 },
@@ -3320,6 +3347,10 @@ fn handle_aid_key(aid: &mut Option<enh::Aid>, k: Keycode, settings: &mut Setting
 }
 
 fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+        println!("ultima2-engine {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -3328,7 +3359,7 @@ fn main() -> ExitCode {
         }
     };
     if let Some(dir) = &args.sound_demo {
-        return match write_sound_demo(dir, args.pack.as_deref()) {
+        return match write_sound_demo(dir, pack_hint(&args).as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");
@@ -3345,10 +3376,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    let batch = args.screenshot.is_some();
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
+            // Started from a file manager (or the Windows portable build, which
+            // has no console) there is no terminal to read the message in:
+            // show it in a window too.
+            use std::io::IsTerminal;
+            if !std::io::stderr().is_terminal() && !batch {
+                let _ = sdl2::messagebox::show_simple_message_box(sdl2::messagebox::MessageBoxFlag::ERROR, "Ultima II engine", &e, None);
+            }
             ExitCode::FAILURE
         }
     }
@@ -4706,6 +4745,7 @@ mod tests {
             bindings: Bindings::default(),
             pack: None,
             screenshot: false,
+            shots_dir: None,
         };
         let mut m = s.open_menu();
         assert_eq!(menu_event(&mut m, &mut s, Keycode::Num3), MenuFlow::Stay, "jump to Gameplay");
@@ -4750,6 +4790,7 @@ mod tests {
             bindings: Bindings::default(),
             pack: None,
             screenshot: false,
+            shots_dir: None,
         };
         none.toggle_turbo();
         assert!(none.qol.turbo);

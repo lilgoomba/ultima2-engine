@@ -1,5 +1,26 @@
 # Changelog
 
+## windows-portable (unreleased)
+
+### Added
+- Portable Windows x86-64 ZIP (`packaging/windows`, Actions workflow
+  `windows-portable.yml`, as in ultima1-engine): extract anywhere, put
+  your own game files in `ULTIMA2`, run `ultima2-engine.exe`; no
+  installer or admin rights.
+- Portable mode (`portable.txt` beside the program, or `--portable`):
+  `config.toml` and F12 `screenshots\` beside the program, its own
+  `assets/enhanced`, game files looked for only there (or in `ULTIMA2`),
+  as with `U2_GAME_DIR` and `--game-dir`. Without the marker every path
+  is unchanged. Saves stay with the game files (`PLAYER.U2`). `--portable`
+  now keeps `config.toml` directly beside the program or AppImage (it was
+  `ultima2-engine/config.toml`).
+- `u2/windows-gui` Cargo feature (used by the ZIP only): no console
+  window; start-up errors show in a message box.
+- `--version`; AppImage and ZIP carry `BUILD-INFO.txt`. The release
+  workflow checks both against Cargo.toml and the commit.
+- F12 pictures use the C library's local time (no `date` program) and
+  `%USERPROFILE%\Pictures` when HOME is not set.
+
 ## 0.1.0-beta.1
 
 First Linux x86-64 beta of ultima2-engine. This is a prerelease, not a

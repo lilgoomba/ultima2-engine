@@ -1,0 +1,1 @@
+This file makes the Ultima II engine keep config.toml and screenshots\ in this folder.

@@ -15,7 +15,8 @@ cargo build --release --locked -p u2
 APPDIR=build/AppDir
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/share/doc/ultima2-engine"
-cp LICENSE PLAYING.md "$APPDIR/usr/share/doc/ultima2-engine/"
+cp LICENSE PLAYING.md CREDITS THIRD_PARTY.md docs/BETA.md "$APPDIR/usr/share/doc/ultima2-engine/"
+printf 'Version: %s\nSource: %s\n' "$VERSION" "$(git rev-parse HEAD)" > "$APPDIR/usr/share/doc/ultima2-engine/BUILD-INFO.txt"
 # Optional enhanced tiles (original engine-made art, CC BY-SA 4.0). No game data.
 if [ -d assets/enhanced ]; then
     mkdir -p "$APPDIR/usr/share/ultima2-engine/enhanced"

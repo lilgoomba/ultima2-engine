@@ -1,6 +1,6 @@
 # Build, test, clippy and rustfmt.
 #
-# Actions minutes on this private repository are limited, so:
+# Actions minutes are limited (macOS costs ten times Linux), so:
 # * Linux (1x minutes) runs on every push and pull request.
 # * Windows (2x) runs on pull requests and pushes to main.
 # * macOS (10x) runs only when started by hand (Actions tab, "Run

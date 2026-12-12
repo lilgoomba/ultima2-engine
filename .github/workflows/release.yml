@@ -28,7 +28,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build the AppImage
-        run: packaging/build-appimage.sh
+        run: |
+          VERSION=$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packages[] | select(.name=="u2") | .version') packaging/build-appimage.sh
       - name: Check it
         run: |
           ls -l build/ultima2-engine-*.AppImage
@@ -36,6 +37,10 @@ jobs:
           if find squashfs-root -type f | grep -iE '\.(exe|bin|com|drv|pat)$'; then
             echo "game data in the AppImage"; exit 1
           fi
+          ./squashfs-root/AppRun --version | tee version.txt
+          expected=$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packages[] | select(.name=="u2") | .version')
+          grep -Fx "ultima2-engine $expected" version.txt
+          grep -Fx "Source: $GITHUB_SHA" squashfs-root/usr/share/doc/ultima2-engine/BUILD-INFO.txt
           # No game files: it must say which are missing and fail.
           mkdir empty && cd empty
           if HOME=$PWD ../squashfs-root/AppRun --game-dir . --screenshot x.png 2> err.txt; then exit 1; fi
@@ -53,4 +58,4 @@ jobs:
           pre=""
           case "$tag" in *-*) pre="--prerelease" ;; esac
           gh release create "$tag" build/ultima2-engine-*.AppImage --title "ultima2-engine $tag" $pre \
-            --notes "Linux AppImage of ultima2-engine $tag. It contains no game files: you need your own copy of Ultima II (CD-ROM or GOG). See PLAYING.md for setup. This early build is a map preview; a playable game is not implemented yet."
+            --notes "Linux AppImage of ultima2-engine $tag. It contains no game files: you need your own copy of Ultima II (CD-ROM or GOG). See PLAYING.md for setup and keys and docs/BETA.md for known limitations."

@@ -1,16 +1,19 @@
 # 0.1.0-beta.1
 
-Beta target: Linux x86-64 (AppImage, glibc 2.35 or newer). This is a
-prerelease, not a final release. There is no Windows portable ZIP and
-no macOS build in this beta; those are not claimed as release-tested.
+Beta targets: Linux x86-64 (AppImage, glibc 2.35 or newer) and Windows
+x64 (portable ZIP, built by the `Windows portable` GitHub Actions
+workflow; Windows 10/11 recommended). This is a prerelease, not a final
+release. There is no macOS build; it is not claimed as release-tested.
 Beta work should prioritize bug fixes and regressions rather than new
 features.
 
 Unlike Ultima I's 0.1.0-beta.1, this tree was never published as an
 alpha. Ultima I's `v0.1.0-alpha.1` tag was a prior public prerelease of
 that engine, not a prerequisite for a first Ultima II beta. This
-repository is tagged `v0.1.0-beta.1` as a prerelease. The repository
-remains private; the tag does not change visibility.
+repository is public and `v0.1.0-beta.1` is published as a GitHub
+prerelease. Its first assets are the Linux AppImage and SHA256SUMS; the
+Windows portable ZIP is built by `.github/workflows/windows-portable.yml`
+(packaging/windows) and added to a release by the maintainer.
 
 ## Try it
 
@@ -23,6 +26,15 @@ remains private; the tag does not change visibility.
   for game discovery and normal per-user save/config locations. The
   AppImage may need FUSE, or `--appimage-extract-and-run`, depending
   on the host.
+- Windows: extract the entire ZIP to a writable folder, copy your own
+  game files into `ULTIMA2`, run `ultima2-engine.exe`. Keep
+  `portable.txt`: `config.toml` and `screenshots\` then stay beside the
+  exe, independent of the working folder. Saves are written where Ultima
+  II has always kept them: `PLAYER.U2` and the F1 save slots beside your
+  game files (here `ULTIMA2\`); your original files are never
+  overwritten. Existing portable users should preserve `config.toml` and
+  the whole `ULTIMA2` folder when updating. No installer or
+  administrator access is needed.
 - F1 controls the enhancements. Confirm quit is off by default, so
   Escape still quits at once (the original behaviour). God mode stays
   off unless you turn it on (a testing cheat). `--screenshot` stays on
@@ -84,6 +96,14 @@ path.
   fidelity claim. `--screenshot` leaves it off.
 - **Space.** The abort Ztats screen and its sound are not reproduced.
   The starfield is drawn from the EGA driver origin and colours.
-- **Platforms.** Linux AppImage only. No Windows or macOS beta package.
+- **Platforms.** Linux AppImage and Windows x64 portable ZIP. No macOS
+  package. The Windows ZIP is built and smoke-tested (version, pack
+  found beside the program, missing-files report) by CI, but has not yet
+  been played interactively on Windows by the maintainer; none of this is
+  a hardware matrix. The executable is unsigned, so SmartScreen or
+  unknown-publisher warnings are possible. Non-portable Windows config
+  discovery still uses the HOME / XDG policy, which can lack a config
+  path when HOME is absent; use the portable ZIP, whose config path does
+  not depend on HOME.
 - Fresh beta packages are rebuilt from this source; they are not
   themselves a new complete playthrough on every host.

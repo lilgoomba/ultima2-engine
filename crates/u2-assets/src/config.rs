@@ -342,11 +342,6 @@ pub fn default_path() -> Option<PathBuf> {
     path_from(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), std::env::var_os("HOME").map(PathBuf::from))
 }
 
-/// Config next to the AppImage or binary (`--portable`).
-pub fn portable_path(exe_dir: &Path) -> PathBuf {
-    exe_dir.join("ultima2-engine").join("config.toml")
-}
-
 pub fn path_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
     let base = match xdg.filter(|p| p.is_absolute()) {
         Some(x) => x,
@@ -599,7 +594,6 @@ mod tests {
         assert_eq!(a.qol.sfx_volume, 75);
         assert_eq!(a.qol.sound, SoundMode::Enhanced, "the old sound key still works, and enhanced is real now");
         assert!(Config::parse("repeat_delay = 123\n").warnings.len() == 1);
-        assert!(portable_path(Path::new("/opt")).ends_with("ultima2-engine/config.toml"));
     }
 
     #[test]

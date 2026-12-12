@@ -76,7 +76,8 @@ pub fn remap_key(k: Keycode, b: &Bindings) -> Option<Keycode> {
     Some(k)
 }
 
-/// `~/Pictures/ultima2-engine`, or `$XDG_PICTURES_HOME/ultima2-engine`.
+/// `~/Pictures/ultima2-engine`, or `$XDG_PICTURES_HOME/ultima2-engine`
+/// (`%USERPROFILE%\Pictures\ultima2-engine` on Windows without `HOME`).
 pub fn pictures_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("XDG_PICTURES_HOME") {
         let p = PathBuf::from(p);
@@ -84,32 +85,37 @@ pub fn pictures_dir() -> PathBuf {
             return p.join("ultima2-engine");
         }
     }
-    if let Some(h) = std::env::var_os("HOME") {
+    if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         return PathBuf::from(h).join("Pictures").join("ultima2-engine");
     }
     std::env::temp_dir().join("ultima2-engine-pictures")
 }
 
-pub fn next_screenshot_path() -> PathBuf {
-    let dir = pictures_dir();
+/// Where F12 writes: `dir` (the portable copy's own folder) or the
+/// user's Pictures folder.
+pub fn next_screenshot_path(dir: Option<&std::path::Path>) -> PathBuf {
+    let dir = dir.map(PathBuf::from).unwrap_or_else(pictures_dir);
     let _ = std::fs::create_dir_all(&dir);
     let ts = timestamp();
     dir.join(format!("u2-{ts}.png"))
 }
 
+/// Local time as YYYYMMDD-HHMMSS (C `localtime_r` / `localtime_s`, so it
+/// needs no `date` program); the epoch seconds if the clock is unreadable.
 fn timestamp() -> String {
-    // Local time as YYYYMMDD-HHMMSS (the box is already in the user's zone).
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-    // Prefer libc localtime via the `date` format if a chrono-less path is needed:
-    // format from /tmp is avoided; use a simple UTC offset from the process TZ.
-    use std::process::Command;
-    if let Ok(o) = Command::new("date").args(["+%Y%m%d-%H%M%S"]).output() {
-        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        if s.len() == 15 {
-            return s;
-        }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as libc::time_t;
+    // SAFETY: localtime_r / localtime_s write only into the zeroed `tm` we pass.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    #[cfg(unix)]
+    let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
+    #[cfg(windows)]
+    let ok = unsafe { libc::localtime_s(&mut tm, &t) == 0 };
+    #[cfg(not(any(unix, windows)))]
+    let ok = false;
+    if !ok {
+        return format!("{t}");
     }
-    format!("{n}")
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
 /// Held-arrow auto-repeat state.
@@ -176,6 +182,21 @@ mod tests {
         assert_eq!(remap_key(Keycode::A, &b), None);
         assert_eq!(remap_key(Keycode::B, &b), Some(Keycode::B));
         assert_eq!(remap_key(Keycode::Up, &Bindings::default()), Some(Keycode::Up));
+    }
+
+    #[test]
+    fn portable_pictures_go_to_the_given_folder_with_a_local_time_stamp() {
+        let dir = std::env::temp_dir().join(format!("u2-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = next_screenshot_path(Some(&dir));
+        assert!(dir.is_dir(), "the folder is made");
+        assert_eq!(p.parent().unwrap(), dir);
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        let stamp = name.strip_prefix("u2-").and_then(|n| n.strip_suffix(".png")).unwrap();
+        assert_eq!(stamp.len(), 15, "{name}");
+        assert_eq!(stamp.as_bytes()[8], b'-', "{name}");
+        assert!(stamp.bytes().enumerate().all(|(i, b)| i == 8 || b.is_ascii_digit()), "{name}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

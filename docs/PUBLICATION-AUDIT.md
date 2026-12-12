@@ -4,7 +4,9 @@ This is a practical repository review, not legal advice, a provenance
 certificate, or a guarantee that every possible secret or copyright
 issue can be detected. No history was rewritten and no branches or
 tags were removed. This review does not change repository visibility
-and does not publish a GitHub release.
+and does not publish a GitHub release. (The repository has since been
+made public and `v0.1.0-beta.1` published as a prerelease by the
+maintainer.)
 
 ## Scope
 
@@ -65,5 +67,11 @@ independently drawn art do not constitute a legal clearance
 determination. Report a concern privately to the repository owner
 before posting suspected secret values or game data.
 
-macOS and Windows are not beta targets in this release. No alpha tag is
-required or created here.
+macOS is not a beta target. The Windows portable ZIP (added after this
+review, `packaging/windows/build-portable.ps1`) packages the engine
+executable, the same `assets/enhanced` pack, the licences and READMEs, an
+empty `ULTIMA2` folder and, if the build links it dynamically, the
+Microsoft Visual C++ runtime DLLs; the script refuses to package any
+file named like Ultima II game data. Inspect each built ZIP the same way
+as the AppImage before publishing it. No alpha tag is required or
+created here.
